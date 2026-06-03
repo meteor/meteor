@@ -1,6 +1,6 @@
 use tauri::{command, AppHandle, Emitter, Runtime, State};
 
-use crate::downloader::download_bundle;
+use crate::downloader::{download_bundle, fetch_manifest};
 use crate::asset_bundle::AssetBundle;
 use crate::error::Result;
 use crate::MeteorWebappState;
@@ -22,24 +22,34 @@ pub async fn check_for_updates<R: Runtime>(
         )
     };
 
-    let pending_dir = versions_dir.join("pending");
-    if pending_dir.exists() {
-        let _ = std::fs::remove_dir_all(&pending_dir);
-    }
-
-    let manifest = tauri::async_runtime::spawn_blocking({
+    // Fetch and parse the manifest first so we can compare versions before
+    // downloading anything. An up-to-date app must not re-download the bundle.
+    let (manifest_json, manifest) = tauri::async_runtime::spawn_blocking({
         let root_url = root_url.clone();
-        let pending_dir = pending_dir.clone();
-        move || download_bundle(&root_url, &pending_dir)
+        move || fetch_manifest(&root_url)
     })
     .await
     .map_err(|e| crate::error::Error::Other(e.to_string()))??;
 
     let new_version = manifest.version.clone().unwrap_or_default();
     if Some(&new_version) == current_version.as_ref() {
-        // Already up to date; nothing to do.
+        // Already up to date; nothing to download.
         return Ok(());
     }
+
+    // Version changed: download the new bundle into a fresh pending directory.
+    let pending_dir = versions_dir.join("pending");
+    if pending_dir.exists() {
+        let _ = std::fs::remove_dir_all(&pending_dir);
+    }
+
+    tauri::async_runtime::spawn_blocking({
+        let root_url = root_url.clone();
+        let pending_dir = pending_dir.clone();
+        move || download_bundle(&root_url, &pending_dir, &manifest_json, &manifest)
+    })
+    .await
+    .map_err(|e| crate::error::Error::Other(e.to_string()))??;
 
     let bundle = AssetBundle::load(pending_dir)?;
     {

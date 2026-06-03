@@ -8,9 +8,11 @@ repository under `tools/tauri/` and the `web.tauri` arch wired across
 ## Contents
 
 - `tauri-plugin-meteor-webapp/` — Tauri 2 plugin (Rust) that serves the Meteor
-  client bundle from disk via the `meteor:` URI scheme and implements Hot Code
-  Push (download new bundle, swap on reload), mirroring
-  `cordova-plugin-meteor-webapp`.
+  client bundle from disk over a local HTTP server (`http://127.0.0.1:<port>/`)
+  and implements Hot Code Push (download new bundle, swap on reload), mirroring
+  `cordova-plugin-meteor-webapp`. Serving over HTTP (rather than a custom URI
+  scheme) preserves the strict `<script>` execution order the Meteor client
+  requires.
 
 ## How it fits together
 

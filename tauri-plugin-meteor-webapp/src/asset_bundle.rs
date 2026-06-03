@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
 
@@ -75,8 +75,11 @@ impl AssetBundle {
                 continue;
             }
             if let Some(url) = &entry.url {
-                let file = directory.join(strip_leading_slash(&entry.path));
-                url_map.insert(strip_query(url), file);
+                // Reject manifest paths that would escape the bundle directory
+                // (path traversal); skip such entries rather than mapping them.
+                if let Some(file) = safe_join(&directory, &entry.path) {
+                    url_map.insert(strip_query(url), file);
+                }
             }
         }
 
@@ -117,6 +120,24 @@ impl AssetBundle {
 
 fn strip_leading_slash(p: &str) -> &str {
     p.strip_prefix('/').unwrap_or(p)
+}
+
+/// Joins a manifest-relative path onto `base`, returning `None` if the result
+/// would escape `base` (a leading `/`, a `..` component, or a Windows drive
+/// prefix). Prevents a malformed or malicious manifest from making the local
+/// server read files outside the bundle directory.
+fn safe_join(base: &Path, rel: &str) -> Option<PathBuf> {
+    let mut out = base.to_path_buf();
+    for comp in Path::new(strip_leading_slash(rel)).components() {
+        match comp {
+            Component::Normal(seg) => out.push(seg),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return None;
+            }
+        }
+    }
+    Some(out)
 }
 
 fn strip_query(u: &str) -> String {

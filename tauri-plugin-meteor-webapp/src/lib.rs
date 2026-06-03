@@ -79,7 +79,9 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
                 .app_data_dir()
                 .unwrap_or_else(|_| std::env::temp_dir());
             let versions_dir = app_data.join("meteor-webapp").join("versions");
-            std::fs::create_dir_all(&versions_dir).ok();
+            std::fs::create_dir_all(&versions_dir).map_err(|e| {
+                format!("meteor-webapp: failed to create versions dir: {e}")
+            })?;
 
             // Locate the client bundle (the `frontend/application` directory the
             // Meteor Tauri builder produced: program.json + index.html + assets).
@@ -126,8 +128,16 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
                         .and_then(|v| {
                             v.get("assetPort").and_then(|p| p.as_u64()).map(|p| p as u16)
                         })
-                })
-                .unwrap_or(0);
+                });
+
+            // The window (from tauri.conf.json) loads from a fixed port, so an
+            // ephemeral fallback would leave it pointing at an unreachable URL.
+            // Fail fast instead of silently binding port 0.
+            let port = port.ok_or_else(|| {
+                "meteor-webapp: could not determine the asset-server port \
+                 (set METEOR_TAURI_ASSET_PORT or provide meteor_tauri.json)"
+                    .to_string()
+            })?;
 
             let current = initial_dir.and_then(|d| {
                 match AssetBundle::load(d.clone()) {
@@ -188,6 +198,9 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 
 // Serve requests from the local HTTP server, mapping URL paths to bundle files.
 fn serve_loop(server: Arc<Server>, inner: Arc<Mutex<Inner>>) {
+    // Per-request 200/404 tracing is very noisy (Meteor loads many assets), so
+    // gate it behind METEOR_TAURI_DEBUG. Errors are always reported.
+    let debug = std::env::var_os("METEOR_TAURI_DEBUG").is_some();
     for request in server.incoming_requests() {
         let raw = request.url().to_string();
         let path = raw.split('?').next().unwrap_or("/");
@@ -210,7 +223,9 @@ fn serve_loop(server: Arc<Server>, inner: Arc<Mutex<Inner>>) {
 
         match file.and_then(|f| std::fs::read(&f).ok().map(|data| (f, data))) {
             Some((file, data)) => {
-                eprintln!("meteor-webapp: 200 {} -> {}", path, file.display());
+                if debug {
+                    eprintln!("meteor-webapp: 200 {} -> {}", path, file.display());
+                }
                 let header = Header::from_bytes(
                     &b"Content-Type"[..],
                     mime_for(&file).as_bytes(),
@@ -220,7 +235,9 @@ fn serve_loop(server: Arc<Server>, inner: Arc<Mutex<Inner>>) {
                     .respond(HttpResponse::from_data(data).with_header(header));
             }
             None => {
-                eprintln!("meteor-webapp: 404 {}", path);
+                if debug {
+                    eprintln!("meteor-webapp: 404 {}", path);
+                }
                 let _ = request.respond(HttpResponse::empty(404));
             }
         }
