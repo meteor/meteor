@@ -1,0 +1,18 @@
+{
+  "name": "tauri-smoke",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "meteor run"
+  },
+  "dependencies": {
+    "@babel/runtime": "^7.29.7",
+    "meteor-node-stubs": "^1.2.12"
+  },
+  "meteor": {
+    "mainModule": {
+      "client": "client/main.js",
+      "server": "server/main.js"
+    }
+  }
+}

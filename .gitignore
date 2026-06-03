@@ -1,0 +1,16 @@
+# Build output
+examples/_out/
+
+# Rust build artifacts
+tauri-plugin-meteor-webapp/target/
+**/src-tauri/target/
+
+# Node
+node_modules/
+
+# Meteor local build state
+.meteor/local/
+
+# OS / editor
+.DS_Store
+*.log

@@ -1,0 +1,28 @@
+[package]
+name = "tauri-plugin-meteor-webapp"
+version = "0.1.0"
+description = "Serves the Meteor client bundle and implements Hot Code Push for Meteor apps packaged with Tauri"
+edition = "2021"
+rust-version = "1.77.2"
+license = "MIT"
+# Required by tauri-plugin: must match the package name so consuming apps can
+# resolve the plugin's permissions/metadata.
+links = "tauri-plugin-meteor-webapp"
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+log = "0.4"
+sha1 = "0.10"
+hex = "0.4"
+# Blocking HTTP client used to download new client bundles during HCP.
+ureq = { version = "2", features = ["json"] }
+# Tiny blocking HTTP server used to serve the client bundle to the webview.
+# Serving over http://127.0.0.1 (instead of a custom URI scheme) preserves
+# strict <script> execution order, which Meteor's bundle requires.
+tiny_http = "0.12"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
