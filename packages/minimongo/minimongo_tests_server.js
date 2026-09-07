@@ -588,3 +588,94 @@ Tinytest.add('minimongo - sorter and projection combination', test => {
     T({ a: { $ne: { a: 2 } } }, { $set: { a: { a: 2 } } }, '$ne object');
   });
 }))();
+
+
+Tinytest.add(
+  'minimongo - $where string is refused on the server by default',
+  test => {
+    // Function form is always allowed (cannot arrive over DDP).
+    const fnMatcher = new Minimongo.Matcher({ $where() { return this.a === 1; } });
+    test.isTrue(fnMatcher.documentMatches({ a: 1 }).result);
+    test.isFalse(fnMatcher.documentMatches({ a: 2 }).result);
+
+    // String form is refused by default on the server.
+    test.throws(
+      () => new Minimongo.Matcher({ $where: 'this.a === 1' }),
+      /string argument to \$where is disabled/
+    );
+
+    const coll = new LocalCollection();
+    test.throws(
+      () => coll.find({ $where: 'true' }),
+      /string argument to \$where is disabled/
+    );
+
+    Minimongo._setAllowStringWhere(true);
+    try {
+      const strMatcher = new Minimongo.Matcher({ $where: 'this.a === 1' });
+      test.isTrue(strMatcher.documentMatches({ a: 1 }).result);
+      test.isFalse(strMatcher.documentMatches({ a: 2 }).result);
+    } finally {
+      Minimongo._setAllowStringWhere(undefined);
+    }
+
+    test.throws(
+      () => new Minimongo.Matcher({ $where: 'this.a === 1' }),
+      /disabled/
+    );
+
+    // Enabled through Meteor.settings, with no runtime override.
+    const previousPackages = Meteor.settings.packages;
+    Meteor.settings.packages = {
+      ...previousPackages,
+      minimongo: { ...previousPackages?.minimongo, allowStringWhere: true },
+    };
+    try {
+      const settingsMatcher = new Minimongo.Matcher({ $where: 'this.a === 1' });
+      test.isTrue(settingsMatcher.documentMatches({ a: 1 }).result);
+      test.isFalse(settingsMatcher.documentMatches({ a: 2 }).result);
+    } finally {
+      if (previousPackages === undefined) {
+        delete Meteor.settings.packages;
+      } else {
+        Meteor.settings.packages = previousPackages;
+      }
+    }
+
+    test.throws(
+      () => new Minimongo.Matcher({ $where: 'this.a === 1' }),
+      /disabled/
+    );
+  }
+);
+
+// An upsert on a MongoDB-backed collection builds the document it would insert
+// with Minimongo, in the server process, before anything is sent to MongoDB. A
+// string $where inside a $pull compiled there and ran against every array
+// element, whether the array came from $set, $setOnInsert or the selector.
+Tinytest.add(
+  'minimongo - upsert document creation does not run a string $where in $pull',
+  test => {
+    const flag = '__minimongoUpsertStringWhereRan';
+    const pull = { $pull: { arr: { $where: `(globalThis.${flag} = true)` } } };
+    const cases = [
+      ['$set', { _id: 'a' }, { $set: { arr: [{}] }, ...pull }],
+      ['$setOnInsert', { _id: 'a' }, { $setOnInsert: { arr: [{}] }, ...pull }],
+      ['selector', { _id: 'a', arr: [{}] }, pull],
+    ];
+
+    try {
+      cases.forEach(([label, selector, modifier]) => {
+        delete globalThis[flag];
+        test.throws(
+          () => LocalCollection._createUpsertDocument(selector, modifier),
+          /string argument to \$where is disabled/,
+          label
+        );
+        test.isUndefined(globalThis[flag], `${label}: $where code ran`);
+      });
+    } finally {
+      delete globalThis[flag];
+    }
+  }
+);

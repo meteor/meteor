@@ -1080,6 +1080,66 @@ But they can also contain more complicated tests:
 
 See the [complete documentation](https://www.mongodb.com/docs/manual/reference/operator/).
 
+### The `$where` operator {#where}
+
+`$where` matches documents against a JavaScript predicate. It accepts either a
+function or a string:
+
+```js
+const Drafts = new Mongo.Collection(null); // local (Minimongo) collection
+
+// Function form: local (Minimongo) collections only.
+Drafts.find({ $where() { return this.score > this.threshold; } });
+
+// String form: compiled and evaluated as JavaScript.
+Posts.find({ $where: 'this.score > this.threshold' });
+```
+
+Which forms work depends on what evaluates the predicate:
+
+- **Minimongo** evaluates `$where` for every query on the client and for local
+  collections (`new Mongo.Collection(null)`) on the server. Both forms work on
+  the client. On the server, Minimongo would compile the string form with
+  `Function()` and run it inside the server process, so the string form is
+  **disabled on the server by default** and Minimongo throws when it gets one.
+  Use the function form there, or enable the string form as shown below.
+- **MongoDB** evaluates `$where` for queries on MongoDB-backed collections on the
+  server. The MongoDB driver drops functions when it sends a query, so the
+  selector would match every document; Meteor throws instead when the selector
+  is a function or has a function `$where` at the top level or inside `$and`,
+  `$or` or `$nor`. The string form is sent to MongoDB and runs in its
+  JavaScript engine, and the setting below does not apply to it. One
+  exception: for an upsert, Meteor builds the document to insert with
+  Minimongo before contacting MongoDB, so Minimongo refuses a string `$where`
+  inside a `$pull` modifier unless the setting is enabled.
+
+To use the string form in server-side Minimongo for trusted selectors, enable it
+explicitly in `settings.json`:
+
+```json
+{
+  "packages": {
+    "minimongo": {
+      "allowStringWhere": true
+    }
+  }
+}
+```
+
+Run with `meteor run --settings settings.json`. Only the value `true` enables
+it. On the client the string form always works, with or without the setting.
+
+::: warning
+The setting does not stop a client from running JavaScript in MongoDB. If your
+server code passes a client-supplied selector to a MongoDB-backed collection, a
+string `$where` (or `$function` inside `$expr`) in it runs inside `mongod`, and
+a predicate such as `sleep(10000) || true` can tie up the database. Validate
+client selectors with [`check`](./check.md) and allow only the operators you
+expect, or turn off server-side JavaScript with MongoDB's
+[`security.javascriptEnabled`](https://www.mongodb.com/docs/manual/reference/configuration-options/#mongodb-setting-security.javascriptEnabled)
+option.
+:::
+
 ## Modifiers {#modifiers}
 
 
