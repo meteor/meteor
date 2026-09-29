@@ -19,6 +19,32 @@ const APP_FOLDER = 'app';
 
 const oplogCollectionWarnings = [];
 
+// The MongoDB driver leaves functions out when it serializes a query, so a
+// function $where reached MongoDB as `{}`: find() returned every document and
+// update/remove applied to every document. Minimongo evaluates functions, so
+// local collections and the client are unaffected.
+const FUNCTION_WHERE_ERROR =
+  'A function cannot be used as a MongoDB selector or as the value of $where ' +
+  'on the server: the MongoDB driver drops functions when it sends the query, ' +
+  'so it would match every document. Use query operators or $expr instead.';
+
+function throwIfFunctionSelector(selector) {
+  if (typeof selector === 'function') {
+    throw new Error(FUNCTION_WHERE_ERROR);
+  }
+  if (!selector || typeof selector !== 'object') {
+    return;
+  }
+  if (typeof selector.$where === 'function') {
+    throw new Error(FUNCTION_WHERE_ERROR);
+  }
+  for (const operator of ['$and', '$or', '$nor']) {
+    if (Array.isArray(selector[operator])) {
+      selector[operator].forEach(throwIfFunctionSelector);
+    }
+  }
+}
+
 export const MongoConnection = function (url, options) {
   var self = this;
   options = options || {};
@@ -222,6 +248,8 @@ MongoConnection.prototype.removeAsync = async function (collection_name, selecto
     throw e;
   }
 
+  throwIfFunctionSelector(selector);
+
   var write = self._maybeBeginWrite();
   var refresh = async function () {
     await self._refresh(collection_name, selector);
@@ -296,6 +324,8 @@ MongoConnection.prototype.updateAsync = async function (collection_name, selecto
     e._expectedByTest = true;
     throw e;
   }
+
+  throwIfFunctionSelector(selector);
 
   // explicit safety check. null and undefined can crash the mongo
   // driver. Although the node driver and minimongo do 'support'
@@ -477,6 +507,8 @@ MongoConnection.prototype.find = function (collectionName, selector, options) {
   if (arguments.length === 1)
     selector = {};
 
+  throwIfFunctionSelector(selector);
+
   return new Cursor(
     self, new CursorDescription(collectionName, selector, options));
 };
@@ -512,6 +544,7 @@ MongoConnection.prototype.createIndex =
   MongoConnection.prototype.createIndexAsync;
 
 MongoConnection.prototype.countDocuments = function (collectionName, ...args) {
+  throwIfFunctionSelector(args[0]);
   args = args.map(arg => replaceTypes(arg, replaceMeteorAtomWithMongo));
   const collection = this.rawCollection(collectionName);
   return collection.countDocuments(...args);

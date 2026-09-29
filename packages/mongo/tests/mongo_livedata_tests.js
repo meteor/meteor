@@ -4743,3 +4743,109 @@ Tinytest.addAsync('mongo-livedata - publish with $geoIntersects returns correct 
     onComplete();
   }
 });
+
+if (Meteor.isServer) {
+  // The MongoDB driver drops functions from queries, so a function $where used
+  // to reach MongoDB as {} and select every document: publications leaked the
+  // whole collection and update/remove touched every document.
+  Tinytest.addAsync(
+    'mongo-livedata - function $where is rejected for MongoDB collections',
+    async function (test) {
+      const collection = new Mongo.Collection(`function_where_${Random.id()}`);
+      const docs = [{ _id: 'high', n: 10 }, { _id: 'low', n: 1 }];
+      for (const doc of docs) {
+        await collection.insertAsync(doc);
+      }
+      const where = function () { return this.n > 5; };
+
+      const expectRejected = async (label, run) => {
+        let error;
+        try {
+          await run();
+        } catch (e) {
+          error = e;
+        }
+        test.matches(error?.message || 'no error thrown',
+          /function cannot be used as a MongoDB selector or as the value of \$where/, label);
+      };
+
+      await expectRejected('find', () =>
+        collection.find({ $where: where }).fetchAsync());
+      await expectRejected('find with $where nested in $or', () =>
+        collection.find({ $or: [{ n: 0 }, { $where: where }] }).fetchAsync());
+      await expectRejected('function as the selector', () =>
+        collection.find(where).fetchAsync());
+      await expectRejected('findOneAsync', () =>
+        collection.findOneAsync({ $where: where }));
+      await expectRejected('countDocuments', () =>
+        collection.countDocuments({ $where: where }));
+      await expectRejected('observeChanges', () =>
+        collection.find({ $where: where }).observeChanges({ added() {} }));
+      await expectRejected('updateAsync', () =>
+        collection.updateAsync({ $where: where }, { $set: { touched: true } }, { multi: true }));
+      await expectRejected('upsertAsync', () =>
+        collection.upsertAsync({ $and: [{ $where: where }] }, { $set: { touched: true } }));
+      await expectRejected('removeAsync', () =>
+        collection.removeAsync({ $where: where }));
+
+      test.equal(await collection.find({}, { sort: { _id: 1 } }).fetchAsync(), docs,
+        'nothing was modified or removed');
+
+      // Minimongo evaluates the function, so local collections keep working.
+      const local = new Mongo.Collection(null);
+      for (const doc of docs) {
+        await local.insertAsync(doc);
+      }
+      test.equal(await local.find({ $where: where }).fetchAsync(), [docs[0]]);
+
+      await collection.dropCollectionAsync();
+    }
+  );
+
+  // An upsert builds the document it would insert with Minimongo before the
+  // write reaches MongoDB, so a string $where in a $pull ran in the server
+  // process, e.g. when a method forwarded a client modifier into an upsert.
+  Tinytest.addAsync(
+    'mongo-livedata - upsert does not run a string $where from the modifier',
+    async function (test) {
+      const collection = new Mongo.Collection(`string_where_upsert_${Random.id()}`);
+      const flag = '__mongoUpsertStringWhereRan';
+      const modifier = {
+        $set: { arr: [{}] },
+        $pull: { arr: { $where: `(globalThis.${flag} = true)` } },
+      };
+      const upserts = [
+        ['upsertAsync', () => collection.upsertAsync({ _id: 'target' }, modifier)],
+        ['updateAsync with upsert', () =>
+          collection.updateAsync({ _id: 'target' }, modifier, { upsert: true })],
+      ];
+
+      try {
+        for (const [label, run] of upserts) {
+          delete globalThis[flag];
+          await test.throwsAsync(run, /string argument to \$where is disabled/, label);
+          test.isUndefined(globalThis[flag], `${label}: $where code ran`);
+        }
+        test.equal(await collection.find().countAsync(), 0, 'nothing was upserted');
+
+        // Queries still send a string $where to MongoDB, which evaluates it;
+        // the Minimongo setting does not apply to them.
+        await collection.insertAsync({ _id: 'high', n: 10 });
+        await collection.insertAsync({ _id: 'low', n: 1 });
+        test.equal(
+          await collection.find({ $where: 'this.n > 5' }).fetchAsync(),
+          [{ _id: 'high', n: 10 }]
+        );
+        const added = [];
+        const handle = await collection
+          .find({ $where: 'this.n > 5' })
+          .observeChanges({ added: id => added.push(id) });
+        handle.stop();
+        test.equal(added, ['high'], 'observeChanges falls back to polling');
+      } finally {
+        delete globalThis[flag];
+        await collection.dropCollectionAsync();
+      }
+    }
+  );
+}
