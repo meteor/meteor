@@ -27,7 +27,9 @@ export class SharedChangeStream {
     this._drivers = new Set();
     this._changeStream = null;
     this._stopped = false;
-    // Last seen resume token; a restart replays from here (startAfter).
+    // Where a restart reopens the stream (startAfter): the resume token the
+    // node driver caches per the change streams spec, which advances past the
+    // last event while other collections write (postBatchResumeToken).
     this._resumeToken = null;
     // A split event is delivered only after every fragment arrives. Keep both
     // this assembly and the last fragment's token across resumable restarts:
@@ -52,9 +54,10 @@ export class SharedChangeStream {
     // Consecutive failures; grows the retry delay so a persistently broken
     // stream (e.g. mid-shutdown) backs off instead of spinning ~10x/sec.
     this._restartFailures = 0;
-    // Whether the CURRENT cursor's failure has already been counted. The driver
-    // emits both 'error' and 'close' for one failure, so this de-dupes the count;
-    // reset in _open for each fresh cursor.
+    // Whether the CURRENT cursor's failure has already been counted. One cursor
+    // can fail twice (an incomplete split event, then an error while its restart
+    // is pending), so this de-dupes the count; reset in _open for each fresh
+    // cursor.
     this._failureCounted = false;
   }
 
@@ -145,55 +148,94 @@ export class SharedChangeStream {
     // Fresh cursor: its failure (if any) has not been counted yet.
     this._failureCounted = false;
 
-    changeStream.on('change', Meteor.bindEnvironment((change) => {
-      if (this._stopped || this._changeStream !== changeStream) return;
-      this._onChange(change);
-    }));
+    this._pump(changeStream);
+  }
 
-    changeStream.on('error', Meteor.bindEnvironment((error) => {
-      // Only the active stream restarts; ignore a superseded one.
-      if (this._stopped || this._changeStream !== changeStream) return;
-      console.error('ChangeStream error:', {
+  // Pulls events with next() instead of listening for 'change'. A listener
+  // also gets 'close' each time the driver replaces its cursor to resume, so
+  // restarting on 'close' threw away a stream the driver had already resumed
+  // and reopened it from our own, older token. next() resumes inside the
+  // driver for as long as each resume succeeds and rejects only once the
+  // stream is finished, which leaves _onStreamError a single failure path.
+  _pump(changeStream) {
+    // The driver's cached token belongs to the event just returned: read it
+    // before the next pull can move it.
+    const dispatch = Meteor.bindEnvironment(
+      (change) => this._onChange(change, changeStream.resumeToken)
+    );
+    const fail = Meteor.bindEnvironment((error) => this._onStreamError(changeStream, error));
+    (async () => {
+      while (!this._stopped && this._changeStream === changeStream) {
+        let change;
+        try {
+          change = await changeStream.next();
+        } catch (error) {
+          fail(error);
+          return;
+        }
+        if (this._stopped || this._changeStream !== changeStream) return;
+        dispatch(change);
+      }
+    })();
+  }
+
+  // The driver is done with this stream: a resume attempt failed, the error is
+  // not resumable, or the server ended the cursor (e.g. after an invalidate).
+  _onStreamError(changeStream, error) {
+    // _closeStream() replaces this._changeStream before closing, so a
+    // deliberate close (and a superseded stream) won't loop into a restart.
+    if (this._stopped || this._changeStream !== changeStream) return;
+    const closed = this._isStreamClosedError(error);
+    console.error(
+      closed
+        ? 'ChangeStream closed unexpectedly, scheduling restart:'
+        : 'ChangeStream error:',
+      {
         collectionName: this._collectionName,
         driverCount: this._drivers.size,
         resumeTokenPresent: !!this._resumeToken,
         error,
-      });
-      // A non-resumable error means resuming from the token can never succeed
-      // (it aged out of the oplog, or the next event is over 16MB), so watch()
-      // reopens but every getMore fails with the same error again —
-      // an endless error→restart loop that re-sends the dead token. Drop the
-      // token so the restart falls back to startAtOperationTime (now), and flag
-      // the stream so the reopened cursor reconciles its drivers: events in the
-      // lost window were never delivered.
-      if (this._isNonResumableError(error)) {
-        this._resumeToken = null;
-        this._pendingSplitEvent = null;
-        this._historyLost = true;
       }
-      this._noteFailure();
-      this._scheduleRestart(this._restartDelay(
-        Meteor?.settings?.packages?.mongo?.changeStream?.delay?.error || 100
-      ));
-    }));
-
-    changeStream.on('close', Meteor.bindEnvironment(() => {
-      // _closeStream() replaces this._changeStream before closing, so a
-      // deliberate close fails this check and won't loop into a restart.
-      if (this._stopped || this._changeStream !== changeStream) return;
-      console.error('ChangeStream closed unexpectedly, scheduling restart:', {
-        collectionName: this._collectionName,
-        driverCount: this._drivers.size,
-        resumeTokenPresent: !!this._resumeToken,
-      });
-      this._noteFailure();
-      this._scheduleRestart(this._restartDelay(
-        Meteor?.settings?.packages?.mongo?.changeStream?.delay?.close || 100
-      ));
-    }));
+    );
+    if (this._isNonResumableError(error)) {
+      // Resuming from the token can never succeed (it aged out of the oplog,
+      // or the next event is over 16MB), so reopening with it would fail on
+      // every getMore again: an endless error→restart loop. Drop the token so
+      // the restart falls back to startAtOperationTime (now), and flag the
+      // stream so the reopened cursor reconciles its drivers: events in the
+      // lost window were never delivered.
+      this._resumeToken = null;
+      this._pendingSplitEvent = null;
+      this._historyLost = true;
+    } else if (!this._historyLost) {
+      // The driver's cached token keeps advancing on empty batches while this
+      // collection is quiet, so it is never older than the last event's. A
+      // stream that failed before its first event has one too, so the restart
+      // resumes there instead of skipping to "now". Not once a resync is
+      // pending: that restart must start from a fresh time (see _onChange).
+      this._resumeToken = changeStream.resumeToken ?? this._resumeToken;
+    }
+    this._noteFailure();
+    const delays = Meteor?.settings?.packages?.mongo?.changeStream?.delay;
+    this._scheduleRestart(this._restartDelay(
+      (closed ? delays?.close : delays?.error) || 100
+    ));
   }
 
-  _onChange(change) {
+  // What next() rejects with when the server ended the cursor (the collection
+  // was dropped or renamed) rather than failing a command. A close we asked
+  // for never gets this far: _onStreamError ignores a superseded stream.
+  _isStreamClosedError(error) {
+    return (
+      error?.message === 'ChangeStream is closed' ||
+      error?.name === 'MongoCursorExhaustedError'
+    );
+  }
+
+  // resumeToken is where a restart resumes once this event is handled: the
+  // driver's cached token (see _pump), which for the last event of a batch can
+  // already be past the event's own _id.
+  _onChange(change, resumeToken = change?._id) {
     // Once a cursor needs resync, none of its remaining events can release a
     // fence or repopulate the discarded token while the restart is scheduled.
     // _restart clears _historyLost only after opening the replacement cursor,
@@ -217,7 +259,7 @@ export class SharedChangeStream {
       } else {
         this._pendingSplitEvent = { change: fields, fragment, of };
       }
-      this._resumeToken = change._id;
+      this._resumeToken = resumeToken;
       if (fragment < of) return;
       change = this._pendingSplitEvent.change;
       this._pendingSplitEvent = null;
@@ -233,8 +275,8 @@ export class SharedChangeStream {
     this._restartFailures = 0;
 
     // Remember the resume token so a restart picks up here (see _open).
-    if (change && change._id) {
-      this._resumeToken = change._id;
+    if (resumeToken) {
+      this._resumeToken = resumeToken;
     }
 
     // Multicast to every driver; each runs its own matcher/projection, advances
@@ -272,8 +314,8 @@ export class SharedChangeStream {
   //     $changeStreamSplitLargeEvent. Retain recovery for this residual case;
   //     retrying the same token would still fail forever.
   // Everything else is treated as RESUMABLE and keeps the token. This matters:
-  // the mongo driver retries resumable errors internally and only emits an
-  // 'error' event after its own retry gives up, re-emitting the ORIGINAL error —
+  // the mongo driver resumes resumable errors internally and next() rejects only
+  // after a resume attempt fails, with the ORIGINAL error —
   // for a connectivity outage that is a MongoNetworkError (or CursorNotFound),
   // which the driver classifies as resumable by type, NOT by any error label. So
   // we must not treat "no ResumableChangeStreamError label" as non-resumable, or
@@ -298,8 +340,8 @@ export class SharedChangeStream {
     }, delayMs);
   }
 
-  // Count a failure of the current cursor at most once, even though the driver
-  // emits both 'error' and 'close' for a single failure. Reset per cursor in
+  // Count a failure of the current cursor at most once, even if it fails twice
+  // (see _failureCounted). Reset per cursor in
   // _open. (A failed REOPEN is counted directly in _restart's catch — no cursor
   // was created there, so this flag doesn't apply.)
   _noteFailure() {

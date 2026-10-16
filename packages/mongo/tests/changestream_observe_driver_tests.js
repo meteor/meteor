@@ -2760,7 +2760,7 @@ Tinytest.addAsync(
         { code: 286, codeName: 'ChangeStreamHistoryLost' }
       );
       historyLost.errorLabels = ['NonResumableChangeStreamError'];
-      streamBefore.emit('error', historyLost);
+      shared._onStreamError(streamBefore, historyLost);
 
       // The token must be dropped so the pending restart falls back to
       // startAtOperationTime instead of re-sending the dead token forever.
@@ -2923,13 +2923,19 @@ Tinytest.addAsync(
       // carries NO ResumableChangeStreamError label and is not code 286/280. It
       // must NOT clear the still-valid token or force a full-collection resync —
       // resuming via startAfter will succeed once the topology recovers. Token
-      // handling runs synchronously in the 'error' handler, so assert immediately.
+      // handling runs synchronously in _onStreamError, so assert immediately.
       const networkErr = Object.assign(new Error('connection reset by peer'), {
         hasErrorLabel: () => false,
       });
-      streamBefore.emit('error', networkErr);
+      shared._onStreamError(streamBefore, networkErr);
 
-      test.equal(shared._resumeToken, token, 'resume token preserved on a resumable network error');
+      // Kept, and taken from the driver's spec-cached token when it has one.
+      test.isTrue(!!shared._resumeToken, 'resume token kept on a resumable network error');
+      test.equal(
+        shared._resumeToken,
+        streamBefore.resumeToken ?? token,
+        'restart resumes from the driver\'s cached resume token'
+      );
       test.isFalse(shared._historyLost, 'history-lost not flagged for a resumable error');
     } finally {
       // Stop before the restart timer reopens with the preserved token.
@@ -2956,7 +2962,7 @@ Tinytest.addAsync(
       const fatal = Object.assign(new Error('change stream fatal'), {
         code: 280, codeName: 'ChangeStreamFatalError',
       });
-      streamBefore.emit('error', fatal);
+      shared._onStreamError(streamBefore, fatal);
 
       test.equal(shared._resumeToken, null, 'token cleared on a fatal (280) error');
       test.isTrue(shared._historyLost, 'history-lost flagged on a fatal (280) error');
@@ -3044,8 +3050,11 @@ const withLargeChangeStream = async (test, options, run) => {
       state.delivered.push(change);
       return onDriverChange.call(this, change);
     };
-    state.dispatch = shared._onChange.bind(shared);
-    shared._onChange = change => {
+    const dispatch = shared._onChange.bind(shared);
+    const resumeTokens = new WeakMap();
+    state.dispatch = change => dispatch(change, resumeTokens.get(change));
+    shared._onChange = (change, resumeToken) => {
+      resumeTokens.set(change, resumeToken);
       if (change.splitEvent) state.fragments.push(change);
       return options.onChange
         ? options.onChange(change, state)
@@ -3167,7 +3176,7 @@ Tinytest.addAsync(
         if (fragment && fragment < change.splitEvent.of && !interrupted.has(fragment)) {
           interrupted.add(fragment);
           discardedStream = state.shared._changeStream;
-          discardedStream.emit('error', new Error('test connection reset between fragments'));
+          state.shared._onStreamError(discardedStream, new Error('test connection reset between fragments'));
         }
       },
     }, async state => {
@@ -3208,7 +3217,7 @@ for (const code of [280, 286]) {
           if (change.splitEvent?.fragment === 1 && !interrupted) {
             interrupted = true;
             discardedStream = state.shared._changeStream;
-            discardedStream.emit('error', Object.assign(new Error('test non-resumable gap'), { code }));
+            state.shared._onStreamError(discardedStream, Object.assign(new Error('test non-resumable gap'), { code }));
           }
         },
       }, async state => {
@@ -3363,6 +3372,57 @@ Tinytest.addAsync(
 );
 
 Tinytest.addAsync(
+  'changestream - nothing pulled after an incomplete split event restores the dropped token (#14787)',
+  async test => {
+    let pulled = false;
+    await withLargeChangeStream(test, {
+      preImages: true,
+      onChange(change, state) {
+        if (change.splitEvent?.fragment === 2) return;
+        if (change.documentKey?._id === 'pulled-before-restart') pulled = true;
+        state.dispatch(change);
+      },
+    }, async state => {
+      const { shared } = state;
+      // The incomplete event leaves its cursor open until the restart fires, so
+      // hold the restart to keep that window open.
+      let restartsHeld = 0;
+      shared._scheduleRestart = () => { restartsHeld++; };
+      try {
+        let done = false;
+        const pending = withFence(() => state.c.updateAsync('big', {
+          $set: { big: 'b'.repeat(9 * 1024 * 1024), v: 1 },
+        })).then(() => { done = true; });
+        test.isTrue(await waitFor(() => restartsHeld === 1, 10000), 'the missing fragment schedules a restart');
+        test.equal(shared._resumeToken, null, 'the incomplete event drops the token');
+        const streamBefore = shared._changeStream;
+
+        await state.raw.insertOne({ _id: 'pulled-before-restart' });
+        test.isTrue(await waitFor(() => pulled, 5000), 'the open cursor still pulls later events');
+        test.equal(shared._resumeToken, null, 'a later event does not restore the token');
+
+        shared._onStreamError(streamBefore, new Error('connection reset by peer'));
+        test.equal(shared._resumeToken, null, 'a resumable error does not restore the token');
+
+        delete shared._scheduleRestart;
+        shared._scheduleRestart(0);
+        test.isTrue(await waitFor(() => state.opens.length === 2, 5000), 'the restart reopens the cursor');
+        // A restored token would reopen with startAfter and skip the ping, so
+        // the resync could not release the fence of a write whose event was
+        // dropped while the restart was pending.
+        test.isTrue(!!state.opens[1].startAtOperationTime, 'the reopen starts from a fresh time');
+        test.isFalse('startAfter' in state.opens[1], 'the reopen does not resume from a token');
+        test.isTrue(await waitFor(() => done, 10000), 'the resync releases the skipped write fence');
+        if (done) await pending;
+        test.equal(state.resyncs, 1);
+      } finally {
+        delete shared._scheduleRestart;
+      }
+    });
+  }
+);
+
+Tinytest.addAsync(
   'changestream - a BSONObjectTooLarge (10334) error is non-resumable and clears the token (#14763)',
   async function (test) {
     const c = makeCollection();
@@ -3379,7 +3439,7 @@ Tinytest.addAsync(
       const tooLarge = Object.assign(new Error('BSONObj size: 18874887 is invalid'), {
         code: 10334, codeName: 'BSONObjectTooLarge',
       });
-      streamBefore.emit('error', tooLarge);
+      shared._onStreamError(streamBefore, tooLarge);
 
       test.equal(shared._resumeToken, null, 'token cleared on BSONObjectTooLarge');
       test.isTrue(shared._historyLost, 'resync flagged on BSONObjectTooLarge');
@@ -3410,13 +3470,13 @@ Tinytest.addAsync(
     const shared = driver._sharedStream;
     const onChange = shared._onChange.bind(shared);
     let lost = false;
-    shared._onChange = change => {
+    shared._onChange = (change, ...rest) => {
       if (!lost && change.operationType === 'update' && change.documentKey._id === 'big') {
         lost = true;
-        shared._changeStream.emit('error', Object.assign(new Error('test history lost'), { code: 286 }));
+        shared._onStreamError(shared._changeStream, Object.assign(new Error('test history lost'), { code: 286 }));
         return;
       }
-      onChange(change);
+      onChange(change, ...rest);
     };
     let resyncs = 0;
     const origResync = driver._resyncAfterHistoryLost.bind(driver);
@@ -3475,7 +3535,7 @@ Tinytest.addAsync(
       const tooLarge = Object.assign(new Error('BSONObj size: 18874887 is invalid'), {
         code: 10334, codeName: 'BSONObjectTooLarge',
       });
-      shared._changeStream.emit('error', tooLarge);
+      shared._onStreamError(shared._changeStream, tooLarge);
       await waitFor(() => resyncCalls === 1 && !shared._restarting, 5000);
       test.isFalse(driver._resyncPending, 'the hold is lifted after a failed resync');
 
@@ -3489,6 +3549,52 @@ Tinytest.addAsync(
       test.isTrue(outcome !== TIMEOUT, 'later writes still release their fence');
     } finally {
       delete driver._resyncAfterHistoryLost;
+      handle.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - a quiet collection resumes from the driver\'s cached token, past its last event',
+  async function (test) {
+    const c = makeCollection();
+    const other = makeCollection();
+    const handle = await c.find({}).observeChanges({ added: function () { } });
+    test.isTrue(isChangeStreamDriver(handle));
+    const shared = handle._multiplexer._observeDriver._sharedStream;
+    const stream = shared._changeStream;
+
+    try {
+      await c.insertAsync({ name: 'last event on this collection' });
+      await waitFor(() => !!shared._resumeToken, 3000);
+      const afterLastEvent = shared._resumeToken;
+
+      // Writes elsewhere advance the oplog. The driver caches each empty
+      // batch's postBatchResumeToken (change streams spec), so its token moves
+      // past this collection's last event; a token kept from that event would
+      // age out of the oplog first and force a full resync on restart.
+      for (let i = 0; i < 3; i++) await other.insertAsync({ i });
+      const advanced = await waitFor(
+        () => stream.resumeToken?._data !== afterLastEvent?._data,
+        5000
+      );
+      test.isTrue(advanced, 'the cached token advances while this collection is quiet');
+
+      shared._onStreamError(
+        stream,
+        Object.assign(new Error('connection reset by peer'), { hasErrorLabel: () => false })
+      );
+      test.equal(shared._resumeToken, stream.resumeToken, 'a restart resumes from the advanced token');
+
+      // The restarted stream still delivers new events.
+      const results = [];
+      const handle2 = await c.find({}).observeChanges({ added: (id, fields) => results.push(fields.name) });
+      await waitFor(() => shared._changeStream && shared._changeStream !== stream, 3000);
+      await c.insertAsync({ name: 'after restart' });
+      await waitFor(() => results.includes('after restart'), 3000);
+      test.isTrue(results.includes('after restart'), 'events flow after the restart');
+      handle2.stop();
+    } finally {
       handle.stop();
     }
   }
@@ -3575,13 +3681,12 @@ Tinytest.addAsync(
       shared._restartFailures = 4; test.equal(shared._restartDelay(100), 800);
       shared._restartFailures = 99; test.equal(shared._restartDelay(100), 5000);
 
-      // The driver emits both 'error' and 'close' for one failure; _noteFailure
-      // must count that single cursor failure once, not twice.
+      // One cursor failure reported twice must count once.
       shared._restartFailures = 0;
       shared._failureCounted = false;
       shared._noteFailure();
       shared._noteFailure();
-      test.equal(shared._restartFailures, 1, 'error+close for one cursor counts a single failure');
+      test.equal(shared._restartFailures, 1, 'a cursor failure reported twice counts once');
 
       // A delivered event means the reopened stream is healthy: reset the count.
       shared._onChange({ _id: { _data: 'tok' } });
