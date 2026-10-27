@@ -4,10 +4,8 @@ Package.describe({
 });
 
 Npm.depends({
-  nodemailer: '8.0.3',
+  nodemailer: '10.6.4',
   'stream-buffers': '3.0.3',
-  '@types/nodemailer': '7.0.9',
-  'nodemailer-openpgp': '2.2.1',
 });
 
 Package.onUse(function (api) {

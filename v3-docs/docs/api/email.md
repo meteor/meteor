@@ -130,6 +130,8 @@ The hook function will receive an object with the options for Nodemailer.
 
 <ApiBox name="Email.customTransport" hasCustomExample/>
 
+The built-in transport rejects messages that request OpenPGP through a nonempty `encryptionKeys` or `shouldSign: true`. Configure a custom transport that signs or encrypts the message before sending it. The custom transport receives the original options.
+
 > `Email.customTransport` is only available since Email v2.2
 
 There are scenarios when you have your own transport set up, be it an SDK
