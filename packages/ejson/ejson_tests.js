@@ -126,6 +126,67 @@ Tinytest.add('ejson - clone', test => {
   testCloneArgs(1, 2, 'foo', [4]);
 });
 
+Tinytest.add("ejson - clone preserves objects with a callee field", (test) => {
+  const value = { callee: "incoming", name: "Ada" };
+  const copy = EJSON.clone(value);
+  test.isFalse(Array.isArray(copy));
+  test.equal(copy, { callee: "incoming", name: "Ada" });
+  test.isFalse(copy === value);
+
+  const arrayLike = { 0: "first", length: 1, callee: null };
+  test.equal(EJSON.clone(arrayLike), { 0: "first", length: 1, callee: null });
+});
+
+Tinytest.add("ejson - clone preserves nested callee objects independently", (test) => {
+  const value = { people: [{ callee: "incoming", details: { name: "Ada" } }] };
+  const copy = EJSON.clone(value);
+  test.equal(copy, { people: [{ callee: "incoming", details: { name: "Ada" } }] });
+  copy.people[0].details.name = "Grace";
+  test.equal(value.people[0].details.name, "Ada");
+});
+
+Tinytest.add("ejson - stringify preserves objects with a callee field in every mode", (test) => {
+  const modes = [undefined, { canonical: true }, { indent: true }, { canonical: true, indent: 2 }];
+  modes.forEach((options) => {
+    test.equal(JSON.parse(EJSON.stringify({ callee: "incoming", name: "Ada" }, options)), {
+      callee: "incoming",
+      name: "Ada",
+    });
+    test.equal(
+      JSON.parse(EJSON.stringify({ person: { callee: "incoming", name: "Ada" } }, options)),
+      {
+        person: { callee: "incoming", name: "Ada" },
+      },
+    );
+    test.equal(JSON.parse(EJSON.stringify({ 0: "first", length: 1, callee: null }, options)), {
+      0: "first",
+      length: 1,
+      callee: null,
+    });
+  });
+});
+
+Tinytest.add(
+  "ejson - strict and non-strict arguments retain clone and stringify behavior",
+  (test) => {
+    const strictArguments = function () {
+      "use strict";
+      return arguments;
+    };
+    // Function's body is not a module and deliberately creates non-strict arguments.
+    const nonStrictArguments = new Function("return arguments;");
+    [strictArguments, nonStrictArguments].forEach((getArguments) => {
+      const value = getArguments(1, { name: "Ada" });
+      const copy = EJSON.clone(value);
+      test.equal(copy, [1, { name: "Ada" }]);
+      copy[1].name = "Grace";
+      test.equal(value[1].name, "Ada");
+      test.equal(JSON.parse(EJSON.stringify(value, { canonical: true })), [1, { name: "Ada" }]);
+      test.equal(JSON.parse(EJSON.stringify(value, { indent: true })), [1, { name: "Ada" }]);
+    });
+  },
+);
+
 Tinytest.add('ejson - stringify', test => {
   test.equal(EJSON.stringify(null), 'null');
   test.equal(EJSON.stringify(true), 'true');
