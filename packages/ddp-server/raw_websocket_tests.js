@@ -155,6 +155,31 @@ function httpGet(url) {
   });
 }
 
+function rawUpgradeRequest(target) {
+  const { hostname, port } = new URL(Meteor.absoluteUrl());
+  return new Promise((resolve, reject) => {
+    let response = '';
+    const socket = net.connect(Number(port), hostname, () => {
+      socket.write(
+        'GET ' + target + ' HTTP/1.1\r\n' +
+        'Host: ' + hostname + ':' + port + '\r\n' +
+        'Connection: Upgrade\r\n' +
+        'Upgrade: websocket\r\n' +
+        'Sec-WebSocket-Version: 13\r\n' +
+        'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n' +
+        '\r\n'
+      );
+    });
+    socket.setTimeout(5000, () => {
+      socket.destroy();
+      reject(new Error('server did not close the socket within 5s'));
+    });
+    socket.on('data', (chunk) => { response += chunk; });
+    socket.on('close', () => resolve(response));
+    socket.on('error', reject);
+  });
+}
+
 // --- Tests that run in BOTH modes ---
 
 Tinytest.addAsync(
@@ -266,6 +291,15 @@ if (disableSockJS) {
         },
         onComplete
       );
+    }
+  );
+
+  Tinytest.addAsync(
+    'stream server - DISABLE_SOCKJS: upgrade with an unparseable target gets 400',
+    async function (test) {
+      const response = await rawUpgradeRequest('//a:99999');
+      test.matches(response, /^HTTP\/1\.1 400 /,
+        'upgrade target that new URL() rejects must get 400, not crash the server');
     }
   );
 }
