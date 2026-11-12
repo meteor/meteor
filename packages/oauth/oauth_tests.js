@@ -151,6 +151,29 @@ Tinytest.addAsync("oauth - _endOfLoginResponse with redirect loginStyle supports
   }
 );
 
+Tinytest.add("oauth - _stateFromQuery accepts only a string state", test => {
+  const state = { loginStyle: 'popup', credentialToken: 'token' };
+  test.equal(
+    OAuth._stateFromQuery({
+      state: Buffer.from(JSON.stringify(state)).toString('base64'),
+    }),
+    state
+  );
+
+  let elementReads = 0;
+  const arrayLike = new Proxy({ length: 1024 }, {
+    get: (target, key) => {
+      if (typeof key === 'string' && /^\d+$/.test(key)) elementReads++;
+      return target[key];
+    },
+  });
+
+  [arrayLike, [123, 125], 123, null, undefined].forEach(value => {
+    test.throws(() => OAuth._stateFromQuery({ state: value }));
+  });
+  test.equal(elementReads, 0);
+});
+
 Tinytest.add('oauth - redirect origin respects the app root and localhost alias', test => {
   const options = Meteor.absoluteUrl.defaultOptions;
   const rootUrl = options.rootUrl;

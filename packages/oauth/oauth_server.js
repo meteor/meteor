@@ -63,13 +63,12 @@ OAuth._generateState = (loginStyle, credentialToken, redirectUrl) => {
 };
 
 OAuth._stateFromQuery = query => {
-  let string;
-  try {
-    string = Buffer.from(query.state, 'base64').toString('binary');
-  } catch (e) {
-    Log.warn(`Unable to base64 decode state from OAuth query: ${query.state}`);
-    throw e;
+  if (typeof query.state !== 'string') {
+    Log.warn(`Unable to decode state from OAuth query: expected a string, got ${typeof query.state}`);
+    throw new TypeError('OAuth state must be a string');
   }
+
+  const string = Buffer.from(query.state, 'base64').toString('binary');
 
   try {
     return JSON.parse(string);
