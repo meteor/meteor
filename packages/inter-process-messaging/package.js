@@ -6,7 +6,6 @@ Package.describe({
 });
 
 Npm.depends({
-  uuid: "8.3.2",
   arson: "0.2.6"
 });
 
