@@ -27,9 +27,6 @@
     "pretest": "ios-sim start --devicetypeid=iPhone-11-Pro-Max",
     "test": "cordova-paramedic --plugin . --platform ios --target 'iPhone-11-Pro-Max' --args=--buildFlag='-UseModernBuildSystem=0' --verbose"
   },
-  "dependencies": {
-    "xcode": "^2.0.0"
-  },
   "devDependencies": {
     "cordova": "^13.0.0",
     "cordova-paramedic": "github:meteor/cordova-paramedic#40df66c3efc2f0db4d66b8c172174a68c031c114",
