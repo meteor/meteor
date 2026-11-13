@@ -4,7 +4,7 @@ Package.describe({
 });
 
 Npm.depends({
-  postcss: '8.5.1',
+  postcss: '8.5.32',
   cssnano: '5.1.15'
 });
 
