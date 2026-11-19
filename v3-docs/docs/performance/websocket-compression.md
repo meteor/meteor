@@ -102,3 +102,52 @@ When enabled, the default configuration uses:
 - Memory level: Z_MIN_MEMLEVEL (minimum memory usage)
 - Context takeover: Disabled
 - Window bits: Z_MIN_WINDOWBITS (minimum window size)
+
+## Limits on incoming compressed messages
+
+When compression is on, the server decompresses each incoming message before DDP reads it. A small compressed message can decompress to many times its size, so the server limits how much memory decompression uses. These limits apply to the default `sockjs` transport.
+
+| Setting | Default | What it limits |
+| --- | --- | --- |
+| `SERVER_WEBSOCKET_MAX_INFLATED_BYTES` | `67108863` (about 64 MiB) | The decompressed size of one message. |
+| `SERVER_WEBSOCKET_INFLATE_BUDGET_BYTES` | `268435452` (about 256 MiB) | The decompressed data that all connections hold at the same time while their messages decompress. |
+
+Each connection decompresses one message at a time. Messages that arrive in the meantime wait in a queue for that connection, compressed or not. The two queue limits come from `SERVER_WEBSOCKET_MAX_INFLATED_BYTES`:
+
+- The waiting messages can hold at most `SERVER_WEBSOCKET_MAX_INFLATED_BYTES` bytes, counted at the size they arrived. The default is about 64 MiB.
+- At most one message per KiB of `SERVER_WEBSOCKET_MAX_INFLATED_BYTES` can wait, rounded up. The default is 65,536 messages.
+
+Set each variable to a positive whole number of bytes. Any other value makes the server throw an error that names the variable when it sets up compression at startup.
+
+When a message reaches a limit, the server closes that connection with WebSocket close code `1010` and a reason that names the limit. Meteor clients then reconnect.
+
+### Find which limit closed a connection
+
+The client receives the close code and reason in the WebSocket `close` event. Each reason names one limit:
+
+| Close reason | Limit reached |
+| --- | --- |
+| `permessage-deflate: Inflated WebSocket message exceeds the maximum size` | One message decompressed past `SERVER_WEBSOCKET_MAX_INFLATED_BYTES`. |
+| `permessage-deflate: Inflated WebSocket message exceeds the inflate budget` | The messages decompressing on all connections together passed `SERVER_WEBSOCKET_INFLATE_BUDGET_BYTES`. |
+| `permessage-deflate: WebSocket messages waiting to inflate exceed the queue message limit` | Too many messages waited on one connection. |
+| `permessage-deflate: WebSocket messages waiting to inflate exceed the queue byte limit` | The messages waiting on one connection held too many bytes. |
+
+The WebSocket library also rejects any message larger than 67,108,863 bytes, before or after decompression. It closes the connection with code `1009` and the reason `WebSocket frame length too large`. Raising `SERVER_WEBSOCKET_MAX_INFLATED_BYTES` does not change that limit.
+
+### When valid traffic reaches a limit
+
+The budget is shared by all connections. The default holds four messages of about 64 MiB at once. If five clients each send a 60 MiB message at the same moment, the server closes at least one of them. The connection that pushes the total over the budget is the one that closes, and it may not be the client that sent the largest message. Small DDP messages hold the budget only while they decompress, so they rarely reach it.
+
+The queue fills when a client sends compressed messages faster than the server decompresses them, even when each message is small. A client that writes more than 65,536 messages in one burst can reach the queue message limit, because the server decompresses them one at a time.
+
+### Change the limits
+
+- If several clients send large messages at the same time, raise `SERVER_WEBSOCKET_INFLATE_BUDGET_BYTES`. The server can then hold that much decompressed data at once, so make sure it has the memory.
+- If a client sends bursts larger than the queue allows, raise `SERVER_WEBSOCKET_MAX_INFLATED_BYTES`. Both queue limits grow with it. The largest message stays at 67,108,863 bytes, because the WebSocket library rejects anything larger.
+- On a server with little memory, lower `SERVER_WEBSOCKET_MAX_INFLATED_BYTES`. The largest message and both queue limits shrink with it.
+- To serve connections without decompressing incoming messages, set `SERVER_WEBSOCKET_COMPRESSION=false`. None of these limits apply then, and messages use more bandwidth.
+
+```bash
+# Let eight messages of about 64 MiB decompress at the same time
+SERVER_WEBSOCKET_INFLATE_BUDGET_BYTES=536870904
+```

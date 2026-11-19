@@ -1,5 +1,7 @@
 import once from 'lodash.once';
 import zlib from 'node:zlib';
+import { configureBoundedDeflate, readInflateLimits } from './inflate_guard.js';
+import { closeUnroutedUpgrades } from './unrouted_upgrade.js';
 
 // By default, we use the permessage-deflate extension with default
 // configuration. If $SERVER_WEBSOCKET_COMPRESSION is set, then it must be valid
@@ -7,6 +9,12 @@ import zlib from 'node:zlib';
 // at all; otherwise, the JSON value is used as an argument to deflate's
 // configure method; see
 // https://github.com/faye/permessage-deflate-node/blob/master/README.md
+//
+// Inbound inflation is bounded (see inflate_guard.js). Set
+// $SERVER_WEBSOCKET_MAX_INFLATED_BYTES to change the largest inflated message
+// (default ~64 MiB) and, with it, how much each socket can queue behind the
+// message it is inflating. Set $SERVER_WEBSOCKET_INFLATE_BUDGET_BYTES to change
+// the most inflated output all sockets can hold at once (default ~256 MiB).
 //
 // (We do this in an _.once instead of at startup, because we don't want to
 // crash the tool during isopacket load if your JSON doesn't parse. This is only
@@ -19,14 +27,14 @@ var websocketExtensions = once(function () {
     JSON.parse(process.env.SERVER_WEBSOCKET_COMPRESSION) : {};
 
   if (websocketCompressionConfig) {
-    extensions.push(Npm.require('permessage-deflate2').configure({
+    extensions.push(configureBoundedDeflate(Npm.require('permessage-deflate2'), {
       threshold: 1024,
       level: zlib.constants.Z_BEST_SPEED,
       memLevel: zlib.constants.Z_MIN_MEMLEVEL,
       noContextTakeover: true,
       maxWindowBits: zlib.constants.Z_MIN_WINDOWBITS,
-      ...(websocketCompressionConfig || {})
-    }));
+      ...(websocketCompressionConfig || {}),
+    }, readInflateLimits()));
   }
 
   return extensions;
@@ -83,6 +91,8 @@ StreamServer = function (httpServer = WebApp.httpServer) {
   }
 
   self.server = sockjs.createServer(serverOptions);
+
+  closeUnroutedUpgrades(httpServer);
 
   // Install the sockjs handlers, but we want to keep around our own particular
   // request handler that adjusts idle timeouts while we have an outstanding

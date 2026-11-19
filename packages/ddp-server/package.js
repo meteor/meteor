@@ -79,4 +79,6 @@ Package.onTest(function (api) {
   api.addFiles("session_view_tests.js", ["server"]);
   api.addFiles("crossbar_tests.js", ["server"]);
   api.addFiles("stream_server_tests.js", "server");
+  api.addFiles("inflate_guard_tests.js", "server");
+  api.addFiles("unrouted_upgrade_tests.js", "server");
 });
