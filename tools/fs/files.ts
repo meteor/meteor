@@ -337,9 +337,9 @@ export function realpathOrNull(path: string) {
   }
 }
 
-export function rm_recursive_async(path: string) {
+export function rm_recursive_async(path: string, { glob = true }: { glob?: boolean } = {}) {
   return new Promise<void>((resolve, reject) => {
-    rimraf(convertToOSPath(path), (err: Error) => err
+    rimraf(convertToOSPath(path), { disableGlob: !glob }, (err: Error) => err
       ? reject(err)
       : resolve());
   });

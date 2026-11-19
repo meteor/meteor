@@ -1901,21 +1901,48 @@ main.registerCommand({
   // Always clean the default .meteor/local directory to prevent regressions.
   // When METEOR_LOCAL_DIR is set, also clean the custom local directory.
   const defaultLocalRelative = files.pathJoin('.meteor', 'local');
-  const customLocalRelative = process.env.METEOR_LOCAL_DIR || null;
+  const customLocalRelative = process.env.METEOR_LOCAL_DIR
+    ? files.convertToStandardPath(process.env.METEOR_LOCAL_DIR)
+    : null;
   const localDirs = [defaultLocalRelative];
   if (customLocalRelative && customLocalRelative !== defaultLocalRelative) {
     localDirs.push(customLocalRelative);
   }
 
-  const resetMeteorNpmCachePromise = options['skip-cache'] ? Promise.resolve() : files.rm_recursive_async(
-    files.pathJoin(options.appDir, "node_modules", ".cache", "meteor")
-  );
+  const resetPaths = require('./reset-paths.js');
+
+  // Stop before deleting anything if a local dir resolves outside the app.
+  const realAppDir = resetPaths.resolveAppDir(options.appDir);
+  if (!realAppDir) {
+    Console.error(`reset: cannot resolve the app directory ${options.appDir}.`);
+    return 1;
+  }
+  const outside = resetPaths.findLocalDirOutsideApp(options.appDir, realAppDir, localDirs);
+  if (outside) {
+    Console.error(`reset: ${outside.rel} resolves to ${outside.realPath}, which is not inside the app.`);
+    Console.error();
+    Console.error(
+      "meteor reset deletes only files inside the app. Remove the link. To keep",
+      "the local directory outside the app, set METEOR_LOCAL_DIR instead.");
+    return 1;
+  }
+
+  // The project controls the file names under these paths. With glob on,
+  // rimraf can expand a name like "{..,x}" while it recurses and delete
+  // outside the path it was given.
+  const removeLiteral = (p) => files.rm_recursive_async(p, { glob: false });
 
   const rspackHelpers = require('../tool-env/rspack.js');
-  const rspackAppContexts = rspackHelpers.getRspackAppContexts(options.appDir);
-  const resetRspackPromises = rspackAppContexts.map((contextPath) => files.rm_recursive_async(
-    contextPath
-  ));
+  const resetCachePromises = resetPaths.keepResetPathsInsideApp(
+    realAppDir,
+    localDirs.map((rel) => files.pathResolve(options.appDir, rel)),
+    [
+      ...(options['skip-cache'] ? [] : [
+        files.pathJoin(options.appDir, "node_modules", ".cache", "meteor"),
+      ]),
+      ...rspackHelpers.getRspackAppContexts(options.appDir),
+    ],
+  ).map(removeLiteral);
 
   if (options.db) {
     // XXX detect the case where Meteor is running the app, but
@@ -1937,10 +1964,9 @@ main.registerCommand({
 
     await Promise.all([
       ...localDirs.map((rel) =>
-        files.rm_recursive_async(files.pathResolve(options.appDir, rel))
+        removeLiteral(files.pathResolve(options.appDir, rel))
       ),
-      resetMeteorNpmCachePromise,
-      ...resetRspackPromises,
+      ...resetCachePromises,
     ]);
 
     Console.info("Project reset.");
@@ -1964,10 +1990,9 @@ main.registerCommand({
 
   var allRemovePromises = [
     ...allExceptDb.map((_path) =>
-      files.rm_recursive_async(files.pathJoin(options.appDir, _path))
+      removeLiteral(files.pathResolve(options.appDir, _path))
     ),
-    resetMeteorNpmCachePromise,
-    ...resetRspackPromises,
+    ...resetCachePromises,
   ];
   await Promise.all(allRemovePromises);
   Console.info("Project reset.");

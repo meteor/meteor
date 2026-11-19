@@ -1007,6 +1007,8 @@ meteor reset [--db]
 **Flags:**
 - `--db` - Also removes the local MongoDB database
 
+`meteor reset` deletes files only inside the app. If the project's `.meteor` or `.meteor/local` directory is a link that resolves outside the app, the command stops without deleting anything. Build output paths that resolve outside the app are skipped. To keep the local directory outside the app, set `METEOR_LOCAL_DIR` instead of using a link; `meteor reset` still resets that directory.
+
 ::: warning
 Reset with `--db` flag deletes your data! Make sure you do not have any information you care about in your local mongo database by running `meteor mongo`. From the mongo shell, use `show collections` and `db.<collection>.find()` to inspect your data.
 :::
