@@ -32,6 +32,11 @@ const setOwn = (object, key, value) => {
   }
 };
 
+// Base64.newBinary marks the arrays it returns when Uint8Array is missing.
+// Accept only that exact shape: a DDP client can send a plain object with this
+// key, and its `length` would then size allocations and copy loops.
+const isPolyfillBinary = (obj) => Array.isArray(obj) && obj.$Uint8ArrayPolyfill === true;
+
 // Custom type interface definition
 /**
  * @class CustomType
@@ -181,8 +186,7 @@ const builtinConverters = [
     },
     matchObject(obj) {
       return (
-        (typeof Uint8Array !== "undefined" && obj instanceof Uint8Array) ||
-        (obj && hasOwn(obj, "$Uint8ArrayPolyfill"))
+        (typeof Uint8Array !== "undefined" && obj instanceof Uint8Array) || isPolyfillBinary(obj)
       );
     },
     toJSONValue(obj) {
@@ -530,10 +534,7 @@ EJSON.parse = (item) => {
  * @locus Anywhere
  */
 EJSON.isBinary = (obj) => {
-  return !!(
-    (typeof Uint8Array !== "undefined" && obj instanceof Uint8Array) ||
-    (obj && obj.$Uint8ArrayPolyfill)
-  );
+  return (typeof Uint8Array !== "undefined" && obj instanceof Uint8Array) || isPolyfillBinary(obj);
 };
 
 /**
