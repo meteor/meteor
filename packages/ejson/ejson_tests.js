@@ -645,3 +645,107 @@ Tinytest.add('ejson - handle objects with properties named "length"', (test) => 
   const clonedWidget = EJSON.clone(widget);
   test.equal(widget, clonedWidget);
 });
+
+// Base64.newBinary builds the array polyfill only when Uint8Array is missing.
+// The global is hidden for one synchronous call, so no other code sees it.
+const newPolyfillBinary = (bytes) => {
+  const RealUint8Array = globalThis.Uint8Array;
+  let binary;
+  try {
+    globalThis.Uint8Array = undefined;
+    binary = EJSON.newBinary(bytes.length);
+  } finally {
+    globalThis.Uint8Array = RealUint8Array;
+  }
+  bytes.forEach((byte, i) => {
+    binary[i] = byte;
+  });
+  return binary;
+};
+
+Tinytest.add("ejson - isBinary accepts only arrays marked by newBinary", (test) => {
+  test.isTrue(EJSON.isBinary(newPolyfillBinary([1, 2, 3])));
+
+  const truthyMarker = [1, 2, 3];
+  truthyMarker.$Uint8ArrayPolyfill = 1;
+  const lookalikes = [
+    { $Uint8ArrayPolyfill: true, length: 3, 0: 1, 1: 2, 2: 3 },
+    EJSON.parse('{"$Uint8ArrayPolyfill":1,"length":4294967295}'),
+    Object.create(newPolyfillBinary([1, 2, 3])),
+    truthyMarker,
+  ];
+  lookalikes.forEach((value, i) => {
+    test.isFalse(EJSON.isBinary(value), `lookalike ${i}`);
+  });
+});
+
+Tinytest.add(
+  "ejson - a plain object with a $Uint8ArrayPolyfill key stays a plain object",
+  (test) => {
+    const value = EJSON.parse('{"$Uint8ArrayPolyfill":true,"length":3,"0":1,"1":2,"2":3}');
+    const json = JSON.stringify(value);
+
+    const copy = EJSON.clone(value);
+    test.isTrue(Object.getPrototypeOf(copy) === Object.prototype);
+    test.equal(JSON.stringify(copy), json);
+    test.equal(JSON.stringify(EJSON.toJSONValue(value)), json);
+    test.equal(EJSON.stringify(value), json);
+    test.equal(
+      EJSON.stringify(value, { canonical: true }),
+      '{"$Uint8ArrayPolyfill":true,"0":1,"1":2,"2":3,"length":3}',
+    );
+    test.isTrue(EJSON.equals(value, EJSON.parse(json)));
+    test.isFalse(EJSON.equals(value, new Uint8Array([1, 2, 3])));
+  },
+);
+
+Tinytest.add("ejson - a huge length on a $Uint8ArrayPolyfill object is never walked", (test) => {
+  // A DDP client can send this object as a method or subscription argument.
+  const wire = '{"$Uint8ArrayPolyfill":1,"length":4294967295}';
+  // Throws on the first indexed read, so code that trusts `length` fails fast
+  // here instead of allocating and copying four billion elements.
+  const parseGuarded = () =>
+    new Proxy(EJSON.parse(wire), {
+      get(target, key, receiver) {
+        if (typeof key === "string" && /^\d+$/.test(key)) {
+          throw new Error(`read index ${key} of a plain object`);
+        }
+        return Reflect.get(target, key, receiver);
+      },
+    });
+
+  const operations = {
+    clone: () => JSON.stringify(EJSON.clone(parseGuarded())),
+    toJSONValue: () => JSON.stringify(EJSON.toJSONValue(parseGuarded())),
+    stringify: () => EJSON.stringify(parseGuarded()),
+    canonicalStringify: () => EJSON.stringify(parseGuarded(), { canonical: true }),
+    equals: () => EJSON.equals(parseGuarded(), parseGuarded()),
+  };
+  Object.entries(operations).forEach(([name, run]) => {
+    let result;
+    try {
+      result = run();
+    } catch (error) {
+      test.fail({ type: "exception", message: `${name}: ${error.message}` });
+      return;
+    }
+    test.equal(result, name === "equals" ? true : wire, name);
+  });
+});
+
+Tinytest.add("ejson - polyfill binaries from newBinary still clone, compare and encode", (test) => {
+  const binary = newPolyfillBinary([1, 2, 3]);
+  test.isTrue(Array.isArray(binary));
+  test.isTrue(EJSON.isBinary(binary));
+
+  const copy = EJSON.clone(binary);
+  test.isTrue(EJSON.isBinary(copy));
+  test.isFalse(copy === binary);
+  test.isTrue(EJSON.equals(copy, binary));
+  test.isTrue(EJSON.equals(binary, new Uint8Array([1, 2, 3])));
+  test.isFalse(EJSON.equals(binary, newPolyfillBinary([1, 2, 4])));
+
+  const encoded = EJSON._adjustTypesToJSONValue(newPolyfillBinary([1, 2, 3]));
+  test.equal(encoded, { $binary: "AQID" });
+  test.isTrue(EJSON.equals(EJSON.fromJSONValue(encoded), binary));
+});
