@@ -1258,3 +1258,187 @@ Tinytest.add('accounts - default rate limit covers passwordless token requests',
     if (!hadDefaultRateLimit) Accounts.removeDefaultRateLimit();
   }
 });
+
+Tinytest.addAsync(
+  'accounts - restrictCreationByEmailDomain - string - one mailbox only',
+  async (test) => {
+    const { restrictCreationByEmailDomain } = Accounts._options;
+    Accounts._options.restrictCreationByEmailDomain = 'example.com';
+
+    try {
+      for (const address of [
+        'attacker@other.com, good@example.com',
+        'attacker@other.com;good@example.com',
+        'Attacker <attacker@other.com> good@example.com',
+        'good @example.com',
+      ]) {
+        await test.throwsAsync(
+          () => Accounts.insertUserDoc(
+            {},
+            { username: Random.id(), emails: [{ address, verified: false }] }
+          ),
+          '@example.com email required',
+          address
+        );
+      }
+
+      const userId = await Accounts.insertUserDoc(
+        {},
+        {
+          username: Random.id(),
+          emails: [{ address: 'First.Last+tag@Example.com', verified: false }],
+        }
+      );
+      test.isTrue(userId, 'a single mailbox in the domain is accepted');
+      await Meteor.users.removeAsync(userId);
+    } finally {
+      Accounts._options.restrictCreationByEmailDomain = restrictCreationByEmailDomain;
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'accounts - restrictCreationByEmailDomain - string - quoted address rejected for signup, existing user can still sign in',
+  async (test) => {
+    const { restrictCreationByEmailDomain } = Accounts._options;
+    const serviceName = 'quotedmailboxtest';
+    const quoted = '"first last"@example.com';
+    const existingServiceId = Random.id();
+    let existingUserId;
+    let newUserId;
+
+    try {
+      Accounts._options.restrictCreationByEmailDomain = undefined;
+      existingUserId = await Accounts.insertUserDoc(
+        {},
+        {
+          username: Random.id(),
+          emails: [{ address: quoted, verified: false }],
+          services: { [serviceName]: { id: existingServiceId } },
+        }
+      );
+
+      Accounts._options.restrictCreationByEmailDomain = 'example.com';
+
+      await test.throwsAsync(
+        () => Accounts.insertUserDoc(
+          {},
+          { username: Random.id(), emails: [{ address: quoted, verified: false }] }
+        ),
+        '@example.com email required',
+        'new signup with a quoted address is rejected'
+      );
+
+      const result = await Accounts.updateOrCreateUserFromExternalService(
+        serviceName,
+        { id: existingServiceId },
+        {}
+      );
+      newUserId = result.userId === existingUserId ? undefined : result.userId;
+      test.equal(result.userId, existingUserId, 'existing user signs in');
+    } finally {
+      Accounts._options.restrictCreationByEmailDomain = restrictCreationByEmailDomain;
+      if (existingUserId) await Meteor.users.removeAsync(existingUserId);
+      if (newUserId) await Meteor.users.removeAsync(newUserId);
+    }
+  }
+);
+
+const findDocumentedRule = () => {
+  const fs = require('fs');
+  const path = require('path');
+  const docPath = path.join('v3-docs', 'docs', 'tutorials', 'accounts', 'accounts.md');
+  const roots = [process.cwd(), process.env.PWD, process.env.METEOR_HOME].filter(Boolean);
+  for (const start of roots) {
+    let dir = path.resolve(start);
+    for (;;) {
+      const candidate = path.join(dir, docPath);
+      if (fs.existsSync(candidate)) return fs.readFileSync(candidate, 'utf8');
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+  }
+  return null;
+};
+
+Tinytest.addAsync(
+  'accounts - restrictCreationByEmailDomain - documented function rule',
+  async (test) => {
+    const page = findDocumentedRule();
+    test.isTrue(page, 'found the Accounts tutorial page');
+    const match = /<!-- tested-snippet: restrict-by-email-domain -->\s*```js\n([\s\S]*?)\n```/.exec(page || '');
+    test.isTrue(match, 'found the tested snippet in the Accounts tutorial page');
+    if (!match) return;
+
+    let configured;
+    new Function('Accounts', match[1])({
+      config: (options) => { configured = options; },
+    });
+    const rule = configured.restrictCreationByEmailDomain;
+    test.equal(typeof rule, 'function');
+
+    const accepted = [
+      'alice@school.edu',
+      'First.Last+tag@School.EDU',
+      '"first last"@school.edu',
+      '"first.last"@school.edu',
+    ];
+    const rejected = [
+      '"a@b"@school.edu',
+      '"a\\"b"@school.edu',
+      '"x@evil.com,"@school.edu',
+      '"x@evil.com"@school.edu',
+      '"<x@evil.com>"@school.edu',
+      '"a\u0000b"@school.edu',
+      '""@school.edu',
+      'alice@evil-school.edu',
+      'alice@school.edu.evil.com',
+      'alice@xschool.edu',
+      'alice@mail.school.edu',
+      'alice@schooledu',
+      'a@school.edu, b@evil.com',
+      'a@evil.com, b@school.edu',
+      'a@school.edu;b@evil.com',
+      'a@school.edu\nb@evil.com',
+      '"a"@evil.com, "b"@school.edu',
+      '"a" <b@evil.com>, c@school.edu',
+      'Alice <alice@school.edu>',
+      '"unterminated@school.edu',
+      '@school.edu',
+      '',
+    ];
+    for (const address of accepted) {
+      test.isTrue(rule(address), `rule accepts ${JSON.stringify(address)}`);
+    }
+    for (const address of rejected) {
+      test.isFalse(rule(address), `rule rejects ${JSON.stringify(address)}`);
+    }
+
+    const { restrictCreationByEmailDomain } = Accounts._options;
+    Accounts._options.restrictCreationByEmailDomain = rule;
+    const createdIds = [];
+    try {
+      for (const address of accepted) {
+        createdIds.push(await Accounts.insertUserDoc(
+          {},
+          { username: Random.id(), emails: [{ address, verified: false }] }
+        ));
+      }
+      await test.throwsAsync(
+        () => Accounts.insertUserDoc(
+          {},
+          {
+            username: Random.id(),
+            emails: [{ address: 'a@school.edu, b@evil.com', verified: false }],
+          }
+        ),
+        "Email doesn't match the criteria.",
+        'signup with an address list is rejected through insertUserDoc'
+      );
+    } finally {
+      Accounts._options.restrictCreationByEmailDomain = restrictCreationByEmailDomain;
+      for (const id of createdIds) await Meteor.users.removeAsync(id);
+    }
+  }
+);

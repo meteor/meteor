@@ -11,6 +11,11 @@ const revokeVerifiedResumeToken = Symbol('revokeVerifiedResumeToken');
 
 const hasOwn = Object.prototype.hasOwnProperty;
 
+// The local part of one bare mailbox. Excluding list separators, display
+// names, groups and comments stops an address list that ends in the allowed
+// domain from passing the domain check.
+const SINGLE_MAILBOX_LOCAL_PART = '[^\\s@,;:<>()\\[\\]"\\\\]+';
+
 /**
  * @summary Constructor for the `Accounts` namespace on the server.
  * @locus Server
@@ -1370,7 +1375,7 @@ export class AccountsServer extends AccountsCommon {
     return !domain ||
       (typeof domain === 'function' && domain(email)) ||
       (typeof domain === 'string' &&
-        (new RegExp(`@${Meteor._escapeRegExp(domain)}$`, 'i')).test(email));
+        (new RegExp(`^${SINGLE_MAILBOX_LOCAL_PART}@${Meteor._escapeRegExp(domain)}$`, 'i')).test(email));
   };
 
   ///

@@ -129,7 +129,7 @@ Accounts.config({ ambiguousErrorMessages: true }); // default: true
 Accounts.config({ forbidClientAccountCreation: true });
 ```
 
-**Restrict signups by email domain.** Accept a string, an array of strings, or a function:
+**Restrict signups by email domain.** Accept a string, an array of strings, or a function. For a function rule, copy the tested one in [Restricting signups with a function rule](#restrict-signups-function-rule):
 
 ```js
 // single domain
@@ -139,11 +139,6 @@ Accounts.config({ restrictCreationByEmailDomain: "mycompany.com" });
 Accounts.config({
   restrictCreationByEmailDomain: ["mycompany.com", "contractor.io"],
 });
-
-// custom logic
-Accounts.config({
-  restrictCreationByEmailDomain: (email) => email.endsWith(".edu"),
-});
 ```
 
 **Credential storage.** By default, login tokens are stored in `localStorage` and survive across browser sessions. Set `clientStorage` to `'session'` to clear credentials when the browser tab is closed:
@@ -151,6 +146,38 @@ Accounts.config({
 ```js
 Accounts.config({ clientStorage: "session" }); // 'local' (default) or 'session'
 ```
+
+#### Restricting signups with a function rule {#restrict-signups-function-rule}
+
+A string domain accepts one bare mailbox such as `first.last@school.edu`. It rejects quoted local parts such as `"first last"@school.edu`, because a quoted address can hide an address list from a simple check. If your app must accept quoted addresses, pass a function. The function receives the raw address, so it has to check for exactly one mailbox itself.
+
+Do not check only the end of the address, as in `email.endsWith("@school.edu")`. The value `attacker@evil.example, victim@school.edu` passes that check, and mailers treat it as two recipients.
+
+The rule below accepts exactly one mailbox at exactly the configured domain, with a plain local part or a quoted one such as `"first last"`. It rejects address lists, lookalike domains such as `evil-school.edu` and `school.edu.evil.com`, and subdomains such as `mail.school.edu`. It only affects new signups. Existing users can still sign in.
+
+Inside the quotes, the rule allows spaces and ordinary characters. It rejects `@`, list separators, brackets, quotes, backslashes and control characters. The mailer Meteor uses can drop the quotes and the domain when it builds the delivery address, so `"x@evil.com"@school.edu` would be delivered to `x@evil.com`.
+
+<!-- tested-snippet: restrict-by-email-domain -->
+
+```js
+const allowOneMailboxAt = (domain) => {
+  const escapedDomain = domain.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const specials = '@,;:<>()\\[\\]"\\\\';
+  const plainLocalPart = `[^\\s${specials}]+`;
+  const quotedLocalPart = `"[^\\x00-\\x1f\\x7f${specials}]+"`;
+  const mailbox = new RegExp(
+    `^(?:${plainLocalPart}|${quotedLocalPart})@${escapedDomain}$`,
+    "i"
+  );
+  return (email) => mailbox.test(email);
+};
+
+Accounts.config({
+  restrictCreationByEmailDomain: allowOneMailboxAt("school.edu"),
+});
+```
+
+The test `accounts - restrictCreationByEmailDomain - documented function rule` in `packages/accounts-base/accounts_tests.js` reads this block from this page and runs it, so the page and the test cannot drift apart.
 
 ### Password hashing
 
