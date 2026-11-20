@@ -129,13 +129,24 @@ export const Match = {
 
   // Runs `f.apply(context, args)`. If check() is not called on every element of
   // `args` (either directly or in the first level of an array), throws an error
-  // (using `description` in the message).
+  // (using `description` in the message). If f returns a promise, the returned
+  // promise rejects with that error instead, once f's promise resolves.
   _failIfArgumentsAreNotAllChecked(f, context, args, description) {
     const argChecker = new ArgumentChecker(args, description);
     const result = currentArgumentChecker.withValue(
       argChecker,
       () => f.apply(context, args)
     );
+
+    // An async f can still call check() after an await. Auditing before its
+    // promise settles would also drop that promise, and an unhandled rejection
+    // ends the server process.
+    if (result && typeof result.then === 'function') {
+      return result.then(value => {
+        argChecker.throwUnlessAllArgumentsHaveBeenChecked();
+        return value;
+      });
+    }
 
     // If f didn't itself throw, make sure it checked all of its arguments.
     argChecker.throwUnlessAllArgumentsHaveBeenChecked();
