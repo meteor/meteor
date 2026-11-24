@@ -749,3 +749,48 @@ Tinytest.add("ejson - polyfill binaries from newBinary still clone, compare and 
   test.equal(encoded, { $binary: "AQID" });
   test.isTrue(EJSON.equals(EJSON.fromJSONValue(encoded), binary));
 });
+
+Tinytest.add(
+  "ejson - Uint8Array and EJSON.newBinary values are the supported binary inputs",
+  (test) => {
+    const fromNewBinary = EJSON.newBinary(3);
+    fromNewBinary.set
+      ? fromNewBinary.set([1, 2, 3])
+      : [1, 2, 3].forEach((b, i) => (fromNewBinary[i] = b));
+    [new Uint8Array([1, 2, 3]), fromNewBinary].forEach((binary, i) => {
+      test.isTrue(EJSON.isBinary(binary), `isBinary ${i}`);
+      test.isTrue(EJSON.isBinary(EJSON.clone(binary)), `clone ${i}`);
+      test.equal(EJSON.toJSONValue(binary), { $binary: "AQID" }, `toJSONValue ${i}`);
+      test.equal(EJSON.stringify(binary), '{"$binary":"AQID"}', `stringify ${i}`);
+    });
+  },
+);
+
+Tinytest.add(
+  "ejson - stored $binary strings written before the marker change still parse to binary",
+  (test) => {
+    // The wire format has always been {"$binary": <base64>}. It never carried the marker.
+    const stored = '{"a":{"$binary":"AQID"},"b":[{"$binary":"c3VyZS4="}]}';
+    const parsed = EJSON.parse(stored);
+    test.isTrue(EJSON.isBinary(parsed.a));
+    test.isTrue(EJSON.isBinary(parsed.b[0]));
+    test.isTrue(EJSON.equals(parsed.a, new Uint8Array([1, 2, 3])));
+    test.equal(
+      Array.from(parsed.b[0]),
+      Array.from("sure.", (c) => c.charCodeAt(0)),
+    );
+    test.equal(EJSON.stringify(parsed), stored);
+
+    // The same string parsed under the polyfill shape still yields a marked array.
+    const RealUint8Array = globalThis.Uint8Array;
+    let polyfilled;
+    try {
+      globalThis.Uint8Array = undefined;
+      polyfilled = EJSON.parse('{"$binary":"AQID"}');
+    } finally {
+      globalThis.Uint8Array = RealUint8Array;
+    }
+    test.isTrue(EJSON.isBinary(polyfilled));
+    test.equal(Array.from(polyfilled), [1, 2, 3]);
+  },
+);
