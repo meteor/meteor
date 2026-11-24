@@ -754,9 +754,9 @@ Tinytest.add(
   "ejson - Uint8Array and EJSON.newBinary values are the supported binary inputs",
   (test) => {
     const fromNewBinary = EJSON.newBinary(3);
-    fromNewBinary.set
-      ? fromNewBinary.set([1, 2, 3])
-      : [1, 2, 3].forEach((b, i) => (fromNewBinary[i] = b));
+    [1, 2, 3].forEach((byte, i) => {
+      fromNewBinary[i] = byte;
+    });
     [new Uint8Array([1, 2, 3]), fromNewBinary].forEach((binary, i) => {
       test.isTrue(EJSON.isBinary(binary), `isBinary ${i}`);
       test.isTrue(EJSON.isBinary(EJSON.clone(binary)), `clone ${i}`);
