@@ -655,7 +655,8 @@ describe('Capacitor App Web Lifecycle /', () => {
       const source = await fs.readFile(path.join(tempDir, 'android/app/build/outputs/bundle/release/app-release.aab'));
       expect(await fs.readFile(path.join(buildOutputDir, 'android/app-release-signed.aab'))).toEqual(source);
       expect(artifact).toMatchObject({ platform: 'android', format: 'AAB', hasSigningConfig: true, rootUrl: 'https://mobile.example.com/app/' });
-      expect(artifact.args).toEqual([':app:bundleRelease']);
+      expect(artifact.args).toEqual(['--init-script', expect.any(String), ':app:bundleRelease']);
+      await assertPathNotExist(path.join(tempDir, 'android'), artifact.args[1]);
       expect(JSON.stringify(await readJson(tempDir, '_build/native-prod/capacitor.config.json'))).not.toContain('e2e-signing-secret');
       expect(JSON.stringify(await readJson(tempDir, 'android/app/src/main/assets/capacitor.config.json'))).not.toContain('e2e-signing-secret');
       expectOutputNotContains(result.processResult.outputLines, /e2e-signing-secret/);

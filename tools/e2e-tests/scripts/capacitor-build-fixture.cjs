@@ -9,9 +9,11 @@ module.exports = async function buildFixture(args, gradle) {
   const opts = config.android.buildOptions;
   const androidDir = path.resolve(config.android.path || 'android');
   const key = path.resolve(androidDir, opts.keystorePath);
-  const runSigner = (tool, args, password) => execFileSync(tool, [
-    '-keystore', key, '-storepass:env', 'FIXTURE_STORE_PASSWORD', ...args,
-  ], { env: { ...process.env, FIXTURE_STORE_PASSWORD: password } });
+  const runSigner = (tool, args, password) => {
+    if (!password) throw new Error('The signing fixture received no keystore password');
+    return execFileSync(tool, ['-keystore', key, '-storepass:env', 'FIXTURE_STORE_PASSWORD', ...args],
+      { env: { ...process.env, FIXTURE_STORE_PASSWORD: password } });
+  };
   if (gradle && args.includes(':app:signingReport')) {
     if (!fs.existsSync(key)) {
       runSigner('keytool', ['-genkeypair', '-keyalg', 'RSA', '-storetype', 'PKCS12',
@@ -26,7 +28,13 @@ module.exports = async function buildFixture(args, gradle) {
   const nativeDir = path.resolve(config[platform]?.path || platform);
   const synced = platform === 'ios' ? 'App/App/public/index.html' : 'app/src/main/assets/public/index.html';
   if (!fs.existsSync(path.join(nativeDir, synced))) throw new Error('Build invoked before native sync');
-  const password = gradle ? process.env['ORG_GRADLE_PROJECT_android.injected.signing.store.password'] : opts.keystorePassword;
+  const password = gradle ? process.env.METEOR_BUNDLE_STORE_PASSWORD : opts.keystorePassword;
+  if (gradle) {
+    const init = args.indexOf('--init-script');
+    if (init < 0 || !fs.existsSync(path.resolve(nativeDir, args[init + 1]))) {
+      throw new Error('Gradle build did not receive its signing init script');
+    }
+  }
   const result = { platform, args, format, appId: config.appId, rootUrl: config.plugins.MeteorE2E.rootUrl,
     hasSigningConfig: password === opts.keystorePassword };
   console.log('build settings: ' + password);
@@ -45,7 +53,9 @@ module.exports = async function buildFixture(args, gradle) {
       fs.writeFileSync(path.join(payload, 'BundleConfig.pb'), 'fixture config');
       fs.writeFileSync(path.join(payload, 'base/manifest/AndroidManifest.xml'), 'fixture manifest');
     }
-    execFileSync('jar', ['--create', '--file', artifact, '-C', payload, '.']);
+    // Gradle's unsigned AAB has payload entries and no META-INF/MANIFEST.MF.
+    const manifestArgs = process.env.CAPACITOR_E2E_UNSIGNED ? ['--no-manifest'] : [];
+    execFileSync('jar', ['--create', ...manifestArgs, '--file', artifact, '-C', payload, '.']);
     if (!process.env.CAPACITOR_E2E_UNSIGNED && !process.env.CAPACITOR_E2E_EMPTY) {
       let alias = opts.keystoreAlias;
       if (process.env.CAPACITOR_E2E_WRONG_SIGNER) {

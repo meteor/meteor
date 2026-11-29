@@ -194,7 +194,7 @@ async function runCapacitorPlugin() {
                   const signing = request.bundleVariant
                     ? await resolveBundleSigning(request, getNativeProcessEnv({ platform, mode: context.state.mode }))
                     : null;
-                  const code = await runCapBuild({ appDir: context.appDir, request, mode: context.state.mode, env: signing?.gradleEnv });
+                  const code = await runCapBuild({ appDir: context.appDir, request, mode: context.state.mode, signingEnv: signing?.gradleEnv });
                   if (code !== 0) throw new Error(`${request.gradleTask || 'cap build ' + platform} exited with code ${code}`);
                   const artifacts = await collectNativeArtifacts(request, signing?.verify);
                   logSuccess(`=> Capacitor: built ${platform}`);

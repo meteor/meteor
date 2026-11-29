@@ -42,22 +42,19 @@ export async function resolveBundleSigning({ nativeDir, bundleVariant, signingOp
       throw new Error('Capacitor Android bundle signing requires keystorePath, keystoreAlias and keystorePassword.');
     }
     const store = path.resolve(nativeDir, keystorePath);
-    if (fingerprint) {
-      const { stdout: pem } = await jdk('keytool', ['-exportcert', '-rfc', '-keystore', store,
-        '-alias', keystoreAlias, '-storepass:env', 'METEOR_BUNDLE_STORE_PASSWORD'], { METEOR_BUNDLE_STORE_PASSWORD: keystorePassword });
-      if (fingerprint !== new X509Certificate(pem).fingerprint256) {
-        throw new Error(`Gradle and Capacitor select different signing certificates for ${bundleVariant}.`);
-      }
+    const { stdout: pem } = await jdk('keytool', ['-exportcert', '-rfc', '-keystore', store,
+      '-alias', keystoreAlias, '-storepass:env', 'METEOR_BUNDLE_STORE_PASSWORD'], { METEOR_BUNDLE_STORE_PASSWORD: keystorePassword });
+    const configuredFingerprint = new X509Certificate(pem).fingerprint256;
+    if (fingerprint && fingerprint !== configuredFingerprint) {
+      throw new Error(`Gradle and Capacitor select different signing certificates for ${bundleVariant}.`);
     }
-    // Android Studio uses these same Gradle properties for an external signer.
-    // Supply them only when the native project has no signer for this variant.
-    const gradleEnv = fingerprint ? {} : {
-      'ORG_GRADLE_PROJECT_android.injected.signing.store.file': store,
-      'ORG_GRADLE_PROJECT_android.injected.signing.store.password': keystorePassword,
-      'ORG_GRADLE_PROJECT_android.injected.signing.key.alias': keystoreAlias,
-      'ORG_GRADLE_PROJECT_android.injected.signing.key.password': keystoreAliasPassword || keystorePassword,
+    const gradleEnv = fingerprint ? undefined : {
+      METEOR_BUNDLE_STORE_FILE: store,
+      METEOR_BUNDLE_STORE_PASSWORD: keystorePassword,
+      METEOR_BUNDLE_KEY_ALIAS: keystoreAlias,
+      METEOR_BUNDLE_KEY_PASSWORD: keystoreAliasPassword || keystorePassword,
     };
-    return { gradleEnv, verify: bundle => verifyWithStore(bundle, store, keystorePassword, keystoreAlias) };
+    return { gradleEnv, verify: bundle => verifyWithFingerprint(bundle, configuredFingerprint) };
   }
 
   if (!fingerprint) {
@@ -66,30 +63,54 @@ export async function resolveBundleSigning({ nativeDir, bundleVariant, signingOp
   return { verify: bundle => verifyWithFingerprint(bundle, fingerprint) };
 }
 
-async function verifyWithStore(bundle, store, password, alias) {
-  // jarsigner -verify -strict exits successfully for a manifest-only unsigned
-  // JAR. Require the bundle's two mandatory payload entries before trusting it.
+// POSIX wrappers can drop environment variables with dots in their names.
+// Configure the release build type only for a variant with no native signer.
+const signingInitScript = `gradle.beforeProject { project ->
+    if (project.path == ':app') {
+        project.pluginManager.withPlugin('com.android.application') {
+            project.androidComponents.finalizeDsl { android ->
+                def name = 'meteorCapacitorUpload'
+                while (android.signingConfigs.findByName(name) != null) {
+                    name += '_'
+                }
+                def signing = android.signingConfigs.create(name)
+                signing.storeFile = project.file(System.getenv('METEOR_BUNDLE_STORE_FILE'))
+                signing.storePassword = System.getenv('METEOR_BUNDLE_STORE_PASSWORD')
+                signing.keyAlias = System.getenv('METEOR_BUNDLE_KEY_ALIAS')
+                signing.keyPassword = System.getenv('METEOR_BUNDLE_KEY_PASSWORD')
+                android.buildTypes.getByName('release').signingConfig = signing
+            }
+        }
+    }
+}
+`;
+
+export async function withSigningInitScript(nativeDir, run) {
+  // A relative argument keeps project paths with spaces out of the Windows shell.
+  const gradleDir = path.join(nativeDir, '.gradle');
+  await fs.mkdir(gradleDir, { recursive: true });
+  const dir = await fs.mkdtemp(path.join(gradleDir, 'meteor-signing-'));
+  try {
+    const script = path.join(dir, 'signing.gradle');
+    await fs.writeFile(script, signingInitScript);
+    return await run(['--init-script', path.relative(nativeDir, script)]);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
+async function verifyWithFingerprint(bundle, fingerprint) {
   const required = ['BundleConfig.pb', 'base/manifest/AndroidManifest.xml'];
   const { stdout } = await jdk('jar', ['--list', '--file', bundle, ...required]);
   const entries = new Set(stdout.trim().split(/\r?\n/));
   if (!required.every(entry => entries.has(entry))) {
     throw new Error('Android App Bundle is missing its configuration or base module manifest.');
   }
-  try {
-    await jdk('jarsigner', ['-verify', '-strict', '-keystore', store, '-storepass:env',
-      'METEOR_BUNDLE_STORE_PASSWORD', bundle, alias], { METEOR_BUNDLE_STORE_PASSWORD: password });
-  } catch (error) {
-    throw new Error(`Android App Bundle signature verification failed for the selected signer: ${error.message}`);
-  }
-}
-
-async function verifyWithFingerprint(bundle, fingerprint) {
-  // The native project's private keystore password belongs to Gradle. Trust
-  // only its reported certificate when jarsigner verifies every signed entry.
-  const { stdout } = await jdk('keytool', ['-printcert', '-rfc', '-jarfile', bundle]);
-  const certificates = stdout.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g) || [];
+  // jarsigner can exit successfully for an unsigned AAB without a JAR manifest.
+  const { stdout: signerInfo } = await jdk('keytool', ['-printcert', '-rfc', '-jarfile', bundle]);
+  const certificates = signerInfo.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g) || [];
   const pem = certificates.find(cert => new X509Certificate(cert).fingerprint256 === fingerprint);
-  if (!pem) throw new Error('Android App Bundle is missing the selected Gradle signing certificate.');
+  if (!pem) throw new Error('Android App Bundle signature verification failed: missing the selected signing certificate.');
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'meteor-bundle-cert-'));
   try {
     const cert = path.join(dir, 'signer.pem');
@@ -98,7 +119,10 @@ async function verifyWithFingerprint(bundle, fingerprint) {
     await fs.writeFile(cert, pem);
     await jdk('keytool', ['-importcert', '-noprompt', '-alias', 'upload', '-file', cert, '-keystore', store,
       '-storetype', 'PKCS12', '-storepass:env', 'METEOR_BUNDLE_STORE_PASSWORD'], { METEOR_BUNDLE_STORE_PASSWORD: password });
-    await verifyWithStore(bundle, store, password, 'upload');
+    await jdk('jarsigner', ['-verify', '-strict', '-keystore', store, '-storepass:env',
+      'METEOR_BUNDLE_STORE_PASSWORD', bundle, 'upload'], { METEOR_BUNDLE_STORE_PASSWORD: password });
+  } catch (error) {
+    throw new Error(`Android App Bundle signature verification failed for the selected signer: ${error.message}`);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

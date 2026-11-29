@@ -37,7 +37,7 @@ const {
   setGlobalState,
 } = require('meteor/tools-core/lib/global-state');
 const { waitForMeteorIndexReady, getMeteorIndexUrl } = require('./readiness');
-const { gradleWrapper } = require('./android-bundle');
+const { gradleWrapper, withSigningInitScript } = require('./android-bundle');
 
 const {
   CAPACITOR_BUILD_CONTEXT,
@@ -316,20 +316,21 @@ export function runCapSync({ appDir = getMeteorAppDir(), platform, mode } = {}) 
 }
 
 /** Package selected native projects after Meteor has transformed and synced them. */
-export function runCapBuild({ appDir = getMeteorAppDir(), request, mode, env } = {}) {
+export function runCapBuild({ appDir = getMeteorAppDir(), request, mode, signingEnv } = {}) {
   const { platform } = request;
   logProgress(`=> Capacitor: building ${platform}`);
-  return new Promise((resolve, reject) => {
+  const run = (gradleArgs = []) => new Promise((resolve, reject) => {
     const callbacks = { onError: reject, onExit: resolve };
     if (request.gradleTask) {
-      spawnNative(gradleWrapper(request.nativeDir), [request.gradleTask], {
-        cwd: request.nativeDir, label: 'Gradle build', env, mode, platform,
+      spawnNative(gradleWrapper(request.nativeDir), [...gradleArgs, request.gradleTask], {
+        cwd: request.nativeDir, label: 'Gradle build', env: signingEnv, mode, platform,
         secrets: request.secrets, showOutput: isVerbose(), interactive: !request.bundleVariant, ...callbacks,
       });
     } else {
       spawnCap(request.args, { cwd: appDir, label: 'Build', platform, mode, secrets: request.secrets, ...callbacks });
     }
   });
+  return signingEnv ? withSigningInitScript(request.nativeDir, run) : run();
 }
 
 function shouldSkipNativeRun() {
