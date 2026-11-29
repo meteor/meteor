@@ -23,8 +23,8 @@
   },
   "devDependencies": {
     "@meteorjs/rspack": "^3.0.0",
-    "@rspack/cli": "^2.2.7",
-    "@rspack/core": "^2.2.7",
+    "@rspack/cli": "^2.3.4",
+    "@rspack/core": "^2.3.4",
     "@rspack/dev-server": "^2.2.1",
     "babel-loader": "10.0.0",
     "babel-preset-solid": "^1.8.15",
