@@ -1180,14 +1180,20 @@ messages.
 
 ## Timers { #timers }
 
-Meteor maintains contextual values — such as the current request's
-[user](#Meteor-userId) — across asynchronous boundaries using
-[AsyncLocalStorage](#envs). To keep that context available inside a
-timer callback, use `Meteor.setTimeout` instead of `setTimeout` and
-`Meteor.setInterval` instead of `setInterval`.
+On the server, `Meteor.setTimeout`, `Meteor.setInterval` and
+[`Meteor.defer`](#Meteor-defer) differ from the native timers in two ways:
 
-These functions work just like their native JavaScript equivalents. You
-can also preserve Meteor's context in any callback by wrapping it with
+- A callback scheduled inside a method runs outside that method, so
+  [`Meteor.userId()`](#Meteor-userId) throws there. Read what the callback
+  needs before scheduling it, for example `const { userId } = this;`.
+  A callback scheduled inside a publication keeps the publication's context.
+- When the callback throws, Meteor logs the error and the server keeps
+  running. An uncaught error in a native timer callback stops the server
+  process, as in any Node.js app.
+
+The native `setTimeout` and `setInterval` keep Meteor's context, the
+current method included, through [AsyncLocalStorage](#envs). You can also
+preserve that context in any callback by wrapping it with
 [`Meteor.bindEnvironment`](#Meteor-bindEnvironment).
 
 <ApiBox name="Meteor.setTimeout" />
