@@ -338,6 +338,7 @@ Minimal app with separate modern, legacy, and Cordova entries. `legacy.test.js` 
 | Full-app tests render each browser's app entry and pass its matching test module, including the legacy-only configuration, after running development mode | Test |
 | Distinct client entries in production/debug bundles, covering `client`, `modern`, `legacy`, `web.browser.legacy`, and `web.cordova` | Build |
 | Legacy TypeScript imports use an alias configured only for `Meteor.isLegacy`, a custom loader, DefinePlugin constant, and asynchronous chunk | Run, Prod, Build |
+| A warm production build updates the modern client bundle after an indirect dependency of a cached loader changes (`regressions/rspack-loader-cache.test.js`) | Build |
 | Legacy CSS and emitted SVG assets load from its Rspack output; legacy styles do not affect the modern page, including after switching from development to full-app tests | Run, Prod, Test, Build |
 | Raw legacy Rspack bundle/runtime, async chunks, and Meteor-linked application output parse as ES5 after compiling modern TypeScript syntax | Build |
 | Browser programs render the correct modern/legacy entry for each user agent, report `Meteor.isModern`, and exercise the legacy dependency's fallback without browser errors (Chromium) | Run, Prod, Build |

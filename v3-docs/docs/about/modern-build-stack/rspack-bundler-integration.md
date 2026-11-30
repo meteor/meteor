@@ -1056,21 +1056,19 @@ module.exports = defineConfig(Meteor => ({
 
 This helper provide a shortcut to apply the needed Rspack configuration and safely override defaults, so you don’t have to handle it manually.
 
-#### Rspack 2.3 cache engine
+#### Rspack 2.3 experimental cache engine
 
-With the updated `@meteorjs/rspack` package and Rspack 2.3 or later, new and existing apps use Rspack's experimental engine for persistent caching by default. It can reduce cache disk usage. Apps that set `cache.maxAge` or enable `cache.portable` default to the previous engine to preserve those settings.
-
-An explicit `experiments.newCache` setting in your app takes precedence. Set it to `false` to select the previous engine.
+Meteor already uses persistent caching. Rspack 2.3 adds an experimental engine designed to use less disk space. To try it, enable `experiments.newCache` in your app's Rspack config. [Rspack 2.3 announcement](https://rspack.rs/blog/announcing-2-3#new-cache-implementation)
 
 ```javascript
 const { defineConfig } = require('@meteorjs/rspack');
 
 module.exports = defineConfig(() => ({
-  experiments: { newCache: false },
+  experiments: { newCache: true },
 }));
 ```
 
-Use `Meteor.setCache(false)` to disable caching or `Meteor.setCache('memory')` for in-memory caching. [Rspack cache documentation](https://rspack.rs/config/experiments#experimentsnewcache)
+On Rspack 2.3.4, use the default engine if a custom loader sets `cache: true`. The experimental engine can reuse stale output after an indirect build dependency of that loader changes. The default engine also supports `cache.maxAge` and `cache.portable`. [Upstream loader cache fix](https://github.com/web-infra-dev/rspack/pull/16851) · [Rspack cache options](https://rspack.rs/config/experiments#experimentsnewcache)
 
 #### Native SWC cache in containers
 
