@@ -103,7 +103,7 @@ Meteor.subscribe('notes.all')
 // work with the Notes collection in Minimongo as you're accustomed to
 Notes.find().fetch();
 ```
-That's it. By using `Meteor.publish.once`, it will fetch the data initally and automatically merge it into Minimongo. Any database writes to the `Notes` collection will be sent reactively to the user that made the write.
+That's it. By using `Meteor.publish.once`, it will fetch the data initially and automatically merge it into Minimongo. Any database writes to the `Notes` collection will be sent reactively to the user that made the write.
 
 > **Important**: when naming your publications be sure to include the collection name(s) in it. This is generally common practice and this package relies on that convention. If you don't do this and you're caching the subscription, Minimongo data may be unexpectedly removed or retained when the subscription stops. It's recommended that you follow this convention for all publications including `Meteor.publish`. Here are some examples of including the collection name in the publication name:
 ```js
@@ -220,7 +220,7 @@ Meteor.subscribe('notes.all', { cache: true }) // turns caching on, overriding t
 > **Note**: Because the data will remain in Minimongo while the subscription is cached, you should be mindful of your Minimongo `.find` selectors. Be sure to use specific selectors to `.find` the data you need for that particular subscription. This is generally considered [best practice](/tutorials/data-loading/data-loading#fetching-data) so this is mainly a helpful reminder.
 
 #### Clearing the cache
-Each individual subcription will be automatically removed from the cache when its `cacheDuration` elapses.
+Each individual subscription will be automatically removed from the cache when its `cacheDuration` elapses.
 
 Though it shouldn't be necessary, you can programmatically clear all cached subscriptions:
 
