@@ -29,7 +29,7 @@ export class Retry {
     this._releaseSignal = null;
   }
 
-   // Reset a pending retry, if any.
+  // Reset a pending retry, if any.
   clear() {
     if (this.retryTimer) {
       clearTimeout(this.retryTimer);
@@ -87,8 +87,8 @@ export class Retry {
           this.clear();
         }
       };
-      const release = () => signal.removeEventListener('abort', onAbort);
-      signal.addEventListener('abort', onAbort, { once: true });
+      const release = () => signal.removeEventListener("abort", onAbort);
+      signal.addEventListener("abort", onAbort, { once: true });
       this._releaseSignal = release;
     }
 
