@@ -1187,9 +1187,11 @@ On the server, `Meteor.setTimeout`, `Meteor.setInterval` and
   [`Meteor.userId()`](#Meteor-userId) throws there. Read what the callback
   needs before scheduling it, for example `const { userId } = this;`.
   A callback scheduled inside a publication keeps the publication's context.
-- When the callback throws, Meteor logs the error and the server keeps
-  running. An uncaught error in a native timer callback stops the server
-  process, as in any Node.js app.
+- When a synchronous callback throws, Meteor logs the error and the server
+  keeps running. An uncaught error in a native timer callback stops the
+  server process, as in any Node.js app. Until
+  [meteor#14834](https://github.com/meteor/meteor/pull/14834) ships, an async
+  callback that rejects stops the server as well, so catch errors inside it.
 
 The native `setTimeout` and `setInterval` keep Meteor's context, the
 current method included, through [AsyncLocalStorage](#envs). You can also
