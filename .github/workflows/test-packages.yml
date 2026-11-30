@@ -60,9 +60,9 @@ jobs:
 
       - name: Use job-local npm and test directories
         run: |
-          mkdir -p "$RUNNER_TEMP/meteor-tests"
           echo "npm_config_cache=$RUNNER_TEMP/meteor-npm" >> "$GITHUB_ENV"
-          echo "TMPDIR=$RUNNER_TEMP/meteor-tests" >> "$GITHUB_ENV"
+          # Chromium creates a Unix socket under TMPDIR with a limited path length.
+          echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - name: Restore caches
         id: cache
