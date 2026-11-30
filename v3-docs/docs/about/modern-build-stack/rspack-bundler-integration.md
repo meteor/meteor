@@ -1056,6 +1056,22 @@ module.exports = defineConfig(Meteor => ({
 
 This helper provide a shortcut to apply the needed Rspack configuration and safely override defaults, so you don’t have to handle it manually.
 
+#### Rspack 2.3 cache engine
+
+With the updated `@meteorjs/rspack` package and Rspack 2.3 or later, new and existing apps use Rspack's experimental engine for persistent caching by default. It can reduce cache disk usage. Apps that set `cache.maxAge` or enable `cache.portable` default to the previous engine to preserve those settings.
+
+An explicit `experiments.newCache` setting in your app takes precedence. Set it to `false` to select the previous engine.
+
+```javascript
+const { defineConfig } = require('@meteorjs/rspack');
+
+module.exports = defineConfig(() => ({
+  experiments: { newCache: false },
+}));
+```
+
+Use `Meteor.setCache(false)` to disable caching or `Meteor.setCache('memory')` for in-memory caching. [Rspack cache documentation](https://rspack.rs/config/experiments#experimentsnewcache)
+
 #### Native SWC cache in containers
 
 Recent `@swc/core` versions unpack their native addon into a separate user cache. On Linux, a container running as root with a host-owned home directory can fail with `Failed to load native binding` and an underlying `ERR_SWC_NATIVE_CACHE`. Clearing Meteor or Rspack's build cache does not change that directory ownership.

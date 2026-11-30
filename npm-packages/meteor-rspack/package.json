@@ -15,9 +15,7 @@
     "ignore": "^7.0.5",
     "ignore-loader": "^0.1.2",
     "isomorphic-timers-promises": "^1.0.1",
-    "rspack-merge": "^1.0.1"
-  },
-  "devDependencies": {
+    "rspack-merge": "^1.0.1",
     "semver": "^7.7.4"
   },
   "peerDependencies": {
