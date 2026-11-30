@@ -69,10 +69,23 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-node-26-
 
-      - name: Install system dependencies
+      - name: Check system dependencies
         run: |
+          missing=()
+          for package in g++-12 libnss3 unzip; do
+            if [[ "$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null)" != installed ]]; then
+              missing+=("$package")
+            fi
+          done
+          if (( ${#missing[@]} == 0 )); then
+            exit 0
+          fi
+          if [[ "$RUNNER_ENVIRONMENT" != github-hosted ]]; then
+            echo "::error::Install the missing DDP dependencies on this runner: ${missing[*]}"
+            exit 1
+          fi
           sudo apt-get update
-          sudo apt-get install -y g++-12 libnss3 unzip
+          sudo apt-get install -y "${missing[@]}"
 
       - name: Install npm dependencies
         run: npm install
