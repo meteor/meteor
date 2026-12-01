@@ -244,7 +244,7 @@ SolidJS framework integration.
 
 | What is covered | Phase |
 |----------------|-------|
-| SolidJS compilation and rendering | All |
+| Solid JSX compilation and rendering with parallel Babel workers | All |
 | HMR works in dev, disabled in prod | Run, Prod |
 
 ### svelte
