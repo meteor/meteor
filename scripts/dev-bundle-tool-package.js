@@ -75,7 +75,7 @@ var packageJson = {
     'xmlbuilder2': '1.8.1',
     "ws": "7.4.5",
     "open":"8.4.2",
-    "acorn": "8.14.1",
+    "acorn": "8.19.0",
   }
 };
 

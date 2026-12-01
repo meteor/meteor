@@ -150,7 +150,11 @@
 
 var assert = require('assert');
 var _ = require('underscore');
-import { parse as parseJavaScript } from 'acorn';
+import {
+  parse as parseJavaScript,
+  tokenizer as tokenizeJavaScript,
+  tokTypes as tokenTypes,
+} from 'acorn';
 
 var compiler = require('./compiler.js');
 var PackageSource = require('./package-source.js');
@@ -2958,8 +2962,13 @@ var writeFile = Profile("bundler writeFile", async function (file, builder) {
 });
 
 const sourceMapCommentLine = /\n\/\/# source(?:Mapping)?URL=[^\n]+/g;
+const sourceMapDirectiveComment = /^# source(?:Mapping)?URL=./;
 
-function removeSourceMappingURLs(data, { isCss = false, isDynamic = false } = {}) {
+// Exported so that bundler tests can cover the cleanup in isolation.
+export function removeSourceMappingURLs(
+  data,
+  { isCss = false, isDynamic = false } = {},
+) {
   const buffer = Buffer.isBuffer(data) ? data : Buffer.from(data, "utf8");
   if (! buffer.includes("//# source", 0, "utf8")) {
     return buffer;
@@ -2974,33 +2983,87 @@ function removeSourceMappingURLs(data, { isCss = false, isDynamic = false } = {}
     return Buffer.from(source.replace(sourceMapCommentLine, "\n"), "utf8");
   }
 
-  // A minifier can turn an escaped newline into a literal newline in a
-  // template. Strip only real comments, not directive text inside the template.
-  // Dynamic modules are emitted as function expressions, not programs.
-  const offset = isDynamic ? 1 : 0;
-  const parts = [];
-  let endOfLastComment = 0;
-  parseJavaScript(isDynamic ? `!${source}` : source, {
-    ecmaVersion: "latest",
-    allowAwaitOutsideFunction: true,
-    allowImportExportEverywhere: true,
-    allowReturnOutsideFunction: true,
-    onComment(block, text, start, end) {
-      start -= offset;
-      if (! block &&
-          source[start - 1] === "\n" &&
-          /^# source(?:Mapping)?URL=./.test(text)) {
-        parts.push(source.slice(endOfLastComment, start));
-        endOfLastComment = end - offset;
-      }
-    },
-  });
-
-  if (parts.length === 0) {
+  const ranges = findSourceMapDirectiveRanges(source, isDynamic);
+  if (ranges.length === 0) {
     return buffer;
   }
+
+  const parts = [];
+  let endOfLastComment = 0;
+  ranges.forEach(function ([start, end]) {
+    parts.push(source.slice(endOfLastComment, start));
+    endOfLastComment = end;
+  });
   parts.push(source.slice(endOfLastComment));
+
   return Buffer.from(parts.join(""), "utf8");
+}
+
+// Returns the [start, end] ranges of actual source URL directive comments.
+// A minifier can turn an escaped newline into a literal newline inside a
+// template, which makes directive-looking text part of the template contents
+// rather than a comment, so ranges reported by a parser are used instead of a
+// regular expression.
+function findSourceMapDirectiveRanges(source, isDynamic) {
+  // Dynamic modules are emitted as function expressions, not programs.
+  const prefix = isDynamic ? "!" : "";
+  const text = prefix + source;
+
+  let comments = [];
+
+  const options = {
+    ecmaVersion: "latest",
+    allowImportExportEverywhere: true,
+    allowReturnOutsideFunction: true,
+    onComment(block, commentText, start, end) {
+      if (! block) {
+        comments.push({
+          start: start - prefix.length,
+          end: end - prefix.length,
+          text: commentText,
+        });
+      }
+    },
+  };
+
+  const attempts = [
+    // Parse as a plain script first: `await` is a valid identifier in bare
+    // client scripts and must not be read as a top-level await expression.
+    () => parseJavaScript(text, options),
+    // The linker can emit top-level await when the client supports it.
+    () => parseJavaScript(text, { ...options, allowAwaitOutsideFunction: true }),
+    // Syntax newer than this parser version supports (for example `using`
+    // declarations) can still be tokenized, and tokenizing reports comments
+    // without enforcing statement grammar.
+    () => {
+      const tokenizer = tokenizeJavaScript(text, options);
+      while (tokenizer.getToken().type !== tokenTypes.eof) {
+        // Draining the tokenizer is what reports the comments.
+      }
+    },
+  ];
+
+  for (const attempt of attempts) {
+    comments = [];
+    try {
+      attempt();
+    } catch (error) {
+      continue;
+    }
+
+    return comments
+      .filter(function ({ start, text }) {
+        return source[start - 1] === "\n" &&
+          sourceMapDirectiveComment.test(text);
+      })
+      .map(function ({ start, end }) {
+        return [start, end];
+      });
+  }
+
+  // Rather than risk corrupting a bundle we cannot tokenize, keep the source
+  // untouched. The stale comments are harmless compared to a syntax error.
+  return [];
 }
 
 const newLineBuffer = Buffer.from("\n", "utf8");
