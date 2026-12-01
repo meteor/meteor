@@ -355,8 +355,11 @@ MongoConnection.prototype.dropCollectionAsync = async function(collectionName) {
       // false. Give callers the driver 7 result, and the same refresh, with
       // either driver.
       if (e?.code === 26 || e?.codeName === 'NamespaceNotFound') {
-        await refresh();
-        await write.committed();
+        try {
+          await refresh();
+        } finally {
+          await write.committed();
+        }
         return false;
       }
       await write.committed();
