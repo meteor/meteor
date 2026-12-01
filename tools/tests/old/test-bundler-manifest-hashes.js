@@ -2,6 +2,7 @@ require("../../tool-env/install-babel.js");
 
 const assert = require("assert");
 const crypto = require("crypto");
+const vm = require("node:vm");
 const files = require("../../fs/files");
 const bundler = require("../../isobuild/bundler.js");
 const isopackets = require("../../tool-env/isopackets.js");
@@ -92,6 +93,12 @@ const runTest = async function () {
   assert.strictEqual(generatedItems.length, 2);
 
   generatedItems.forEach(function ({ item, data, text }) {
+    const script = item.type === "dynamic js" ? `(${text}\n)` : text;
+    assert.doesNotThrow(() => new vm.Script(script, { filename: item.path }));
+    assert.ok(
+      text.includes("`runtime code\n//# sourceURL=${module.id}`"),
+      `${item.path} should retain the sourceURL inside the template literal`,
+    );
     assert.strictEqual(
       item.size,
       data.length,
@@ -103,7 +110,7 @@ const runTest = async function () {
       `${item.path} manifest sri should match written bytes`,
     );
     assert.strictEqual(
-      text.includes("//# sourceURL="),
+      text.includes("//# sourceURL=printme-compiler.js"),
       false,
       `${item.path} should have sourceURL comments stripped before write`,
     );
