@@ -322,11 +322,12 @@ Previous builder: ${previousBuilder.outputPath}, this builder: ${outputPath}`
   //   new file written is not cached.
   // - executable: if true, mark the file as executable.
   // - symlink: if set to a string, create a symlink to its value
+  // - symlinkType: optional Node symlink type when the caller knows the target
   //
   // Returns the final canonicalize relPath that was written to.
   //
   // If `file` is used then it will be added to the builder's WatchSet.
-  async write(relPath, {data, file, hash, sanitize, executable, symlink}) {
+  async write(relPath, {data, file, hash, sanitize, executable, symlink, symlinkType}) {
     relPath = this._normalizeFilePath(relPath, sanitize);
 
     let getData = null;
@@ -349,7 +350,7 @@ Previous builder: ${previousBuilder.outputPath}, this builder: ${outputPath}`
     const absPath = files.pathJoin(this.buildPath, relPath);
 
     if (symlink) {
-      await symlinkWithOverwrite(symlink, absPath);
+      await symlinkWithOverwrite(symlink, absPath, symlinkType);
     } else {
       hash = hash || sha1(getData());
 
@@ -609,8 +610,11 @@ Previous builder: ${previousBuilder.outputPath}, this builder: ${outputPath}`
         });
       }
       const bundledTarget = files.pathJoin(destination, files.pathRelative(instance, target));
+      // Development can link directly to the installation. A deployment needs
+      // a relative directory link that still works after moving the bundle.
       await this.write(link, {
-        symlink: files.pathRelative(files.pathDirname(link), bundledTarget),
+        symlink: options.symlink ? target : files.pathRelative(files.pathDirname(link), bundledTarget),
+        symlinkType: options.symlink ? undefined : "dir",
       });
       return true;
     };

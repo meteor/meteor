@@ -583,10 +583,11 @@ export const symlinkWithOverwrite =
 Profile("files.symlinkWithOverwrite", async function symlinkWithOverwrite(
   source: string,
   target: string,
+  type?: fs.symlink.Type,
 ) {
-  const args: [string, string, "junction"?] = [source, target];
+  const args: [string, string, fs.symlink.Type?] = [source, target, type];
 
-  if (process.platform === "win32") {
+  if (!type && process.platform === "win32") {
     const absoluteSource = pathResolve(target, source);
 
     if (stat(absoluteSource).isDirectory()) {

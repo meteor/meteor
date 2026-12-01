@@ -7,6 +7,38 @@ import Builder from "../isobuild/builder";
 import { define } from "../tool-testing/selftest";
 import files from "../fs/files";
 
+define("builder keeps pnpm package links portable", async function () {
+  const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "meteor-pnpm-links-")));
+  const modules = path.join(temp, "app", "node_modules");
+  const store = path.join(modules, ".pnpm");
+  const pkg = path.join(store, "example@1.0.0", "node_modules", "example");
+  const output = path.join(temp, "bundle");
+  const moved = path.join(temp, "deployed");
+
+  try {
+    fs.mkdirSync(pkg, { recursive: true });
+    fs.writeFileSync(path.join(modules, ".modules.yaml"), "nodeLinker: isolated\n");
+    fs.writeFileSync(path.join(store, "lock.yaml"), "lockfileVersion: '9.0'\n");
+    fs.writeFileSync(path.join(pkg, "index.js"), 'module.exports = "portable";\n');
+    fs.symlinkSync(pkg, path.join(modules, "example"), "junction");
+
+    const builder = new Builder({ outputPath: files.convertToStandardPath(output) });
+    await builder.copyNodeModulesDirectory({
+      from: files.convertToStandardPath(modules),
+      to: "node_modules",
+    });
+    await builder.complete();
+
+    fs.renameSync(output, moved);
+    fs.rmSync(modules, { recursive: true, force: true });
+    const installed = path.join(moved, "node_modules", "example");
+    assert.ok(!path.isAbsolute(fs.readlinkSync(installed)));
+    assert.strictEqual(require(installed), "portable");
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
 // Builder's real filesystem/cache dependencies come from the tool's dev bundle.
 // Keep this component test in the bootstrapped self-test runner: the standalone
 // Jest unit environment does not install those dependencies. Running here keeps
