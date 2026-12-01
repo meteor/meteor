@@ -1,3 +1,3 @@
-import swizzle from 'meteor-swizzle';
+import pino from 'pino';
 
-export const values = swizzle([[1, 2], 3]);
+export const logLevel = pino({ level: 'warn' }).level;

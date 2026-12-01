@@ -9,6 +9,5 @@ const workspacePackageDirs = [
 
 module.exports = defineConfig(Meteor => ({
   ...Meteor.compileWithRspack(workspacePackageDirs),
-  // The workspace color dependency still imports simple-swizzle through Rspack.
-  ...(Meteor.isServer && Meteor.compileWithMeteor(['meteor-swizzle'])),
+  ...(Meteor.isServer && Meteor.compileWithMeteor(['pino'])),
 }));

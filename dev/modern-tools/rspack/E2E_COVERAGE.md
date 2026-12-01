@@ -447,7 +447,7 @@ These dependencies are installed only in the temporary variant used by `regressi
 
 | Package | File | Reason |
 |---------|------|--------|
-| `meteor-swizzle` (alias of `simple-swizzle`) | `apps/app/packages/pnpm-imports/client.js`, `apps/app/server/main.js` | Exercises Meteor resolution of its unhoisted dependency `is-arrayish` in the browser and deployed server |
+| `pino` | `apps/app/packages/pnpm-imports/client.js`, `apps/app/server/main.js` | Reproduces Meteor loading `quick-format-unescaped` in the browser and `pino-std-serializers` in the deployed server |
 | `color` | `packages/domain/src/index.js` | npm dependency of a `workspace:*` package, pulling a multi-level transitive tree (`color-convert`, `color-name`, `color-string`, `simple-swizzle`, `is-arrayish`) — pnpm does not hoist these to the app, so it validates transitive resolution through the pnpm store |
 
 ### pnpm skeleton (`tools/static-assets/skel-pnpm/packages/domain/`)

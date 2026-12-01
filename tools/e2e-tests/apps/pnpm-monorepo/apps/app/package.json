@@ -12,7 +12,7 @@
     "@example/ui": "workspace:*",
     "@swc/helpers": "^0.5.23",
     "meteor-node-stubs": "^1.2.12",
-    "meteor-swizzle": "npm:simple-swizzle@^0.2.2"
+    "pino": "9.14.0"
   },
   "devDependencies": {
     "playwright": "1.59.0"
