@@ -5,6 +5,18 @@ const { builtinModules } = require("module");
 const NATIVE_ADDON_EXTERNALIZATION_CONFIG =
   "meteor.nativeAddonExternalization";
 
+function isNativeAddonCondition(condition) {
+  if (typeof condition === "string" || typeof condition === "function" ||
+      condition instanceof RegExp) return true;
+  if (Array.isArray(condition)) return condition.every(isNativeAddonCondition);
+  if (Object.prototype.toString.call(condition) !== "[object Object]") return false;
+  return Object.entries(condition).every(([key, value]) => {
+    if (key === "not") return isNativeAddonCondition(value);
+    return (key === "and" || key === "or") &&
+      Array.isArray(value) && value.every(isNativeAddonCondition);
+  });
+}
+
 function normalizeNativeAddonConditions(conditions, optionName) {
   if (!Array.isArray(conditions)) {
     throw new TypeError(`${optionName} must be an array`);
@@ -12,13 +24,9 @@ function normalizeNativeAddonConditions(conditions, optionName) {
 
   const normalized = conditions.flat().filter(Boolean);
   for (const condition of normalized) {
-    if (
-      typeof condition !== "string" &&
-      typeof condition !== "function" &&
-      !(condition instanceof RegExp)
-    ) {
+    if (!isNativeAddonCondition(condition)) {
       throw new TypeError(
-        `${optionName} entries must be strings, regular expressions, or functions`
+        `${optionName} entries must be valid Rspack rule conditions`
       );
     }
   }
@@ -28,7 +36,7 @@ function normalizeNativeAddonConditions(conditions, optionName) {
 /**
  * Configure automatic server-side native addon externalization.
  *
- * @param {{ enabled?: boolean; forceBundle?: Array<string|RegExp|Function> }} [options]
+ * @param {{ enabled?: boolean; forceBundle?: import('@rspack/core').RuleSetConditions }} [options]
  * @returns {Record<string, object>} config fragment with native addon options
  */
 function configureNativeAddonExternalization(options = {}) {
@@ -74,7 +82,7 @@ function configureNativeAddonExternalization(options = {}) {
  * `forceBundle` conditions compose in config order.
  *
  * @param {...Object} configs
- * @returns {{ enabled: boolean; forceBundle: Array<string|RegExp|Function> }}
+ * @returns {{ enabled: boolean; forceBundle: import('@rspack/core').RuleSetConditions }}
  */
 function consumeNativeAddonExternalizationConfig(...configs) {
   const result = { enabled: true, forceBundle: [] };

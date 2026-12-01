@@ -17,6 +17,15 @@ function unwrapConfigFragment(fragment) {
   return configs[0];
 }
 
+test('compileWithRspack preserves logical include conditions for the native override', () => {
+  const condition = { and: [/node_modules/, { or: [[/native-wrapper/], /other/] }, { not: /ignored/ }] };
+  const config = compileWithRspack([condition]);
+  mergeMeteorRspackFragments(config);
+  const { forceBundle } = consumeNativeAddonExternalizationConfig(config);
+  assert.deepEqual(config.module.rules[0].include, [condition]);
+  assert.deepEqual(forceBundle, [condition]);
+});
+
 test('configures native addon externalization through an internal fragment', () => {
   const condition = /false-positive/;
   const config = unwrapConfigFragment(
@@ -103,7 +112,7 @@ test('validates native addon externalization options', () => {
   );
   assert.throws(
     () => configureNativeAddonExternalization({ forceBundle: [42] }),
-    /entries must be strings, regular expressions, or functions/
+    /valid Rspack rule conditions/
   );
   assert.throws(
     () => configureNativeAddonExternalization({ disabled: true }),

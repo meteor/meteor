@@ -157,6 +157,11 @@ class RequireExternalsPlugin {
       if (module) {
         return `${this.backRoot}${toPosix(module.relativeRequest)}`;
       }
+      // The native externalizer emits installed files relative to the server
+      // bundle. The Meteor bridge lives beside it, so it uses the same path.
+      if ((pkg.startsWith('../') || pkg.startsWith('./')) && pkg.split('/').includes('node_modules')) {
+        return pkg;
+      }
       return path.posix.normalize(`${this.backRoot}${toPosix(pkg)}`);
     }
 

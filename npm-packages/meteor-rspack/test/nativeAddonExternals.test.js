@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { createRequire } = require('node:module');
 const test = require('node:test');
 
 const {
@@ -104,23 +105,36 @@ test('externalizes package roots, subpaths, and direct node binaries', async () 
   }
 });
 
-test('keeps native verdicts separate for nested package versions', async () => {
+test('loads the nested native dependency after relocating the bundle', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rspack-native-nested-'));
   try {
     const appDir = path.join(root, 'app');
-    const nestedDir = path.join(appDir, 'feature');
-    addPackage(appDir, 'duplicate');
-    addPackage(nestedDir, 'duplicate', {}, ['addon.node']);
+    const bundleDir = path.join(appDir, '_build', 'server');
+    fs.mkdirSync(bundleDir, { recursive: true });
+    const nestedDir = addPackage(appDir, 'parent', { exports: './index.js' });
+    const top = addPackage(appDir, 'duplicate');
+    fs.writeFileSync(path.join(top, 'index.js'), 'module.exports = 1');
+    const nested = addPackage(nestedDir, 'duplicate', { exports: './lib/entry.js' }, [
+      'binding.gyp', 'lib/entry.js', 'lib/addon.node',
+    ]);
+    fs.writeFileSync(path.join(nested, 'lib/entry.js'), 'module.exports = 2');
 
-    const external = createNativeAddonExternals();
-    assert.equal(
-      await invoke(external, path.join(nestedDir, 'src'), 'duplicate'),
-      'commonjs duplicate'
-    );
+    const external = createNativeAddonExternals({ bundleDir });
+    const selected = await invoke(external, nestedDir, 'duplicate');
+    const binary = await invoke(external, path.join(nested, 'lib'), './addon.node');
+    assert.ok(selected.startsWith('commonjs '));
+    assert.ok(binary.startsWith('commonjs '));
     assert.equal(
       await invoke(external, path.join(appDir, 'other'), 'duplicate'),
       undefined
     );
+    const deployed = path.join(root, 'deployed');
+    fs.renameSync(appDir, deployed);
+    const load = createRequire(path.join(deployed, '_build/server/server-rspack.cjs'));
+    assert.equal(load('duplicate'), 1);
+    assert.equal(load(selected.slice('commonjs '.length)), 2);
+    assert.equal(load.resolve(binary.slice('commonjs '.length)),
+      path.join(deployed, 'node_modules/parent/node_modules/duplicate/lib/addon.node'));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -160,6 +174,30 @@ test('lets users force detected packages and direct binaries through Rspack', as
   }
 });
 
+test('uses the installed workspace link when an issuer lives outside the application', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rspack-linked-native-'));
+  try {
+    const app = path.join(root, 'app');
+    const bundleDir = path.join(app, '_build');
+    const workspace = path.join(root, 'packages', 'wrapper');
+    fs.mkdirSync(path.join(app, 'node_modules'), { recursive: true });
+    const nested = addPackage(workspace, 'native-addon', { gypfile: true }, ['index.js']);
+    fs.writeFileSync(path.join(nested, 'index.js'), 'module.exports = 2;');
+    fs.writeFileSync(path.join(workspace, 'package.json'), JSON.stringify({ name: 'wrapper' }));
+    const installed = path.join(app, 'node_modules', 'wrapper');
+    fs.symlinkSync(workspace, installed, 'junction');
+    const external = createNativeAddonExternals({ bundleDir });
+    const result = await invoke(external, workspace, 'native-addon');
+
+    // A deployed installation contains the package, without the source workspace.
+    fs.unlinkSync(installed);
+    fs.renameSync(workspace, installed);
+    assert.equal(createRequire(path.join(bundleDir, 'server.cjs'))(result.slice('commonjs '.length)), 2);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('supports path, regular expression, and function forceBundle conditions', () => {
   const details = {
     request: 'native-package/subpath',
@@ -183,6 +221,22 @@ test('supports path, regular expression, and function forceBundle conditions', (
     true
   );
   assert.equal(shouldForceBundle(['different-package'], details), false);
+});
+
+test('matches logical overrides against the resolved entry of a bare package request', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rspack-native-entry-'));
+  try {
+    addPackage(root, 'native-wrapper', { main: 'lib/index.js', gypfile: true }, ['lib/index.js']);
+    const conditions = { and: [/node_modules/, { or: [[/lib[\\/]index\.js$/], /unused/] }] };
+    const external = createNativeAddonExternals({ forceBundle: [conditions] });
+    assert.equal(await invoke(external, root, 'native-wrapper'), undefined);
+    const excluded = createNativeAddonExternals({
+      forceBundle: [{ and: [conditions, { not: /lib[\\/]index\.js$/ }] }],
+    });
+    assert.equal(await invoke(excluded, root, 'native-wrapper'), 'commonjs native-wrapper');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('can disable automatic native addon externalization', async () => {

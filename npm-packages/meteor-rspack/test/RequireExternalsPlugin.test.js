@@ -27,6 +27,10 @@ test('keeps bare package requests with file extensions portable', () => {
     plugin._extractPackageName('external "package/subpath.js"'),
     'package/subpath.js'
   );
+  assert.equal(
+    plugin._extractPackageName('external "../../node_modules/parent/node_modules/native/lib/index.js"'),
+    '../../node_modules/parent/node_modules/native/lib/index.js'
+  );
 });
 
 test('continues mapping relative external requests into the generated file', () => {

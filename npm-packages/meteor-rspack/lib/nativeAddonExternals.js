@@ -48,9 +48,8 @@ function isPathWithin(candidate, parent) {
 
 /**
  * Determine whether an installed package request was explicitly forced back
- * through Rspack. Conditions follow Rspack's string, RegExp, and function
- * matching forms and are checked against both resolved paths and specifiers.
- * @param {Array<string|RegExp|Function>} conditions
+ * through Rspack. Conditions can select the resolved resource or the package.
+ * @param {import('@rspack/core').RuleSetConditions} conditions
  * @param {{ request: string; packageName: string; packageDir: string; resourcePath?: string }} details
  * @returns {boolean}
  */
@@ -61,29 +60,32 @@ function shouldForceBundle(conditions, details) {
   const pathCandidates = [...new Set([resourcePath, packageDir].filter(Boolean))];
   const candidates = [...pathCandidates, request, packageName];
 
-  return conditions.some((condition) => {
-    if (typeof condition === 'string') {
-      if (
-        condition === packageName ||
-        request === condition ||
-        request.startsWith(`${condition}/`)
-      ) {
-        return true;
-      }
-      return pathCandidates.some((candidate) =>
-        isPathWithin(candidate, condition)
-      );
-    }
+  function matchesResource(condition, resource) {
+    if (typeof condition === 'string') return resource.startsWith(condition);
+    if (typeof condition === 'function') return condition(resource);
     if (condition instanceof RegExp) {
-      return candidates.some((candidate) => {
-        condition.lastIndex = 0;
-        return condition.test(candidate);
-      });
+      condition.lastIndex = 0;
+      return condition.test(resource);
     }
-    if (typeof condition === 'function') {
-      return candidates.some((candidate) => condition(candidate));
+    const matches = child => matchesResource(child, resource);
+    if (Array.isArray(condition)) return condition.some(matches);
+    return (!condition.and || condition.and.every(matches)) &&
+      (!condition.or || condition.or.some(matches)) &&
+      (!Object.hasOwn(condition, 'not') || !matches(condition.not));
+  }
+
+  return conditions.some(condition => {
+    if (typeof condition === 'string') {
+      return condition === packageName || request === condition ||
+        request.startsWith(`${condition}/`) ||
+        pathCandidates.some(candidate => isPathWithin(candidate, condition));
     }
-    return false;
+    if (typeof condition === 'function' || condition instanceof RegExp) {
+      return candidates.some(candidate => matchesResource(condition, candidate));
+    }
+    // A logical condition tests one resource throughout the expression.
+    // Testing "not" separately on the bare name could undo a file exclusion.
+    return matchesResource(condition, resourcePath || packageDir || request);
   });
 }
 
@@ -220,6 +222,7 @@ function toBareSpecifier(absolutePath) {
  * Create an async webpack/rspack externals function that externalizes
  * native addon packages (and direct `.node` requests) as commonjs.
  * @param {Object} options
+ * @param {string} [options.bundleDir] - Directory containing the emitted server entry
  * @param {Function} [options.onExternalized] - Called once per unique
  *   externalized package name, e.g. for logging
  * @returns {Function} - Externals function `(data, callback)`
@@ -252,131 +255,119 @@ function createNativeAddonExternals(options = {}) {
     options.onExternalized(packageName);
   }
 
-  return function nativeAddonExternals(data, callback) {
-    const { context, request } = data;
-
-    if (typeof request !== 'string') {
-      return callback();
+  function locatePackage(context, packageName) {
+    const key = `${context}\0${packageName}`;
+    if (!dirByContextName.has(key)) {
+      dirByContextName.set(key, findPackageDir(context, packageName));
     }
+    return dirByContextName.get(key);
+  }
 
-    if (options.enabled === false) {
-      return callback();
-    }
-
-    // Meteor packages are handled by another external
-    if (request.startsWith('meteor/')) {
-      return callback();
-    }
-
-    // Direct requests for compiled addon binaries are externalized as bare
-    // specifiers: rspack cannot parse them, and node_modules exists on disk
-    // at server runtime. Absolute build-machine paths must never be emitted
-    // into the bundle because they break as soon as the bundle is deployed to
-    // another path or machine.
-    if (request.endsWith('.node')) {
-      const isRelativeOrAbsolute =
-        request.startsWith('.') || path.isAbsolute(request);
-      const absolutePath = isRelativeOrAbsolute
-        ? path.isAbsolute(request)
-          ? request
-          : context
-          ? path.resolve(context, request)
-          : null
-        : null;
-      const bareSpecifier = absolutePath
-        ? toBareSpecifier(absolutePath)
-        : request;
-      const packageName = bareSpecifier && getPackageName(bareSpecifier);
-      const packageDir = packageName
-        ? findPackageDir(context, packageName)
-        : null;
-
-      if (
-        packageName &&
-        packageDir &&
-        shouldForceBundle(forceBundle, {
-          request: bareSpecifier,
-          packageName,
-          packageDir,
-          resourcePath: absolutePath || path.join(
-            packageDir,
-            bareSpecifier.slice(packageName.length).replace(/^\/+/, '')
-          ),
-        })
-      ) {
-        return callback();
+  function installedEntry(packageDir, entry) {
+    // Rspack resolves workspace symlinks before calling externals. Refer to
+    // the dependency through its installed owner when the app links to it.
+    const marker = `${path.sep}node_modules${path.sep}`;
+    let index;
+    while ((index = packageDir.lastIndexOf(marker)) > 0) {
+      packageDir = packageDir.slice(0, index);
+      let owner;
+      try {
+        owner = JSON.parse(fs.readFileSync(path.join(packageDir, 'package.json'), 'utf8')).name;
+      } catch {
+        continue;
       }
-
-      if (isRelativeOrAbsolute) {
-        if (bareSpecifier) {
-          reportExternalized(bareSpecifier);
-          return callback(null, 'commonjs ' + bareSpecifier);
-        }
-        // Not inside node_modules (e.g. an app-level .node file): fall
-        // through to normal bundling so a build error surfaces instead of
-        // a bundle that silently breaks after deployment.
-        return callback();
+      const installed = owner && locatePackage(options.bundleDir, owner);
+      if (installed && fs.realpathSync(installed) === fs.realpathSync(packageDir)) {
+        return path.join(installed, path.relative(packageDir, entry));
       }
-      // Bare specifier, e.g. `pkg/build/Release/foo.node`
-      reportExternalized(getPackageName(request) || request);
-      return callback(null, 'commonjs ' + request);
     }
+    return entry;
+  }
 
-    // Only bare package specifiers from here on
-    if (
-      request.startsWith('.') ||
-      request.startsWith('!') ||
-      path.isAbsolute(request)
-    ) {
-      return callback();
-    }
+  function runtimeRequest(specifier, packageName, packageDir, context, binaryPath) {
+    if (!options.bundleDir) return specifier;
+    const visibleDir = locatePackage(options.bundleDir, packageName);
+    if (visibleDir === packageDir || (visibleDir &&
+        fs.realpathSync(visibleDir) === fs.realpathSync(packageDir))) return specifier;
 
-    const packageName = getPackageName(request);
-    if (!packageName) {
-      return callback();
+    // A bare require from the bundle could select a different package version.
+    // Node resolves symlinks, so map the selected entry back to its installed location.
+    let entry = binaryPath;
+    if (!entry) {
+      const resolved = require.resolve(specifier, { paths: [context] });
+      entry = path.join(packageDir, path.relative(fs.realpathSync(packageDir), resolved));
     }
+    const relative = path.relative(options.bundleDir, installedEntry(packageDir, entry));
+    if (path.isAbsolute(relative)) {
+      throw new Error(`Cannot relocate native dependency ${specifier} across volumes`);
+    }
+    const portable = relative.split(path.sep).join('/');
+    return portable.startsWith('../') ? portable : './' + portable;
+  }
 
-    const dirCacheKey = `${context || ''}\0${packageName}`;
-    let packageDir;
-    if (dirByContextName.has(dirCacheKey)) {
-      packageDir = dirByContextName.get(dirCacheKey);
-    } else {
-      packageDir = findPackageDir(context, packageName);
-      dirByContextName.set(dirCacheKey, packageDir);
-    }
+  return function nativeAddonExternals({ context, request, getResolve }, callback) {
+    if (options.enabled === false || typeof request !== 'string' ||
+        request.startsWith('meteor/')) return callback();
+
+    const isBinary = request.endsWith('.node');
+    const isFileRequest = request.startsWith('.') || path.isAbsolute(request);
+    if ((!isBinary && isFileRequest) || request.startsWith('!')) return callback();
+
+    // Direct binaries inside node_modules also have an installed package identity.
+    const binaryPath = isFileRequest && (context || path.isAbsolute(request))
+      ? path.resolve(context || '', request)
+      : null;
+    const specifier = isFileRequest ? binaryPath && toBareSpecifier(binaryPath) : request;
+    if (!specifier) return callback();
+    const packageName = getPackageName(specifier);
+    if (!packageName) return callback();
+    const packageSubpath = specifier.slice(packageName.length).replace(/^\/+/, '');
+    const packageDir = binaryPath
+      ? path.join(binaryPath.slice(0, -specifier.length), packageName)
+      : locatePackage(context, packageName);
     if (!packageDir) {
-      return callback();
-    }
-
-    const packageSubpath = request
-      .slice(packageName.length)
-      .replace(/^\/+/, '');
-    if (
-      shouldForceBundle(forceBundle, {
-        request,
-        packageName,
-        packageDir,
-        resourcePath: path.join(packageDir, packageSubpath),
-      })
-    ) {
-      return callback();
-    }
-
-    let isNative;
-    if (verdictByDir.has(packageDir)) {
-      isNative = verdictByDir.get(packageDir);
-    } else {
-      isNative = isNativeAddonPackage(packageDir);
-      verdictByDir.set(packageDir, isNative);
-    }
-
-    if (isNative) {
+      if (!isBinary) return callback();
       reportExternalized(packageName);
-      // Externalize the full original request so subpath imports keep working
-      return callback(null, 'commonjs ' + request);
+      return callback(null, 'commonjs ' + specifier);
     }
 
-    return callback();
+    if (!isBinary) {
+      if (!verdictByDir.has(packageDir)) {
+        verdictByDir.set(packageDir, isNativeAddonPackage(packageDir));
+      }
+      if (!verdictByDir.get(packageDir)) return callback();
+    }
+
+    function externalize(resourcePath) {
+      if (shouldForceBundle(forceBundle, {
+        request: specifier, packageName, packageDir, resourcePath,
+      })) return callback();
+
+      let external;
+      try {
+        external = runtimeRequest(specifier, packageName, packageDir, context, binaryPath);
+      } catch (error) {
+        return callback(error);
+      }
+      reportExternalized(binaryPath ? specifier : packageName);
+      return callback(null, 'commonjs ' + external);
+    }
+
+    const fallbackPath = binaryPath || path.join(packageDir, packageSubpath);
+    if (!forceBundle.length || binaryPath) return externalize(fallbackPath);
+    // Use the compiler's resolver so entry conditions see its aliases, exports
+    // and extension resolution. Keep name/directory overrides on a miss.
+    if (getResolve) {
+      return getResolve()(context, request, (_error, entry) =>
+        externalize(entry || fallbackPath));
+    }
+    let entry = fallbackPath;
+    try {
+      entry = require.resolve(request, { paths: [context] });
+    } catch {
+      // The resolver may be unavailable to a caller outside the compiler.
+    }
+    return externalize(entry);
   };
 }
 

@@ -923,6 +923,7 @@ module.exports = async function (inMeteor = {}, argv = {}) {
   if (isServer && nativeAddonExternalization.enabled) {
     externals.push(
       createNativeAddonExternals({
+        bundleDir: Meteor.buildOutputDir,
         forceBundle: nativeAddonExternalization.forceBundle,
         onExternalized: (pkgName) => {
           if (isVerbose) {
