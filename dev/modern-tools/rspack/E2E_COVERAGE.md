@@ -80,6 +80,7 @@ Core React 19 integration with custom Meteor local directory.
 | Custom rspack config (`rspack.config.cjs`) | All |
 | HMR works in dev, disabled in prod | Run, Prod |
 | `ROOT_URL=/live/` prefixes scripts, styles, images, and dynamic chunks | Run, Prod |
+| A standalone `NODE_ENV=development meteor build` served under `/live/` loads its lazy JavaScript chunk from `/live/build-chunks/` (#14744) | Build |
 | Prefixed Rspack WebSocket connects and client edits preserve browser state through HMR | Run |
 | Chunk, asset, and queried hot-update compatibility redirects preserve the prefix | Run |
 | Dynamic import chunk loads through the runtime public path | Run, Prod |

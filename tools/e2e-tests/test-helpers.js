@@ -1000,6 +1000,7 @@ export function testMeteorRspackBundler(options) {
             try {
               builtApp = await runBuiltApp(buildOutputDir, {
                 port,
+                pathPrefix: urlPathPrefix,
                 mongoUrl: mongo.mongoUrl,
                 skipNpmInstall: true, // npm install already ran above
                 captureOutput: runBuiltBundle,
@@ -1010,7 +1011,7 @@ export function testMeteorRspackBundler(options) {
               // Minimal common check: the built bundle renders the app in a
               // real browser (production assets load, app mounts, CSS applies).
               if (!skipClient) {
-                await assertMeteorApp(port, { title: appName });
+                await assertMeteorApp(port, { title: appName, pathPrefix: urlPathPrefix });
                 await assertBodyStyles({
                   'padding': '10px',
                   'font-family': 'sans-serif',

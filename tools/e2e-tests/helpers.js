@@ -1256,11 +1256,12 @@ export async function startMongo(options = {}) {
  * @param {string} options.mongoUrl - MONGO_URL for the built app (required)
  * @param {boolean} options.skipNpmInstall - Skip `npm install` in the server dir
  * @param {boolean} options.captureOutput - Capture server output for runtime assertions
+ * @param {string} options.pathPrefix - Mount path to use for ROOT_URL and the readiness check
  * @param {Object} options.env - Extra environment variables
  * @returns {Promise<{appProcess: Object, port: number, stop: Function, outputLines: string[]}>}
  */
 export async function runBuiltApp(buildOutputDir, options = {}) {
-  const { port, mongoUrl, skipNpmInstall = false, captureOutput = false, env = {} } = options;
+  const { port, mongoUrl, skipNpmInstall = false, captureOutput = false, pathPrefix = '', env = {} } = options;
 
   if (!port) throw new Error('runBuiltApp requires a port');
   if (!mongoUrl) throw new Error('runBuiltApp requires a mongoUrl');
@@ -1280,7 +1281,7 @@ export async function runBuiltApp(buildOutputDir, options = {}) {
     stdio: captureOutput ? ['ignore', 'pipe', 'pipe'] : ['ignore', 'inherit', 'inherit'],
     env: {
       ...process.env,
-      ROOT_URL: `http://localhost:${port}`,
+      ROOT_URL: `http://localhost:${port}${pathPrefix}`,
       PORT: String(port),
       MONGO_URL: mongoUrl,
       ...env,
@@ -1311,7 +1312,7 @@ export async function runBuiltApp(buildOutputDir, options = {}) {
 
   try {
     await waitOn({
-      resources: [`http-get://localhost:${port}`],
+      resources: [`http-get://localhost:${port}${pathPrefix}`],
       timeout: process.env.CI ? 300000 : 90000,
     });
   } catch (err) {

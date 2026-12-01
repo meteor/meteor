@@ -17,7 +17,8 @@ describe('Regressions / Rspack ROOT_URL path prefix /', () => {
       server: 'server/main.js',
       test: 'tests/main.js',
     },
-    env: { ROOT_URL },
+    env: { ROOT_URL, meteorBuild: { NODE_ENV: 'development' } },
+    runBuiltBundle: true,
     verbose: false,
     customAssertions: {
       afterRun: async (context) => {
@@ -33,6 +34,22 @@ describe('Regressions / Rspack ROOT_URL path prefix /', () => {
           .toBe('preserved across client edit');
       },
       afterRunProduction: assertPrefixedRuntime,
+      afterRunBuiltApp: async () => {
+        await page.waitForFunction(
+          () => window.__rspackE2eLazyValue === 'rspack-dynamic-chunk-loaded',
+          undefined,
+          { timeout: 30_000 }
+        );
+        const chunkPaths = await page.evaluate(() =>
+          performance.getEntriesByType('resource')
+            .filter(entry => entry.initiatorType === 'script')
+            .map(entry => new URL(entry.name).pathname)
+            .filter(pathname => pathname.includes('/build-chunks/'))
+        );
+        expect(chunkPaths.length).toBeGreaterThan(0);
+        expect(chunkPaths.every(pathname => pathname.startsWith(`${PATH_PREFIX}build-chunks/`)))
+          .toBe(true);
+      },
     },
   }));
 });

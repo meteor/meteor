@@ -860,7 +860,7 @@ function getImportContent(config, side, role) {
   }
 
   if (role === FILE_ROLE.publicPath) {
-    const isDevServer = config?.isDevelopment && !config?.isNative && !config?.arch;
+    const isDevServer = isMeteorAppRun() && config.isDevelopment && !config.isNative && !config.arch;
     if (isDevServer) {
       const defaultPublicPath = getClientArchitectureEntries().length
         ? `/${getRspackChunksContext(false, false, 'client')}/`
