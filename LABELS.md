@@ -12,7 +12,7 @@ How the labels work together, on a bug in the installer.
 2. **Triage.** A triager adds `area: cli`, the area of the installer, and replaces `status: needs-triage` with `status: confirmed` once the bug is reproduced.
 3. **Fix.** On the pull request, GitHub Actions adds `area: cli` from the files changed ([path rules](.github/labeler.yml)), and CodeRabbit suggests `type: bug` for a maintainer to apply ([its instructions](.coderabbit.yaml)).
 4. **Priority.** If the bug blocks production deployments, a maintainer of the area flags it, and the Meteor Software team sets `priority: critical`.
-5. **Release.** Once the fix is planned for a patch release, the issue gets that release's [milestone](https://github.com/meteor/meteor/milestones). To see what a release targets in one area, open its milestone and filter by the label, `area: cli` here.
+5. **Release.** Once the fix is planned for a patch release, the issue gets that release's [milestone](https://github.com/meteor/meteor/milestones). To see what a release targets in one area, open its milestone and filter by the label, `area: cli` here. Once the fix merges into the release branch, the issue gets `status: done`, and it closes when that branch reaches `devel`.
 
 ### `type:` what the item is
 
@@ -56,7 +56,7 @@ One or more per item. Pull requests get them automatically from the paths they c
 
 ### `status:` where the item stands
 
-One per open issue, plus `status: stale` next to it when the issue goes quiet. Pull requests use GitHub's own states (draft, review, merged) instead.
+One per open issue, plus `status: stale` next to it when the issue goes quiet. Pull requests use GitHub's own states (draft, review, merged) instead, apart from `status: done`.
 
 - `status: needs-triage`: new, nobody looked at it yet. Preset by the bug report template.
 - `status: needs-reproduction`: a minimal reproduction is needed before anyone can work on it.
@@ -66,11 +66,16 @@ One per open issue, plus `status: stale` next to it when the issue goes quiet. P
 - `status: ready`: clear and accepted, nobody on it yet. Pick it up.
 - `status: in-progress`: someone is working on it.
 - `status: blocked`: waiting on something else (a release, another pull request, a decision).
-- `status: stale`: no human comment for 90 days. The weekly [inactive issues script](.github/scripts/inactive-issues.js) adds it next to the status the issue already has, and removes it on its next run after a human comments or once the issue is `status: in-progress`, so the issue is back where it stood. It never closes anything.
+- `status: done`: on an issue, its fix is approved or merged into a release branch, and the issue waits for the release. On a pull request, approved with every check passed and held on purpose.
+- `status: stale`: no human comment for 90 days. The weekly [inactive issues script](.github/scripts/inactive-issues.js) adds it next to the status the issue already has, and removes it on its next run after a human comments or once the issue is `status: in-progress` or `status: done`, so the issue is back where it stood. It never closes anything.
 
-The usual path: `needs-triage` → `needs-reproduction`, `needs-info` or `confirmed` (or closed with GitHub's "duplicate" or "not planned" reason) → `in-discussion` when the fix is not obvious, `ready` when it is → `in-progress`.
+GitHub closes an issue only once its fix reaches `devel`, so a fix merged into a release branch leaves its issue open until the release. The [Status Done workflow](.github/workflows/status-done.yml) sets `status: done` on the issues a pull request closes when it merges into a `release-*` branch, an integration pull request included when it lists them with `Closes #N`. It removes the label from a pull request that gets new commits, not from its issues. On a held pull request and its issue, a maintainer sets it by hand.
+
+The usual path: `needs-triage` → `needs-reproduction`, `needs-info` or `confirmed` (or closed with GitHub's "duplicate" or "not planned" reason) → `in-discussion` when the fix is not obvious, `ready` when it is → `in-progress` → `done`.
 
 Issues waiting for triage: [`is:issue is:open label:"status: needs-triage"`](https://github.com/meteor/meteor/issues?q=is%3Aissue+is%3Aopen+label%3A%22status%3A+needs-triage%22).
+
+What is left in a release, here 3.6.2: [`is:open milestone:"Release 3.6.2" -label:"status: done"`](https://github.com/meteor/meteor/issues?q=is%3Aopen+milestone%3A%22Release+3.6.2%22+-label%3A%22status%3A+done%22).
 
 ### `legacy:` issues from before 3.0
 

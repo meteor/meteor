@@ -93,7 +93,7 @@
   color: "5319e7"
   description: "Specific to Windows"
 
-# status: exactly one per open issue
+# status: exactly one per open issue; `status: done` also marks approved pull requests held on purpose
 - name: "status: needs-triage"
   color: "fbca04"
   description: "New, not looked at yet (set by the issue template)"
@@ -118,6 +118,9 @@
 - name: "status: blocked"
   color: "fbca04"
   description: "Waiting on something else: a release, another PR or a decision"
+- name: "status: done"
+  color: "fbca04"
+  description: "Fix approved or merged into a release branch, waiting for the release"
 - name: "status: stale"
   color: "fbca04"
   description: "No human comment for 90 days (weekly script, removed after a human comment)"
