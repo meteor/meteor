@@ -179,22 +179,23 @@ async function withDownloadServer(listener, run) {
   }
 }
 
-selftest.define("resume downloads", async function () {
+async function checkInterruptedDownload({ honorRange, maxAttempts, expectedRanges }) {
   const payload = Buffer.from('meteor package contents');
   const ranges = [];
+  const partialLengths = [6, 3];
   let interruptedResponse;
 
   await withDownloadServer((request, response) => {
     const range = request.headers.range;
     ranges.push(range);
-    const start = range ? Number(/^bytes=(\d+)-$/.exec(range)[1]) : 0;
+    const start = honorRange && range ? Number(/^bytes=(\d+)-$/.exec(range)[1]) : 0;
     response.writeHead(start ? 206 : 200, {
       'Content-Length': payload.length - start,
       ...(start ? { 'Content-Range': `bytes ${start}-${payload.length - 1}/${payload.length}` } : {}),
     });
-    if (ranges.length <= 2) {
+    if (ranges.length <= partialLengths.length) {
       interruptedResponse = response;
-      response.write(payload.subarray(start, start + 6));
+      response.write(payload.subarray(start, start + partialLengths[ranges.length - 1]));
     } else {
       response.end(payload.subarray(start));
     }
@@ -203,8 +204,7 @@ selftest.define("resume downloads", async function () {
       url,
       encoding: null,
       retryDelaySecs: 0,
-      // Progress must allow resuming even when the no-progress budget is zero.
-      maxAttempts: 0,
+      maxAttempts,
       onRequest(request) {
         request.once('data', () => {
           // Wait until the client receives the partial body before dropping TCP.
@@ -214,9 +214,23 @@ selftest.define("resume downloads", async function () {
       },
     });
     assert.deepEqual(body, payload);
-    assert.deepEqual(ranges, [undefined, 'bytes=6-', 'bytes=12-']);
+    assert.deepEqual(ranges, expectedRanges);
   });
-});
+}
+
+selftest.define("resume downloads", () => checkInterruptedDownload({
+  honorRange: true,
+  // Every partial response advances the download, even with no retries left.
+  maxAttempts: 0,
+  expectedRanges: [undefined, 'bytes=6-', 'bytes=9-'],
+}));
+
+selftest.define("resume downloads - server ignores Range", () => checkInterruptedDownload({
+  honorRange: false,
+  // The replacement response is interrupted after three bytes of its own.
+  maxAttempts: 1,
+  expectedRanges: [undefined, 'bytes=6-', 'bytes=3-'],
+}));
 
 selftest.define("resume downloads - exhausted retries", async function () {
   let requests = 0;
