@@ -28,6 +28,9 @@ importers:
       meteor-node-stubs:
         specifier: ^1.2.12
         version: 1.2.27
+      meteor-swizzle:
+        specifier: npm:simple-swizzle@^0.2.2
+        version: simple-swizzle@0.2.4
     devDependencies:
       playwright:
         specifier: 1.59.0

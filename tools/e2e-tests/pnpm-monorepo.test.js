@@ -1,10 +1,19 @@
 import path from 'path';
 import fs from 'fs/promises';
+import { createRequire } from 'module';
 import { waitForMeteorOutput } from './helpers';
 import { testMeteorRspackBundler } from './test-helpers';
 
 const SHARED_HMR_SENTINEL = 'domain:server:shared-hmr-tick';
 const CLIENT_HMR_SENTINEL = '__meteorPnpmMonorepoHmrSentinel';
+
+async function expectMeteorImports() {
+  const values = await page.evaluate(async () => ({
+    client: document.getElementById('app-target').dataset.meteorValues,
+    server: (await Meteor.callAsync('pnpmMonorepo.packageStatus')).values,
+  }));
+  expect(values).toEqual({ client: '1,2,3', server: [1, 2, 3] });
+}
 
 describe('Pnpm Monorepo App Bundling /', () => {
   describe('Meteor+Rspack Bundler /', testMeteorRspackBundler({
@@ -41,6 +50,8 @@ describe('Pnpm Monorepo App Bundling /', () => {
         const accentText = await page.$eval('#accent-color', el => el.textContent);
         expect(accentText).toContain('#40E0D0');
 
+        await expectMeteorImports();
+
         // This browser-only state survives HMR but not a full-page reload.
         await page.evaluate(sentinel => {
           window[sentinel] = true;
@@ -56,7 +67,15 @@ describe('Pnpm Monorepo App Bundling /', () => {
         const accentText = await page.$eval('#accent-color', el => el.textContent);
         expect(accentText).toContain('#40E0D0');
       },
+      afterBuild: async ({ buildOutputDir }) => {
+        const bundle = await fs.realpath(path.join(buildOutputDir, 'bundle'));
+        const modules = path.join(bundle, 'programs/server/npm/node_modules');
+        const entry = require.resolve(path.join(modules, 'meteor-swizzle'));
+        const dependency = createRequire(entry).resolve('is-arrayish');
+        expect((await fs.realpath(dependency)).startsWith(bundle + path.sep)).toBe(true);
+      },
       afterRunBuiltApp: async () => {
+        await expectMeteorImports();
         // Boot the `meteor build` output and verify the production bundle
         // actually imported the workspace packages and the `color` transitive
         // dependency tree, not just that the dev/prod-run servers did.

@@ -1,3 +1,4 @@
+import swizzle from 'meteor-swizzle';
 import { Meteor } from 'meteor/meteor';
 import { accentColor, createServerMessage } from '@example/shared';
 import { describeServerPackage } from '@example/server';
@@ -10,6 +11,7 @@ Meteor.startup(() => {
   Meteor.methods({
     'pnpmMonorepo.packageStatus'() {
       return {
+        values: swizzle([[1, 2], 3]),
         domain: createServerMessage('method'),
         server: describeServerPackage(),
       };

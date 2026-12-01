@@ -297,6 +297,8 @@ Meteor app inside a pnpm workspace monorepo, with shared code in `workspace:*` p
 | Transitive npm dependency resolution through pnpm store (`color` tree) — client | Run, Prod |
 | Transitive npm dependency resolution through pnpm store (`color` tree) — server | Run, Prod |
 | Transitive npm dependency resolution through pnpm store (`color` tree) — tests | Test |
+| Local Meteor package imports an app npm dependency on the client and a server Rspack external loads its isolated pnpm dependencies | Run, Build |
+| The deployed server resolves the transitive dependency inside the bundle | Build |
 | Built app boots; workspace packages + `color` tree imported in production bundle | Build |
 | HMR works in dev, disabled in prod | Run, Prod |
 
@@ -441,10 +443,11 @@ These dependencies are installed only in the temporary variant used by `regressi
 | `@react-email/components` | `imports/emails/TestEmail.jsx` | JSX-heavy ESM package with many subpath exports |
 | `workbox-webpack-plugin` + `webpack` | `rspack.config.cjs` | GenerateSW compatibility with Rspack; declares Workbox's Webpack peer explicitly for Yarn Classic installs |
 
-### pnpm-monorepo (`apps/pnpm-monorepo/packages/domain/`)
+### pnpm-monorepo (`apps/pnpm-monorepo/`)
 
 | Package | File | Reason |
 |---------|------|--------|
+| `meteor-swizzle` (alias of `simple-swizzle`) | `apps/app/packages/pnpm-imports/client.js`, `apps/app/server/main.js` | Exercises Meteor resolution of its unhoisted dependency `is-arrayish` in the browser and deployed server |
 | `color` | `packages/domain/src/index.js` | npm dependency of a `workspace:*` package, pulling a multi-level transitive tree (`color-convert`, `color-name`, `color-string`, `simple-swizzle`, `is-arrayish`) — pnpm does not hoist these to the app, so it validates transitive resolution through the pnpm store |
 
 ### pnpm skeleton (`tools/static-assets/skel-pnpm/packages/domain/`)

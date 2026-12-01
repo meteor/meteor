@@ -3,6 +3,7 @@ import {WatchSet, readAndWatchFile, sha1} from '../fs/watch';
 import files, {
   symlinkWithOverwrite, realpath, rm_recursive_deferred,
 } from '../fs/files';
+import { getPnpmInstance, hasPnpmModules, isPnpmStore } from './pnpm';
 import NpmDiscards from './npm-discards';
 import {Profile} from '../tool-env/profile';
 import {
@@ -73,6 +74,12 @@ function isTransientScratchDir(absPath, nodeModulesRoot) {
     parent = files.pathDirname(parent);
   }
   return parent === nodeModulesRoot;
+}
+
+function isPnpmStoreDirectory(path, modulesDir) {
+  return files.pathDirname(path) === modulesDir &&
+    optimisticStatOrNull(files.pathJoin(modulesDir, ".modules.yaml"))?.isFile() &&
+    isPnpmStore(path);
 }
 
 // Options:
@@ -583,11 +590,37 @@ Previous builder: ${previousBuilder.outputPath}, this builder: ${outputPath}`
         absFrom, options.to, rootCache, absFrom);
     }
 
+    // Copy each reachable pnpm instance once. Following the installed links
+    // preserves peer variants and cycles without shipping the whole store.
+    const copiedInstances = new Set();
+    const linkPnpmPackage = async (target, link) => {
+      const instance = getPnpmInstance(target);
+      if (!instance) return false;
+
+      const destination = files.pathJoin(options.to, ".pnpm", files.pathBasename(instance));
+      if (!copiedInstances.has(instance)) {
+        copiedInstances.add(instance);
+        await this._copyDirectory({
+          from: files.pathJoin(instance, "node_modules"),
+          to: files.pathJoin(destination, "node_modules"),
+          symlink: options.symlink,
+          npmDiscards: options.npmDiscards,
+          linkPnpmPackage,
+        });
+      }
+      const bundledTarget = files.pathJoin(destination, files.pathRelative(instance, target));
+      await this.write(link, {
+        symlink: files.pathRelative(files.pathDirname(link), bundledTarget),
+      });
+      return true;
+    };
     const userFilter = options.filter;
     // Call this._copyDirectory rather than this.copyDirectory so that the
     // subBuilder hacks from Builder#enter won't apply a second time.
     return this._copyDirectory(Object.assign({}, options, {
+      linkPnpmPackage: hasPnpmModules(files.pathDirname(absFrom)) && linkPnpmPackage,
       filter: (absPath, isDirectory) => {
+        if (isDirectory && isPnpmStoreDirectory(absPath, absFrom)) return false;
         if (isDirectory && absPath === rootCache) return false;
         if (isDirectory && isTransientScratchDir(absPath, absFrom)) {
           return false;
@@ -605,6 +638,8 @@ Previous builder: ${previousBuilder.outputPath}, this builder: ${outputPath}`
     if (! (dirStat && dirStat.isDirectory())) {
       return;
     }
+
+    if (isPnpmStoreDirectory(absFromDir, rootDir)) return;
 
     const absFromPackageJson =
       files.pathJoin(absFromDir, "package.json");
@@ -675,6 +710,7 @@ Previous builder: ${previousBuilder.outputPath}, this builder: ${outputPath}`
     filter,
     // Keep filtered external file links only when their target is copied.
     preserveCopiedExternalLinks = false,
+    linkPnpmPackage,
   }) {
     if (to.slice(-1) === files.pathSep) {
       to = to.slice(0, -1);
@@ -774,11 +810,11 @@ Previous builder: ${previousBuilder.outputPath}, this builder: ${outputPath}`
         };
 
         let fileStatus = optimisticLStatOrNull(thisAbsFrom);
+        const isLink = fileStatus && fileStatus.isSymbolicLink();
         let dereferencedExternalPath = false;
 
         if (! symlink &&
-            fileStatus &&
-            fileStatus.isSymbolicLink()) {
+            isLink) {
           // If copyDirectory is not allowed to create symbolic links to
           // external files, and this file is a symbolic link that points
           // to an external file, update fileStatus so that we copy this
@@ -819,6 +855,13 @@ Previous builder: ${previousBuilder.outputPath}, this builder: ${outputPath}`
         if (npmDiscards instanceof NpmDiscards &&
             npmDiscards.shouldDiscard(thisAbsFrom, isDirectory)) {
           continue;
+        }
+
+        if (isLink && linkPnpmPackage) {
+          getExternalPath();
+          if (resolvedLinkPath && await linkPnpmPackage(resolvedLinkPath, thisRelTo)) {
+            continue;
+          }
         }
 
         if (isDirectory) {

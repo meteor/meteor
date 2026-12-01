@@ -49,6 +49,7 @@ const { compile: reifyCompile } = require("@meteorjs/reify/lib/compiler");
 const { parse: reifyAcornParse } = require("@meteorjs/reify/lib/parsers/acorn");
 const { parse: reifyBabelParse } = require("@meteorjs/reify/lib/parsers/babel");
 
+import { getPnpmStore } from "./pnpm";
 import Resolver, { Resolution } from "./resolver";
 import LRUCache from 'lru-cache';
 
@@ -68,7 +69,7 @@ const fakeSymbol = Symbol("fake");
 
 const emptyDataString = "";
 const emptyData = Buffer.from(emptyDataString, "utf8");
-const emptyHash = sha1(emptyDataString);
+const emptyHash = sha1(emptyDataString) as string;
 
 function stripHashBang(dataString: string) {
   return dataString.replace(/^#![^\n]*/, "");
@@ -1077,11 +1078,55 @@ export default class ImportScanner {
       const file = this.getFile(resolved.path);
       if (file && file.alias) {
         setImportedStatus(file, forDynamicImport ? Status.DYNAMIC : Status.STATIC);
-        return file.alias;
+        return file.alias.absModuleId === false ? file.alias :
+          this.followPnpmLink(file.alias, forDynamicImport);
       }
     }
 
-    return resolved;
+    return resolved && this.followPnpmLink(resolved, forDynamicImport);
+  }
+
+  private followPnpmLink(
+    resolved: Exclude<Resolution, "missing" | null> | FileAlias,
+    forDynamicImport: boolean,
+  ) {
+    if (!this.resolver.usesPnpm || !resolved.path.includes("/node_modules/") ||
+        resolved.path.endsWith(".json")) {
+      return resolved;
+    }
+
+    const status = forDynamicImport ? Status.DYNAMIC : Status.STATIC;
+    const existing = this.getFile(resolved.path);
+    if (existing) {
+      if (existing.alias) {
+        setImportedStatus(existing, status);
+        return existing.alias;
+      }
+      return resolved;
+    }
+
+    const real = realpathOrNull(resolved.path);
+    if (!real || real === resolved.path || !getPnpmStore(real)) return resolved;
+    const absModuleId = this.getAbsModuleId(resolved.path);
+    const targetId = this.getAbsModuleId(real);
+    if (!absModuleId || !targetId || absModuleId === targetId) return resolved;
+
+    // Keep the requested file reachable at its public module ID. Scan its
+    // contents once from the real instance, beside its dependencies.
+    const alias = { path: real, absModuleId: targetId };
+    this.addFile(resolved.path, {
+      type: "js",
+      data: emptyData,
+      dataString: emptyDataString,
+      hash: emptyHash,
+      absPath: resolved.path,
+      sourcePath: pathRelative(this.sourceRoot, resolved.path),
+      absModuleId,
+      alias,
+      lazy: true,
+      imported: status,
+    });
+    return alias;
   }
 
   private getRelativeImportId(absParentId: string, absChildId: string) {
@@ -1452,8 +1497,10 @@ export default class ImportScanner {
   // given file via meteorInstall. May return undefined if the file should
   // not be installed on the current architecture.
   private getAbsModuleId(absPath: string) {
-    let path =
-      this.getNodeModulesAbsModuleId(absPath) ||
+    const store = this.resolver.usesPnpm && getPnpmStore(absPath);
+    let path = store
+      ? pathJoin("node_modules", ".pnpm", pathRelative(store, absPath))
+      : this.getNodeModulesAbsModuleId(absPath) ||
       this.getSourceRootAbsModuleId(absPath);
 
     if (! path) {
