@@ -207,7 +207,7 @@ clean, or overwrite one another's artifacts.
 
 ### Key Dependencies
 
-- `@rspack/core` ^2.3.4
+- `@rspack/core` ^2.3.5
 - `@meteorjs/rspack` ^3.0.0 (configuration logic)
 - `@rspack/plugin-react-refresh` ^2.0.2
 - `swc-loader` ^0.2.7

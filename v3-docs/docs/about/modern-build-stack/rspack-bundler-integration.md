@@ -98,8 +98,8 @@ By default, Meteor installs or updates them for you on the first run after addin
 ```
 => 📦 Rspack: updating npm dependencies
    Dev dependencies:
-   • @rspack/core                    2.3.4          (new)
-   • @rspack/cli                     2.3.4          (new)
+   • @rspack/core                    2.3.5          (new)
+   • @rspack/cli                     2.3.5          (new)
    • @rspack/dev-server              2.2.1          (new)
    • @meteorjs/rspack                2.2.0-beta.1 -> 3.0.0
    • @swc/core                       1.16.2         (new)
@@ -129,8 +129,8 @@ With this flag off, Meteor still detects when a required dependency is missing o
 ``` bash
 => ⚠️  Rspack: npm dependencies need attention
    Dev dependencies:
-   • @rspack/core                    2.3.4          (not installed)
-   • @rspack/cli                     2.3.4          (not installed)
+   • @rspack/core                    2.3.5          (not installed)
+   • @rspack/cli                     2.3.5          (not installed)
    • @rspack/dev-server              2.2.1          (not installed)
    • @meteorjs/rspack                3.0.0   (currently 2.2.0-beta.1)
    • @swc/core                       1.16.2         (not installed)
@@ -139,7 +139,7 @@ With this flag off, Meteor still detects when a required dependency is missing o
    • @swc/helpers                    0.5.23         (not installed)
 
    To bring your project in line, run:
-       meteor npm install --save-dev @rspack/core@2.3.4 @rspack/cli@2.3.4 @rspack/dev-server@2.2.1 @meteorjs/rspack@3.0.0 @swc/core@1.16.2 @rsdoctor/rspack-plugin@1.6.4
+       meteor npm install --save-dev @rspack/core@2.3.5 @rspack/cli@2.3.5 @rspack/dev-server@2.2.1 @meteorjs/rspack@3.0.0 @swc/core@1.16.2 @rsdoctor/rspack-plugin@1.6.4
        meteor npm install --save @swc/helpers@0.5.23
 => ℹ️  Set `"meteor": { "autoInstallDeps": true }` in package.json to manage them automatically.
 ```
@@ -150,7 +150,7 @@ If your CI or Docker pipeline reports missing NPM dependencies after disabling a
 
 #### Upgrading apps that use HTTP imports
 
-Rspack 2.3.4 uses a new lockfile format and cache filenames for `experiments.buildHttp`. If your app enables this experiment, move the old **HTTP module lockfile and content cache** aside and rebuild once with `experiments.buildHttp.frozen` set to `false`. Review and commit the regenerated files before restoring frozen builds. [Upstream migration details](https://github.com/web-infra-dev/rspack/pull/16656)
+Rspack 2.3.4 introduced a new lockfile format and cache filenames for `experiments.buildHttp`. If your app enables this experiment, move the old **HTTP module lockfile and content cache** aside and rebuild once with `experiments.buildHttp.frozen` set to `false`. Review and commit the regenerated files before restoring frozen builds. [Upstream migration details](https://github.com/web-infra-dev/rspack/pull/16656)
 
 #### Upgrading from Rspack 1.x
 
@@ -1058,17 +1058,17 @@ This helper provide a shortcut to apply the needed Rspack configuration and safe
 
 #### Rspack 2.3 experimental cache engine
 
-Meteor already uses persistent caching. Rspack 2.3 adds an experimental engine designed to use less disk space. To try it, enable `experiments.newCache` in your app's Rspack config. [Rspack 2.3 announcement](https://rspack.rs/blog/announcing-2-3#new-cache-implementation)
+With the updated `@meteorjs/rspack` config and Rspack 2.3.5 or later, Meteor uses Rspack's experimental cache engine for persistent builds. This engine can reduce disk usage. If you set `cache.maxAge` or enable `cache.portable`, Meteor uses the previous engine to honor those settings. [Rspack cache options](https://rspack.rs/config/experiments#experimentsnewcache)
+
+Your app's explicit `experiments.newCache` setting takes precedence. To select the previous engine for persistent builds, set it to `false`.
 
 ```javascript
 const { defineConfig } = require('@meteorjs/rspack');
 
 module.exports = defineConfig(() => ({
-  experiments: { newCache: true },
+  experiments: { newCache: false },
 }));
 ```
-
-On Rspack 2.3.4, use the default engine if a custom loader sets `cache: true`. The experimental engine can reuse stale output after an indirect build dependency of that loader changes. The default engine also supports `cache.maxAge` and `cache.portable`. [Upstream loader cache fix](https://github.com/web-infra-dev/rspack/pull/16851) · [Rspack cache options](https://rspack.rs/config/experiments#experimentsnewcache)
 
 #### Native SWC cache in containers
 

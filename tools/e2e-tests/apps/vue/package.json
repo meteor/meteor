@@ -18,8 +18,8 @@
   },
   "devDependencies": {
     "@meteorjs/rspack": "^3.0.0",
-    "@rspack/cli": "^2.3.4",
-    "@rspack/core": "^2.3.4",
+    "@rspack/cli": "^2.3.5",
+    "@rspack/core": "^2.3.5",
     "@rspack/dev-server": "^2.2.1",
     "@tailwindcss/postcss": "^4.1.12",
     "@types/meteor": "^2.9.7",

@@ -16,8 +16,8 @@
   "devDependencies": {
     "@meteorjs/rspack": "^3.0.0",
     "@rsdoctor/rspack-plugin": "^1.6.4",
-    "@rspack/cli": "^2.3.4",
-    "@rspack/core": "^2.3.4",
+    "@rspack/cli": "^2.3.5",
+    "@rspack/core": "^2.3.5",
     "@rspack/dev-server": "^2.2.1",
     "@rspack/plugin-react-refresh": "^2.0.2",
     "@swc/core": "^1.16.2"

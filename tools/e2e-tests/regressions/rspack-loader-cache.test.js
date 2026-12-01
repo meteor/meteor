@@ -16,6 +16,12 @@ describe('Regressions / Rspack loader cache /', () => {
 
     await fs.writeFile(path.join(appDir, 'rspack.config.override.js'), `
       module.exports = {
+        plugins: [compiler => {
+          compiler.hooks.afterEnvironment.tap('VerifyLoaderCache', () => {
+            require('node:assert/strict').equal(compiler.options.experiments.newCache.loader, true,
+              'expected the new loader cache to be enabled by default');
+          });
+        }],
         module: { rules: [{
           test: /modern\\.ts$/,
           use: [{ loader: require('path').join(__dirname, 'message-loader.cjs'), cache: true }],
