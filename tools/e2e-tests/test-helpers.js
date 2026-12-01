@@ -467,18 +467,6 @@ export function testMeteorRspackBundler(options) {
       // Wait for a margin
       await wait(WAIT_ON);
 
-      // Assert that the app files exists
-      const webSocketUrls = [];
-      const browserMessages = [];
-      const recordWebSocket = socket => webSocketUrls.push(socket.url());
-      const recordBrowserMessage = message => browserMessages.push(message.text());
-      const recordPageError = error => browserMessages.push(error.message);
-      if (customAssertions && customAssertions.afterRun) {
-        page.on('websocket', recordWebSocket);
-        page.on('console', recordBrowserMessage);
-        page.on('pageerror', recordPageError);
-      }
-
       if (!skipClient) {
         await assertFileExist(appDir, `${buildDir}/main-dev/client-entry.js`);
         await assertFileExist(appDir, `${buildDir}/main-dev/client-rspack.js`);
@@ -491,28 +479,39 @@ export function testMeteorRspackBundler(options) {
       // node_modules/.cache is rspack scratch — must not leak into the server bundle.
       await assertPathNotExist(appDir, '.meteor/local/build/programs/server/npm/node_modules/.cache');
 
-      if (!skipClient) {
-        // Assert that the Meteor app is running correctly
-        await assertMeteorReactApp(port, {
-          title: appName,
-          pathPrefix: urlPathPrefix,
-        });
-
-        // Assert that the app is using Rspack
-        await assertRspackScriptTag(port, true, {
-          pathPrefix: urlPathPrefix,
-        });
-
-        // Assert that the body has the expected CSS styles
-        await assertBodyStyles({
-          'padding': '10px',
-          'font-family': 'sans-serif'
-        });
+      const webSocketUrls = [];
+      const browserMessages = [];
+      const recordWebSocket = socket => webSocketUrls.push(socket.url());
+      const recordBrowserMessage = message => browserMessages.push(message.text());
+      const recordPageError = error => browserMessages.push(error.message);
+      const observePage = Boolean(customAssertions?.afterRun);
+      if (observePage) {
+        page.on('websocket', recordWebSocket);
+        page.on('console', recordBrowserMessage);
+        page.on('pageerror', recordPageError);
       }
 
-      // Run custom assertions if provided
-      if (customAssertions && customAssertions.afterRun) {
-        try {
+      try {
+        if (!skipClient) {
+          // Assert that the Meteor app is running correctly
+          await assertMeteorReactApp(port, {
+            title: appName,
+            pathPrefix: urlPathPrefix,
+          });
+
+          // Assert that the app is using Rspack
+          await assertRspackScriptTag(port, true, {
+            pathPrefix: urlPathPrefix,
+          });
+
+          // Assert that the body has the expected CSS styles
+          await assertBodyStyles({
+            'padding': '10px',
+            'font-family': 'sans-serif'
+          });
+        }
+
+        if (observePage) {
           await customAssertions.afterRun({
             tempDir,
             port,
@@ -521,7 +520,9 @@ export function testMeteorRspackBundler(options) {
             webSocketUrls,
             browserMessages,
           });
-        } finally {
+        }
+      } finally {
+        if (observePage) {
           page.removeListener('websocket', recordWebSocket);
           page.removeListener('console', recordBrowserMessage);
           page.removeListener('pageerror', recordPageError);
@@ -1052,7 +1053,8 @@ export function testMeteorRspackBundler(options) {
         console.log('[retry] re-seeding build artifacts for meteor reset test');
         const seedResult = await runMeteorApp(tempDir, port, {
           waitForOutput: "=> App running at",
-           isMonorepo,
+          waitOnPath: urlPathPrefix,
+          isMonorepo,
           monorepoAppPath,
           skipWaitOn: skipClient,
           mongoWatchdog,

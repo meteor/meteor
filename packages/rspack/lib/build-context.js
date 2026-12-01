@@ -846,7 +846,7 @@ function getMeteorHtmlImports(config) {
   if (htmlFiles.length === 0) return '';
 
   return `/* Eager Meteor HTML files below the client entry directory */\n${htmlFiles
-    .map(file => `import '../../${file}';`)
+    .map(file => `import ${JSON.stringify('../../' + file)};`)
     .join('\n')}`;
 }
 

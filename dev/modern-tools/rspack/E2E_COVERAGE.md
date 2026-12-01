@@ -148,7 +148,7 @@ Blaze templating engine integration.
 |----------------|-------|
 | Blaze environment detection (`isBlazeEnabled`) | Run, Prod, Test, Build |
 | HMR disabled (incompatible with Blaze) | Run, Prod |
-| Unimported Blaze templates at one and two nested levels compile and render | Run, Prod |
+| Unimported Blaze templates at one and two nested levels compile and render, including a filename with an apostrophe | Run, Prod |
 | Unimported CSS at one and two nested levels is emitted and applied | Run, Prod |
 | `.meteorignore` excludes nested HTML and CSS from eager Meteor processing | Run, Prod |
 

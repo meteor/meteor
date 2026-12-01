@@ -171,7 +171,10 @@ if (shouldEnableDevHMRProxy) {
     //    e.g. "/main.ce385971e9f19307.hot-update.js"
     //         "/ui_pages_tasks_tasks-page_jsx.ce385971e9f19307.hot-update.js"
     //         "/foo/bar/baz.1234abcd.hot-update.json"
-    const hotUpdate = pathname.match(RSPACK_HOT_UPDATE_REGEX);
+    const hotUpdatePath = rootUrlPathPrefix && pathname.startsWith(`${rootUrlPathPrefix}/`)
+      ? pathname.slice(rootUrlPathPrefix.length)
+      : pathname;
+    const hotUpdate = hotUpdatePath.match(RSPACK_HOT_UPDATE_REGEX);
     if (hotUpdate) {
       // Redirect "/something.hot-update.js" → "/__rspack__/something.hot-update.js"
       // (with the ROOT_URL path prefix applied, so the redirected request

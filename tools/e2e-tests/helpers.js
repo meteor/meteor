@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs-extra');
 const os = require('os');
 const net = require('net');
+const { createInterface } = require('node:readline');
 const rimraf = require('rimraf');
 
 // Get the absolute path to the meteor executable
@@ -1293,10 +1294,9 @@ export async function runBuiltApp(buildOutputDir, options = {}) {
       [appProcess.stdout, process.stdout],
       [appProcess.stderr, process.stderr],
     ]) {
-      stream.on('data', data => {
-        outputLines.push(data.toString());
-        destination.write(data);
-      });
+      createInterface({ input: stream, crlfDelay: Infinity })
+        .on('line', line => outputLines.push(line));
+      stream.pipe(destination, { end: false });
     }
   }
 

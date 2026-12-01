@@ -41,7 +41,7 @@ function loadRuntime(flags = {}, { native = false, toolsCore = true, pathPrefix 
   jest.doMock('../../../packages/rspack/lib/constants', () => ({
     getRspackChunksContext: () => 'build-chunks',
     getRspackAssetsContext: () => 'build-assets',
-    RSPACK_HOT_UPDATE_REGEX: /([^/]+\.hot-update\.(?:js|json))$/,
+    RSPACK_HOT_UPDATE_REGEX: jest.requireActual('../../../packages/rspack/lib/constants').RSPACK_HOT_UPDATE_REGEX,
   }));
 
   require('../../../packages/rspack/rspack_server');
@@ -137,6 +137,16 @@ describe('Rspack development proxy error diagnostics', () => {
     expect(next).toHaveBeenCalledTimes(1);
     expect(response.writeHead).not.toHaveBeenCalled();
     expect(response.end).not.toHaveBeenCalled();
+  });
+
+  test('redirects a nested hot update under ROOT_URL with its path and query intact', () => {
+    const { rawConnectHandlers } = loadRuntime({}, { pathPrefix: '/live' });
+    const redirect = rawConnectHandlers.use.mock.calls[0][0];
+    const response = { writeHead: jest.fn(), end: jest.fn() };
+    redirect({ url: '/live/ui/main.hash.hot-update.json?cache=1' }, response, jest.fn());
+    expect(response.writeHead).toHaveBeenCalledWith(307, {
+      Location: '/live/__rspack__/ui/main.hash.hot-update.json?cache=1',
+    });
   });
 
   test('logs the first failure immediately and summarizes a burst across asset URLs', () => {
