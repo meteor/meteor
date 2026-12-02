@@ -28,7 +28,7 @@ async function nativeSigningFingerprint(nativeDir, bundleVariant, env) {
   }
   const section = stdout.split(/^Variant: /m).slice(1).find(block => block.split(/\r?\n/, 1)[0] === bundleVariant);
   const fingerprint = section?.match(/^SHA-256: ((?:[\da-f]{2}:){31}[\da-f]{2})\s*$/im)?.[1].toUpperCase();
-  if (!section || (!fingerprint && !/^Config: null\s*$/m.test(section))) {
+  if (!section || (!fingerprint && !/^Config: (?:null|none)\s*$/m.test(section))) {
     throw new Error(`Cannot determine the Gradle signing certificate for ${bundleVariant}. Check :app:signingReport.`);
   }
   return fingerprint;

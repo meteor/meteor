@@ -19,7 +19,7 @@ module.exports = async function buildFixture(args, gradle) {
       runSigner('keytool', ['-genkeypair', '-keyalg', 'RSA', '-storetype', 'PKCS12',
         '-alias', opts.keystoreAlias, '-dname', 'CN=E2E fixture'], opts.keystorePassword);
     }
-    console.log('Variant: release\nConfig: null');
+    console.log('Variant: release\nConfig: none');
     return;
   }
   const platform = gradle ? 'android' : args[1];

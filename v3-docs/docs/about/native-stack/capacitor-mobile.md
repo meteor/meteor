@@ -50,19 +50,18 @@ On first use, Meteor prepares the Capacitor project:
 - Meteor installs Capacitor npm dependencies when automatic npm installation is enabled.
 - Meteor scaffolds `capacitor.config.js` if your app does not already have one.
 - Meteor creates a native web directory under `_build/native-dev`.
-- Meteor runs `npx cap add <platform>` when the native project is missing.
-- Meteor transforms the native web bundle and runs `npx cap sync <platform>`.
+- Meteor runs the installed CLI’s `cap add <platform>` when the native project is missing.
+- Meteor transforms the native web bundle and runs `cap sync <platform>`.
 
 ## Requirements
 
 ### Prepare Android and iOS tooling
 
-This integration supports Capacitor 8 only, with a minimum version of 8.6.3.
-New apps install that baseline automatically on their first native command.
-Use Node.js 22+, JDK 21, Android Studio 2025.2.1+ with Android SDK 36, and
-Xcode 26+ for iOS. Native deployment targets are Android API 24+ and iOS 15+.
-New iOS projects use Swift Package Manager; existing CocoaPods projects remain
-supported. See the [Capacitor environment requirements](https://capacitorjs.com/docs/getting-started/environment-setup).
+Meteor supports Capacitor 9 and installs version 9.0.0 on a new app's first native command.
+Use Node.js 24+, JDK 21, Android Studio 2026.1.4+ with Android SDK 37,
+and Xcode 27+ on Apple silicon for iOS. The minimum deployment targets are
+Android API 26 and iOS 16. New iOS projects use Swift Package Manager. Existing
+CocoaPods projects are also supported. See the [Capacitor environment requirements](https://capacitorjs.com/docs/getting-started/environment-setup).
 
 > See [**"Native Pre-Installation"**](./pre-installation.md) for Android SDK, Java, Gradle, Xcode, CocoaPods, emulator, and simulator setup.
 
@@ -76,25 +75,41 @@ meteor add capacitor
 
 When the package is present, Meteor routes native Android and iOS commands through Capacitor.
 
-Capacitor uses the shared npm dependency manager, including npm, Yarn, and pnpm
-workspaces. Set `meteor.autoInstallDeps` to `false` in `package.json` to manage
-dependencies yourself; missing or outdated dependencies produce install commands
-before native preparation starts. `meteor update --npm` explicitly installs or
-updates the required packages even with automatic installation disabled. It
-does not create native projects or run `cap sync`.
+By default, Capacitor uses Meteor’s shared dependency manager for npm, Yarn, and
+pnpm workspaces. Set `meteor.autoInstallDeps` to `false` to review and run
+install commands yourself while keeping Meteor’s version checks. With that
+setting, `meteor update --npm` still installs or updates the required packages.
 
-As with Rspack, the shared manager uses a minimum-version check: missing
-packages and older Capacitor 8 core, CLI, or selected platform packages are
-installed or upgraded to 8.6.3. Newer compatible 8.x installations are kept.
-Future increases to the integration's minimum use the same mechanism. Upgrading
-an existing Capacitor 7 native project still requires the explicit migration below.
+Meteor keeps compatible 9.x installations at or above its minimum. It checks the
+core peer requirements of each installed plugin. A plugin can have a different
+major version from Capacitor. An incompatible major stops preparation before
+Meteor writes dependencies or native projects.
 
-Capacitor packages may be declared in either `dependencies` or
-`devDependencies`. Keep `@capacitor/core`, `@capacitor/cli`, and each selected
-platform package within major 8, with matching compatible versions. Meteor
-checks installed plugin core peers rather than requiring every plugin to share
-Capacitor's major number. Unsupported declarations and installed versions stop
-native preparation before dependency installation or project generation.
+### Manage your own Capacitor versions
+
+To keep an existing Capacitor 7 or 8 stack under your app's control, set
+`autoManageDeps` to `false` in the app's `package.json`.
+
+```json
+{
+  "meteor": {
+    "capacitor": { "autoManageDeps": false }
+  }
+}
+```
+
+Install and pin a compatible `@capacitor/core`, CLI, selected platforms,
+plugins and `@meteorjs/capacitor` runtime yourself. Use a runtime built for
+your Capacitor major, including its native Swift and Gradle dependencies.
+Meteor uses the installed tools for native commands. It skips version checks,
+installation and repair for these packages, including during `meteor update --npm`.
+A native command lists any missing packages. Other tools such as Rspack keep
+their existing dependency settings.
+
+Capacitor 9 is the supported configuration. Teams using an older stack own
+native builds, plugin compatibility and Hot Code Push verification. To return to
+managed mode, align your native projects and packages with version 9 and remove
+the flag.
 
 ### Run from a Meteor checkout
 
@@ -125,23 +140,6 @@ export METEOR_NPM_DIR="$(mktemp -d)"
 Use `"$METEOR_BIN"` for the native commands below. Repeat the pack and install
 commands after changing either npm package. These are local snapshots; remove
 the machine-specific `file:` dependencies before committing a portable app.
-
-### Upgrade early Capacitor 7 apps
-
-Commit or back up your native projects first. Update core, CLI, and the selected
-platform packages together, and choose compatible releases of each plugin:
-
-```bash
-meteor npm install @capacitor/core@^8.6.3 @capacitor/android@^8.6.3 @capacitor/ios@^8.6.3
-meteor npm install --save-dev @capacitor/cli@^8.6.3
-npx cap migrate
-npx cap sync
-```
-
-Omit platform packages you do not use. Review the
-[Capacitor 8 migration guide](https://capacitorjs.com/docs/updating/8-0), including
-native deployment targets and Android Gradle changes. Meteor does not rewrite
-existing native projects or silently upgrade an unsupported major.
 
 ### TypeScript applications
 
@@ -325,7 +323,7 @@ establish that an existing installation can upgrade successfully.
 
 Classify each plugin as compatible and retained, replaced with equivalent
 behavior, no longer needed, or requiring additional migration work. Check
-Capacitor 8 compatibility, platform minimums and any required native settings.
+compatibility with the selected Capacitor version, platform minimums and any required native settings.
 See [Capacitor's Cordova plugin support](https://capacitorjs.com/docs/plugins/cordova).
 
 Capacitor looks for plugins in both `dependencies` and `devDependencies`.

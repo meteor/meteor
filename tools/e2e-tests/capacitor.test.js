@@ -347,8 +347,8 @@ describe('Capacitor App Web Lifecycle /', () => {
 
     tempDir = (await setupMeteorApp(APP_NAME))?.tempDir;
 
-    await linkLocalRspack(tempDir, { env: e2eEnv() });
     await linkLocalCapacitor(tempDir, { env: e2eEnv() });
+    await linkLocalRspack(tempDir, { env: e2eEnv() });
 
     const result = await runMeteorCommand('add-platform', ['android'], tempDir, {
       captureOutput: true,
@@ -419,7 +419,7 @@ describe('Capacitor App Web Lifecycle /', () => {
     await assertFileExist(tempDir, 'node_modules/@meteorjs/rspack/package.json');
     for (const name of ['core', 'cli', 'android']) {
       const installed = await readJson(tempDir, `node_modules/@capacitor/${name}/package.json`);
-      expect(semver.satisfies(installed.version, '>=8.6.3 <9.0.0')).toBe(true);
+      expect(semver.satisfies(installed.version, '^9.0.0')).toBe(true);
     }
     await assertFileExist(tempDir, '.meteor/platforms', { content: 'android' });
     await assertFileExist(tempDir, 'android');
@@ -502,26 +502,15 @@ describe('Capacitor App Web Lifecycle /', () => {
     await assertFileExist(tempDir, '.meteor/platforms', { content: 'ios' });
     await assertFileExist(tempDir, 'ios/App/App.xcodeproj');
     await assertFileExist(tempDir, 'ios/App/CapApp-SPM/Package.swift', { content: 'MeteorjsCapacitor' });
-    expect(semver.satisfies((await readJson(tempDir, 'node_modules/@capacitor/ios/package.json')).version, '>=8.6.3 <9.0.0')).toBe(true);
+    expect(semver.satisfies((await readJson(tempDir, 'node_modules/@capacitor/ios/package.json')).version, '^9.0.0')).toBe(true);
     await assertFileExist(tempDir, '.gitignore', { content: '_build' });
     await assertFileExist(tempDir, '.gitignore', { content: 'ios/App/App/public' });
     await assertFileExist(tempDir, '.gitignore', { content: 'ios/App/App/capacitor.*.json' });
     await assertFileExist(tempDir, '.gitignore', { content: 'ios/App/App/config.xml' });
   });
 
-  test('"meteor run android" upgrades older Capacitor 8 packages, serves web app and prepares Capacitor webDir', async () => {
-    const olderPackages = [];
-    for (const name of ['core', 'cli', 'android', 'ios']) {
-      if (await fs.pathExists(path.join(tempDir, `node_modules/@capacitor/${name}/package.json`))) {
-        olderPackages.push(`@capacitor/${name}@8.0.0`);
-      }
-    }
-    await runMeteorCommand('npm', ['install', '--save-exact', '--no-audit', '--no-fund', ...olderPackages], tempDir, {
-      captureOutput: true, checkExitCode: true, env: e2eEnv(),
-    });
-    for (const name of ['core', 'cli', 'android']) {
-      expect((await readJson(tempDir, `node_modules/@capacitor/${name}/package.json`)).version).toBe('8.0.0');
-    }
+  test('"meteor run android" restores a missing CLI, serves the web app and prepares Capacitor webDir', async () => {
+    await fs.remove(path.join(tempDir, 'node_modules/@capacitor/cli'));
     // A previous native run leaves a complete document in the shared build
     // root. Rspack must not re-include it as an app template during startup.
     await fs.outputFile(path.join(tempDir, '_build/native-dev/index.html'),
@@ -538,7 +527,7 @@ describe('Capacitor App Web Lifecycle /', () => {
 
     expectOutputContains(result.outputLines, /Capacitor: updating npm dependencies/);
     for (const name of ['core', 'cli', 'android']) {
-      expect((await readJson(tempDir, `node_modules/@capacitor/${name}/package.json`)).version).toBe('8.6.3');
+      expect((await readJson(tempDir, `node_modules/@capacitor/${name}/package.json`)).version).toBe('9.0.0');
     }
 
     await assertNativeReactApp(PORT);
@@ -1061,8 +1050,8 @@ describe('Capacitor App Web Lifecycle / Blaze', () => {
   beforeAll(async () => {
     appDir = (await setupMeteorApp('blaze')).tempDir;
     await runMeteorCommand('add', ['rspack', 'capacitor'], appDir, { captureOutput: true, checkExitCode: true, env: env() });
-    await linkLocalRspack(appDir, { env: env() });
     await linkLocalCapacitor(appDir, { env: env() });
+    await linkLocalRspack(appDir, { env: env() });
     await runMeteorCommand('add-platform', ['android'], appDir, { captureOutput: true, checkExitCode: true, env: env() });
     originalTemplate = await fs.readFile(path.join(appDir, 'client/main.html'), 'utf8');
     originalServer = await fs.readFile(path.join(appDir, 'server/main.js'), 'utf8');

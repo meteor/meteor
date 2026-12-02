@@ -96,10 +96,10 @@ function buildMeteorNpmInstallArgs() {
   return ["npm", "install", ...NPM_QUIET_INSTALL_FLAGS];
 }
 
-function buildLocalCapacitorInstallArgs(packageDir = CAPACITOR_PACKAGE_DIR) {
+function buildLocalCapacitorInstallArgs(tarball) {
   return [
     "install",
-    packageDir,
+    tarball,
     "--save-dev",
     "--no-package-lock",
     ...NPM_QUIET_INSTALL_FLAGS,
@@ -120,9 +120,15 @@ async function linkLocalCapacitor(appDir) {
     return;
   }
 
+  const packDir = path.join(appDir, ".native-capacitor");
+  await fs.ensureDir(packDir);
+  const { stdout } = await execa("npm", ["pack", CAPACITOR_PACKAGE_DIR, "--json", "--pack-destination", packDir], {
+    cwd: appDir, env: buildNativeTestEnv(),
+  });
+  const [{ filename }] = JSON.parse(stdout);
   await execa(
     "npm",
-    buildLocalCapacitorInstallArgs(),
+    buildLocalCapacitorInstallArgs(path.join(packDir, filename)),
     {
       cwd: appDir,
       env: buildNativeTestEnv(),
@@ -302,6 +308,7 @@ WebApp.handlers.use("/__native-tests/server-version", (_request, response) => {
 `);
   }
   await installAppDeps(appDir);
+  await linkLocalCapacitor(appDir);
   if (blaze) {
     const packDir = path.join(appDir, ".native-rspack");
     await fs.ensureDir(packDir);
@@ -315,7 +322,6 @@ WebApp.handlers.use("/__native-tests/server-version", (_request, response) => {
     });
     await execa(METEOR_BIN, ["update", "--npm"], { cwd: appDir, env: buildNativeTestEnv(), stdio: "inherit" });
   }
-  await linkLocalCapacitor(appDir);
   await addPlatform(appDir, platform);
 
   return {

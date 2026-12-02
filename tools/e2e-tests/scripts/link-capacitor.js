@@ -5,6 +5,7 @@
  * run against the repository version.
  */
 
+const fs = require('node:fs/promises');
 const path = require('path');
 const execa = require('execa');
 
@@ -21,11 +22,18 @@ async function linkLocalCapacitor(appDir, { env } = {}) {
   const execOpts = env ? { env: { ...process.env, ...env } } : {};
 
   console.log(`Installing local meteor-capacitor from ${CAPACITOR_PACKAGE_DIR}...`);
+  // cap sync rewrites installed Swift manifests. Keep the checkout source intact.
+  const packDir = path.join(appDir, '.e2e-capacitor');
+  await fs.mkdir(packDir, { recursive: true });
+  const { stdout } = await execa('npm', ['pack', CAPACITOR_PACKAGE_DIR, '--json', '--pack-destination', packDir], {
+    cwd: appDir, ...execOpts,
+  });
+  const [{ filename }] = JSON.parse(stdout);
   await execa(
     'npm',
     [
       'install',
-      CAPACITOR_PACKAGE_DIR,
+      path.join(packDir, filename),
       '--save-dev',
       '--no-package-lock',
       ...NPM_QUIET_INSTALL_FLAGS,

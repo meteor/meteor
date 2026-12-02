@@ -1,6 +1,6 @@
 {
   "name": "@meteorjs/capacitor",
-  "version": "0.2.0-alpha.1",
+  "version": "0.2.0-alpha.2",
   "description": "CapacitorJS integration and Meteor hot code push runtime for Meteor projects",
   "main": "index.js",
   "types": "index.d.ts",
@@ -50,16 +50,16 @@
     }
   },
   "peerDependencies": {
-    "@capacitor/cli": ">=8.6.3 <9.0.0",
-    "@capacitor/core": ">=8.6.3 <9.0.0"
+    "@capacitor/cli": "^9.0.0",
+    "@capacitor/core": "^9.0.0"
   },
   "peerDependenciesMeta": {
     "@capacitor/cli": { "optional": true },
     "@capacitor/core": { "optional": true }
   },
   "devDependencies": {
-    "@capacitor/android": "^8.6.3",
-    "@capacitor/core": "^8.6.3",
-    "@capacitor/ios": "^8.6.3"
+    "@capacitor/android": "^9.0.0",
+    "@capacitor/core": "^9.0.0",
+    "@capacitor/ios": "^9.0.0"
   }
 }

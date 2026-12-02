@@ -44,10 +44,10 @@ describe('Capacitor host dependencies', () => {
     fs.writeFileSync(path.join(appDir, 'package.json'), JSON.stringify(manifest));
   }
 
-  function installFixture(name, version, directory = appDir) {
+  function installFixture(name, version, directory = appDir, extra = {}) {
     const packageDir = path.join(directory, 'node_modules', name);
     fs.mkdirSync(packageDir, { recursive: true });
-    fs.writeFileSync(path.join(packageDir, 'package.json'), JSON.stringify({ name, version }));
+    fs.writeFileSync(path.join(packageDir, 'package.json'), JSON.stringify({ name, version, ...extra }));
   }
 
   test('manual mode provides scoped commands without installing or rewriting the app', async () => {
@@ -66,11 +66,11 @@ describe('Capacitor host dependencies', () => {
     const result = await ensureCapacitorInstalled({ platforms: ['android'] });
     expect(result.installed).toBe(true);
     expect(installNpmDependency).toHaveBeenCalledWith(
-      expect.arrayContaining(['@capacitor/cli@8.6.3', '@meteorjs/capacitor@0.2.0-alpha.1']),
+      expect.arrayContaining(['@capacitor/cli@9.0.0', '@meteorjs/capacitor@0.2.0-alpha.2']),
       expect.objectContaining({ dev: true, includeDev: true, packageManager: 'npm' }),
     );
     expect(installNpmDependency).toHaveBeenCalledWith(
-      expect.arrayContaining(['@capacitor/core@8.6.3', '@capacitor/android@8.6.3']),
+      expect.arrayContaining(['@capacitor/core@9.0.0', '@capacitor/android@9.0.0']),
       expect.objectContaining({ dev: false, includeDev: true, packageManager: 'npm' }),
     );
   });
@@ -80,27 +80,34 @@ describe('Capacitor host dependencies', () => {
     const result = await ensureCapacitorInstalled({ platforms: ['android'] });
     expect(result.mode).toBe('auto-install');
     expect(installNpmDependency).toHaveBeenCalledWith(
-      expect.arrayContaining(['@capacitor/core@8.6.3', '@capacitor/android@8.6.3']),
+      expect.arrayContaining(['@capacitor/core@9.0.0', '@capacitor/android@9.0.0']),
       expect.objectContaining({ dev: false, includeDev: true }),
     );
   });
 
-  test('manual mode reports older installed Capacitor 8 packages without rewriting the app', async () => {
-    const manifest = { meteor: { autoInstallDeps: false }, dependencies: {}, devDependencies: {} };
-    for (const dep of getCapacitorDependenciesForPlatforms(['android'])) {
-      const version = dep.name.startsWith('@capacitor/') ? '8.6.2' : dep.version;
-      manifest[dep.dev ? 'devDependencies' : 'dependencies'][dep.name] = `^${version}`;
-      installFixture(dep.name, version);
+  test.each(['7.6.7', '8.6.3'])('app-managed Capacitor %s runs without changing its stack', async version => {
+    const deps = getCapacitorDependenciesForPlatforms(['android']);
+    const manifest = { meteor: { capacitor: { autoManageDeps: false } }, dependencies: {} };
+    for (const { name } of deps) {
+      const pinned = name === '@meteorjs/capacitor' ? '0.2.0-alpha.1' : version;
+      manifest.dependencies[name] = pinned;
+      installFixture(name, pinned);
     }
     writeManifest(manifest);
-    const before = fs.readFileSync('package.json', 'utf8');
-    const result = await ensureCapacitorInstalled({ platforms: ['android'] });
-    expect(result.mode).toBe('manual-warning');
-    expect(result.installCommands.join('\n')).toContain('@capacitor/core@8.6.3');
-    expect(result.installCommands.join('\n')).toContain('@capacitor/cli@8.6.3');
-    expect(result.installCommands.join('\n')).toContain('@capacitor/android@8.6.3');
+    fs.writeFileSync('package-lock.json', '{}');
+    expect((await ensureCapacitorInstalled({ platforms: ['android'] })).mode).toBe('unmanaged');
     expect(installNpmDependency).not.toHaveBeenCalled();
-    expect(fs.readFileSync('package.json', 'utf8')).toBe(before);
+    expect(JSON.parse(fs.readFileSync('package.json', 'utf8'))).toEqual(manifest);
+    expect(fs.readFileSync('package-lock.json', 'utf8')).toBe('{}');
+  });
+
+  test('app-managed native preparation reports missing packages and update --npm skips them', async () => {
+    writeManifest({ meteor: { capacitor: { autoManageDeps: false } } });
+    await expect(ensureCapacitorInstalled({ platforms: ['ios'] })).rejects.toThrow(/@capacitor\/ios/);
+    global.Package.meteor.global.currentCommand = { name: 'update', options: { npm: true } };
+    expect((await ensureCapacitorInstalled({ platforms: ['ios'] })).mode).toBe('unmanaged');
+    expect(installNpmDependency).not.toHaveBeenCalled();
+    expect(fs.existsSync('node_modules')).toBe(false);
   });
 
   test('checking Android does not suppress a later iOS dependency check', async () => {
@@ -138,51 +145,51 @@ describe('Capacitor host dependencies', () => {
   });
 
   test('accepts a correctly declared runtime hoisted to the workspace node_modules', () => {
-    installFixture('@capacitor/core', '8.6.3');
+    installFixture('@capacitor/core', '9.0.0');
     const nestedApp = path.join(appDir, 'apps', 'native');
     fs.mkdirSync(nestedApp, { recursive: true });
-    fs.writeFileSync(path.join(nestedApp, 'package.json'), JSON.stringify({ dependencies: { '@capacitor/core': '^8.6.3' } }));
+    fs.writeFileSync(path.join(nestedApp, 'package.json'), JSON.stringify({ dependencies: { '@capacitor/core': '^9.0.0' } }));
     const dependency = getCapacitorDependenciesForPlatforms([]).filter(dep => dep.name === '@capacitor/core');
     expect(detectMissingOrOutdatedDeps(dependency, { cwd: nestedApp })[0].status).toBe('ok');
   });
 
-  test.each(['^7.6.7', '>=8.0.0', '^8.0.0 || ^9.0.0', '^9.0.0'])(
+  test.each(['^7.6.7', '^8.6.3', '>=9.0.0', '^8.0.0 || ^9.0.0', '^10.0.0'])(
     'rejects unsupported declarations (%s) before installing missing dependencies', async version => {
       writeManifest({ dependencies: { '@capacitor/core': version } });
-      installFixture('@capacitor/core', '8.6.3');
+      installFixture('@capacitor/core', '9.0.0');
       const before = fs.readFileSync('package.json', 'utf8');
-      await expect(ensureCapacitorInstalled({ platforms: ['android'] })).rejects.toThrow(/Capacitor 8 only/);
+      await expect(ensureCapacitorInstalled({ platforms: ['android'] })).rejects.toThrow(/autoManageDeps/);
       expect(installNpmDependency).not.toHaveBeenCalled();
       expect(fs.readFileSync('package.json', 'utf8')).toBe(before);
     },
   );
 
   test('rejects an installed mixed-major stack before auto-installing anything', async () => {
-    writeManifest({ dependencies: { '@capacitor/core': '^8.0.0', '@capacitor/android': '^8.0.0' } });
-    installFixture('@capacitor/core', '8.6.3');
+    writeManifest({ dependencies: { '@capacitor/core': '^9.0.0', '@capacitor/android': '^9.0.0' } });
+    installFixture('@capacitor/core', '9.0.0');
     installFixture('@capacitor/android', '7.6.7');
     await expect(ensureCapacitorInstalled({ platforms: ['android'] })).rejects.toThrow(/@capacitor\/android has installed version 7/);
     expect(installNpmDependency).not.toHaveBeenCalled();
   });
 
   test('checks plugin core peers without assuming the plugin major matches Capacitor', async () => {
-    writeManifest({ dependencies: { '@capacitor/core': '^8.0.0', 'scanner-plugin': '^3.0.0' } });
-    installFixture('@capacitor/core', '8.0.0');
+    writeManifest({ dependencies: { '@capacitor/core': '^9.0.0', 'scanner-plugin': '^3.0.0' } });
+    installFixture('@capacitor/core', '9.0.0');
     installFixture('scanner-plugin', '3.0.0');
     const pluginPath = path.join(appDir, 'node_modules/scanner-plugin/package.json');
     fs.writeFileSync(pluginPath, JSON.stringify({ version: '3.0.0', peerDependencies: { '@capacitor/core': '^7.0.0' } }));
     await expect(ensureCapacitorInstalled({ platforms: ['android'] })).rejects.toThrow(/scanner-plugin requires @capacitor\/core/);
     expect(installNpmDependency).not.toHaveBeenCalled();
-    fs.writeFileSync(pluginPath, JSON.stringify({ version: '3.0.0', peerDependencies: { '@capacitor/core': '^8.6.3' } }));
+    fs.writeFileSync(pluginPath, JSON.stringify({ version: '3.0.0', peerDependencies: { '@capacitor/core': '^9.0.0' } }));
     expect((await ensureCapacitorInstalled({ platforms: ['android'] })).installed).toBe(true);
   });
 
-  test('preserves newer compatible Capacitor 8 installs and bounded ranges in devDependencies', async () => {
+  test('preserves newer compatible Capacitor 9 installs and bounded ranges in devDependencies', async () => {
     const dependencies = getCapacitorDependenciesForPlatforms(['android']);
     const manifest = { devDependencies: {} };
     for (const dep of dependencies) {
-      const version = dep.name.startsWith('@capacitor/') ? '8.7.0' : dep.version;
-      manifest.devDependencies[dep.name] = dep.name.startsWith('@capacitor/') ? '>=8.7.0 <9.0.0' : `^${version}`;
+      const version = dep.name.startsWith('@capacitor/') ? '9.1.0' : dep.version;
+      manifest.devDependencies[dep.name] = dep.name.startsWith('@capacitor/') ? '>=9.1.0 <10.0.0' : `^${version}`;
       installFixture(dep.name, version);
     }
     writeManifest(manifest);
@@ -192,18 +199,13 @@ describe('Capacitor host dependencies', () => {
     expect(fs.readFileSync('package.json', 'utf8')).toBe(before);
   });
 
-  test.each([true, false])('raises older Capacitor 8 declarations and installations to the supported minimum (installed: %s)', async installed => {
-    writeManifest({ dependencies: { '@capacitor/core': '8.0.0' }, devDependencies: { '@capacitor/cli': '~8.1.0' } });
-    if (installed) installFixture('@capacitor/core', '8.0.0');
+  test('repairs an older Meteor companion while preserving the installed Capacitor core', async () => {
+    writeManifest({ dependencies: { '@capacitor/core': '^9.0.0' }, devDependencies: { '@meteorjs/capacitor': '0.2.0-alpha.1' } });
+    installFixture('@capacitor/core', '9.0.0');
+    installFixture('@meteorjs/capacitor', '0.2.0-alpha.1', appDir, { peerDependencies: { '@capacitor/core': '^8.0.0' } });
     await ensureCapacitorInstalled({ platforms: ['android'] });
-    expect(installNpmDependency).toHaveBeenCalledWith(
-      expect.arrayContaining(['@capacitor/core@8.6.3', '@capacitor/android@8.6.3']),
-      expect.objectContaining({ dev: false }),
-    );
-    expect(installNpmDependency).toHaveBeenCalledWith(
-      expect.arrayContaining(['@capacitor/cli@8.6.3']),
-      expect.objectContaining({ dev: true }),
-    );
-    expect(installNpmDependency.mock.calls.flatMap(([packages]) => packages)).not.toContain('@capacitor/core@8.0.0');
+    const requested = installNpmDependency.mock.calls.flatMap(([specs]) => specs);
+    expect(requested).toContain('@meteorjs/capacitor@0.2.0-alpha.2');
+    expect(requested).not.toContain('@capacitor/core@9.0.0');
   });
 });

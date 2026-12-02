@@ -23,7 +23,7 @@ jest.mock('meteor/tools-core/lib/log', () => ({ logError() {}, logRaw() {}, logI
 jest.mock('meteor/tools-core/lib/process', () => require('../../../packages/tools-core/lib/process'), { virtual: true });
 jest.mock('meteor/tools-core/lib/global-state', () => require('../../../packages/tools-core/lib/global-state'), { virtual: true });
 jest.mock('meteor/tools-core/lib/readiness', () => require('../../../packages/tools-core/lib/readiness'), { virtual: true });
-jest.mock('meteor/tools-core/lib/npm', () => ({ getNodeBinEnv: () => ({}), getNpxCommand: () => { throw new Error('Expected app-local Capacitor'); } }), { virtual: true });
+jest.mock('meteor/tools-core/lib/npm', () => ({ getNodeBinEnv: () => ({}) }), { virtual: true });
 jest.mock('meteor/tools-core/lib/meteor', () => ({
   getMeteorAppDir: () => process.cwd(), inheritMeteorToolNodeFlags: env => env,
   isMeteorAppDevelopment: () => true, isMeteorAppProduction: () => false,

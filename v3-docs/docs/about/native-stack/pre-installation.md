@@ -22,7 +22,7 @@ This page covers shared platform setup only. Use the Capacitor and Cordova secti
 
 ### Java
 
-Capacitor 8 requires JDK 21. The commands below install that version; for
+Capacitor 9 requires JDK 21. The commands below install that version; for
 Cordova, use JDK 17 by replacing `21` with `17` in the commands and paths.
 
 On Debian/Ubuntu:
@@ -50,14 +50,14 @@ export PATH="$JAVA_HOME/bin:$PATH"
 java -version
 ```
 
-The output should report Java 21 for Capacitor 8, or Java 17 for Cordova. Add
+The output should report Java 21 for Capacitor 9, or Java 17 for Cordova. Add
 the `JAVA_HOME` and `PATH` exports to `~/.bashrc` or `~/.zshrc` to keep them
 in new terminals.
 
 #### Windows
 
 On Windows, install [JDK 21](https://www.oracle.com/java/technologies/javase/jdk21-archive-downloads.html)
-for Capacitor 8, or [JDK 17](https://www.oracle.com/java/technologies/javase/jdk17-archive-downloads.html)
+for Capacitor 9, or [JDK 17](https://www.oracle.com/java/technologies/javase/jdk17-archive-downloads.html)
 for Cordova.
 
 Ensure the `JAVA_HOME` environment variable is set globally in your system path:
@@ -87,7 +87,7 @@ For Android builds, you need the Android SDK. You can install it via [Android St
 Once Android Studio is installed, go to **SDK Manager** and install the SDK
 packages required by your integration:
 
-- Capacitor 8 requires Android Studio 2025.2.1+, Android SDK Platform 36, and Build Tools 36.0.0.
+- Capacitor 9 requires Android Studio 2026.1.4+, Android SDK Platform 37, and Build Tools 36.0.0.
 - Starting with Meteor 3.5.2, Cordova uses `cordova-android@15.1.0`, which
   requires Android SDK Platform 36 and Build Tools 36.0.0.
 
@@ -109,7 +109,8 @@ Then expose the SDK tools in your current terminal:
 ```sh
 export ANDROID_SDK_ROOT="$ANDROID_HOME"
 export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/tools:$ANDROID_HOME/tools/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
-sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0' # Capacitor
+sdkmanager 'platforms;android-36' 'build-tools;36.0.0'   # Cordova
 ```
 
 Add the exports to `~/.bashrc` or `~/.zshrc` to keep them in new terminals.
@@ -174,7 +175,7 @@ running Meteor. With one emulator online, Meteor selects it automatically.
 For iOS development, you need Xcode. iOS development only works on macOS.
 
 Install [Xcode](https://apps.apple.com/us/app/xcode/id497799835?mt=12) from the App Store.
-Capacitor 8 requires Xcode 26 or newer.
+Capacitor 9 requires Xcode 27 or newer on an Apple silicon Mac.
 
 After installing, ensure the **command-line tools** are installed:
 
@@ -188,7 +189,7 @@ Once the download and installation are finished, accept the license agreement. W
 sudo xcodebuild -license accept
 ```
 
-New Capacitor 8 projects use Swift Package Manager. Install CocoaPods for
+New Capacitor 9 projects use Swift Package Manager. Install CocoaPods for
 Cordova or an existing Capacitor project that uses it:
 
 ```sh

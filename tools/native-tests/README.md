@@ -23,8 +23,8 @@ WebView and connects back to the server.
 
 ## Local usage
 
-Prerequisites: Node 22+, Maestro CLI, Xcode 26+ with an iOS Simulator (for iOS),
-JDK 21 and Android SDK 36 with an emulator (for Android). New Capacitor 8 iOS
+For the Capacitor tests, use Node 24+, Maestro CLI, Xcode 27+ with an iOS
+Simulator, or JDK 21 and Android SDK 37 with an emulator. New Capacitor 9 iOS
 projects use Swift Package Manager; the runner also accepts existing CocoaPods
 workspaces. Use `MAESTRO_IOS_DEVICE` to select an installed simulator by name
 (CI uses `iPhone 17`).

@@ -16,7 +16,6 @@ const {
   logSuccess,
 } = require('meteor/tools-core/lib/log');
 const {
-  getNpxCommand,
   getNodeBinEnv,
 } = require('meteor/tools-core/lib/npm');
 const {
@@ -120,15 +119,19 @@ export function getCapacitorEnv({ platform, mode, mobileServerUrl } = {}) {
 
 export function _getCapCommand(args, { cwd = getMeteorAppDir() } = {}) {
   const binName = process.platform === 'win32' ? 'cap.cmd' : 'cap';
-  const localCap = path.join(cwd, 'node_modules', '.bin', binName);
-  if (fs.existsSync(localCap)) {
-    return {
-      command: localCap,
-      args,
-      prefix: localCap,
-    };
+  // Package managers may hoist the executable to a workspace ancestor.
+  // Launch an installed CLI directly so a missing binary can never trigger a download.
+  let dir = path.resolve(cwd);
+  while (true) {
+    const localCap = path.join(dir, 'node_modules', '.bin', binName);
+    if (fs.existsSync(localCap)) {
+      return { command: localCap, args, prefix: localCap };
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
   }
-  return getNpxCommand(['cap', ...args]);
+  throw new Error('Cannot find the installed Capacitor CLI. Install @capacitor/cli in the app or its workspace.');
 }
 
 export function _ensureCapacitorWebDirIndex({

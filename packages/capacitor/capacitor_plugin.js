@@ -122,9 +122,7 @@ async function runCapacitorPlugin() {
         process.env.METEOR_CORDOVA_DISABLE = 'true';
 
         const dependencyResult = await ensureCapacitorInstalled({
-          platforms: (
-            isCapacitorAddPlatformOptIn() || isCapacitorRunOptIn()
-          ) ? context.state.platforms : null,
+          platforms: context.state.platforms,
         });
         if (dependencyResult.mode === 'manual-warning') {
           throw new Error('Install the required Capacitor npm dependencies using the commands above.');

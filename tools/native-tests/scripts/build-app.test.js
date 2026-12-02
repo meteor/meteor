@@ -63,10 +63,10 @@ test("meteor npm install args suppress audit and funding noise", () => {
 
 test("local Capacitor install args suppress audit and funding noise", () => {
   assert.deepEqual(
-    buildLocalCapacitorInstallArgs("/repo/npm-packages/meteor-capacitor"),
+    buildLocalCapacitorInstallArgs("/app/.native-capacitor/meteorjs-capacitor.tgz"),
     [
       "install",
-      "/repo/npm-packages/meteor-capacitor",
+      "/app/.native-capacitor/meteorjs-capacitor.tgz",
       "--save-dev",
       "--no-package-lock",
       "--no-audit",

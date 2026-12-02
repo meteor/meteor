@@ -2,16 +2,11 @@
 
 CapacitorJS integration helpers and native runtime bindings for Meteor's `capacitor` mobile flow.
 
-This branch supports Capacitor 8 only. Use Node.js 22+, JDK 21 and Android SDK
-36 for Android, and Xcode 26+ for iOS (deployment target iOS 15+). New iOS projects
-use Swift Package Manager. Existing Capacitor 7 apps must follow the
-[migration guide](https://capacitorjs.com/docs/updating/8-0) before native commands.
-
-Meteor's shared dependency manager automatically installs missing packages and
-raises older Capacitor 8 core, CLI and selected platform packages to its minimum
-baseline, currently 8.6.3, while keeping newer compatible versions. Set
-`meteor.autoInstallDeps` to `false` for manual commands, or use
-`meteor update --npm` to explicitly align dependencies.
+This runtime targets Capacitor 9, Node.js 24+, JDK 21 and Android SDK 37 for
+Android (minimum API 26), and Xcode 27+ for iOS (deployment target iOS 16+).
+Meteor installs the managed stack starting at 9.0.0. Apps maintaining an older
+stack can select their own compatible runtime with
+[`meteor.capacitor.autoManageDeps`](../../v3-docs/docs/about/native-stack/capacitor-mobile.md#manage-your-own-capacitor-versions).
 
 This package is the npm companion to Meteor's `capacitor` package. Meteor uses it to:
 

@@ -1,6 +1,6 @@
 /** Declare Capacitor's host-app dependencies using the shared tools-core engine. */
 const { detectMissingOrOutdatedDeps, ensurePackageDependencies } = require('meteor/tools-core/lib/deps');
-const { getMeteorAppDir } = require('meteor/tools-core/lib/meteor');
+const { getMeteorAppDir, getMeteorAppPackageJson, isMeteorAppUpdate } = require('meteor/tools-core/lib/meteor');
 const fs = require('fs');
 const path = require('path');
 const semver = require('semver');
@@ -48,10 +48,9 @@ function readInstalledPackage(appDir, name) {
   }
 }
 
-function validateCapacitorStack(dependencies) {
-  const appDir = getMeteorAppDir();
-  const manifest = JSON.parse(fs.readFileSync(path.join(appDir, 'package.json'), 'utf8'));
-  const supported = '>=8.0.0 <9.0.0';
+function validateCapacitorStack(dependencies, appDir, manifest) {
+  const major = semver.major(DEFAULT_CAPACITOR_VERSION);
+  const supported = `>=${major}.0.0 <${major + 1}.0.0`;
   const problems = [];
   for (const { name } of dependencies.filter(dep => dep.name.startsWith('@capacitor/'))) {
     for (const section of ['dependencies', 'devDependencies']) {
@@ -60,43 +59,57 @@ function validateCapacitorStack(dependencies) {
       const local = /^(file|link|portal|workspace):/.test(declared);
       if (!local && (!semver.validRange(declared) ||
           !semver.satisfies(semver.minVersion(declared), supported) ||
-          semver.intersects(declared, '<8.0.0 || >=9.0.0'))) {
-        problems.push(`${name} declares ${declared}; use a range within Capacitor 8`);
+          semver.intersects(declared, `<${major}.0.0 || >=${major + 1}.0.0`))) {
+        problems.push(`${name} declares ${declared}; use a range within Capacitor ${major}`);
       }
     }
     const installed = readInstalledPackage(appDir, name);
     if (installed && !semver.satisfies(installed.version, supported)) {
-      problems.push(`${name} has installed version ${installed.version}; install Capacitor 8`);
+      problems.push(`${name} has installed version ${installed.version}; install Capacitor ${major}`);
     }
   }
   // Plugin versions have independent numbering. Check their actual core peer.
   // Validate peers against the core version the shared installer will provide.
   const coreDependency = dependencies.find(dep => dep.name === '@capacitor/core');
-  const [coreStatus] = detectMissingOrOutdatedDeps([coreDependency], { cwd: appDir });
-  const coreVersion = coreStatus.status === 'ok'
-    ? readInstalledPackage(appDir, '@capacitor/core').version
-    : coreDependency.version;
+  const toInstall = new Set(detectMissingOrOutdatedDeps(dependencies, { cwd: appDir })
+    .filter(dep => dep.status !== 'ok').map(dep => dep.name));
+  const coreVersion = toInstall.has(coreDependency.name)
+    ? coreDependency.version
+    : readInstalledPackage(appDir, coreDependency.name).version;
   const names = new Set([
     ...Object.keys(manifest.dependencies || {}),
     ...Object.keys(manifest.devDependencies || {}),
   ]);
   for (const name of names) {
+    // The managed installer replaces these packages along with their old peer declarations.
+    if (toInstall.has(name)) continue;
     const peer = readInstalledPackage(appDir, name)?.peerDependencies?.['@capacitor/core'];
     if (peer && !semver.satisfies(coreVersion, peer)) {
-      problems.push(`${name} requires @capacitor/core ${peer}; choose a Capacitor 8 compatible release`);
+      problems.push(`${name} requires @capacitor/core ${peer}; choose a Capacitor ${major} compatible release`);
     }
   }
   if (problems.length) {
-    throw new Error(`Meteor supports Capacitor 8 only.\n${problems.join('\n')}\n` +
-      'Update core, CLI, selected platform packages and compatible plugins together, then run npm install and npx cap migrate. ' +
-      'Meteor will not migrate existing native projects automatically. ' +
-      'See https://capacitorjs.com/docs/updating/8-0');
+    throw new Error(`Meteor manages Capacitor ${major}.\n${problems.join('\n')}\n` +
+      'Choose matching packages, or set meteor.capacitor.autoManageDeps to false in package.json to maintain your own stack.');
   }
 }
 
 export async function ensureCapacitorInstalled({ platforms = null } = {}) {
   const dependencies = getCapacitorDependenciesForPlatforms(platforms);
-  validateCapacitorStack(dependencies);
+  const appDir = getMeteorAppDir();
+  const manifest = getMeteorAppPackageJson(appDir);
+  if (manifest.meteor?.capacitor?.autoManageDeps === false) {
+    // update --npm still updates other tools. Only native commands need the installed stack.
+    if (!isMeteorAppUpdate()) {
+      const missing = dependencies.filter(dep => !readInstalledPackage(appDir, dep.name));
+      if (missing.length) {
+        throw new Error('Install the app-managed Capacitor dependencies before running a native command: ' +
+          missing.map(dep => dep.name).join(', '));
+      }
+    }
+    return { mode: 'unmanaged', changes: [], installed: false, installCommands: [] };
+  }
+  validateCapacitorStack(dependencies, appDir, manifest);
   return ensurePackageDependencies({
     // A later platform request in the same command needs its own check.
     packageId: `capacitor:${dependencies.map(dep => dep.name).sort().join(',')}`,

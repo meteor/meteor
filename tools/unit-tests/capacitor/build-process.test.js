@@ -6,7 +6,7 @@ jest.mock('meteor/tools-core/lib/log', () => ({ logError: jest.fn(), logRaw: jes
 jest.mock('meteor/tools-core/lib/process', () => require('../../../packages/tools-core/lib/process'), { virtual: true });
 jest.mock('meteor/tools-core/lib/global-state', () => ({ getGlobalState: () => null, setGlobalState() {} }), { virtual: true });
 jest.mock('meteor/tools-core/lib/readiness', () => require('../../../packages/tools-core/lib/readiness'), { virtual: true });
-jest.mock('meteor/tools-core/lib/npm', () => ({ getNodeBinEnv: () => ({}), getNpxCommand: args => ({ command: '/missing/native-builder', args }) }), { virtual: true });
+jest.mock('meteor/tools-core/lib/npm', () => ({ getNodeBinEnv: () => ({}) }), { virtual: true });
 jest.mock('meteor/tools-core/lib/meteor', () => ({
   getNativeCommandEnv: () => ({ NODE_ENV: 'production' }),
   getMeteorAppDir: () => process.cwd(), inheritMeteorToolNodeFlags: env => env,
@@ -39,15 +39,19 @@ function executable(file, body) {
   }
 }
 
-test('native builder exit status reaches the package and split signing output is redacted', async () => {
+test('a hoisted native builder propagates exit status and redacts split signing output', async () => {
+  const workspaceApp = path.join(appDir, 'apps', 'mobile');
+  fs.mkdirSync(workspaceApp, { recursive: true });
   executable(path.join(appDir, 'node_modules/.bin/cap'), "process.stdout.write('credential: private-'); setTimeout(() => { process.stdout.write('test-value\\n'); process.exit(29); }, 10);");
-  expect(await runCapBuild({ appDir, request: { platform: 'android', args: ['build', 'android'], secrets: ['private-test-value'] } })).toBe(29);
+  expect(await runCapBuild({ appDir: workspaceApp, request: { platform: 'android', args: ['build', 'android'], secrets: ['private-test-value'] } })).toBe(29);
   expect(logRaw.mock.calls.flat().join('\n')).toContain('[redacted]');
   expect(logRaw.mock.calls.flat().join('\n')).not.toContain('private-test-value');
 });
 
 test('a missing native builder rejects instead of leaving Meteor waiting', async () => {
-  await expect(runCapBuild({ appDir, request: { platform: 'ios', args: ['build', 'ios'] } })).rejects.toMatchObject({ code: 'ENOENT' });
+  await expect(runCapBuild({ appDir, request: { platform: 'ios', args: ['build', 'ios'] } })).rejects.toThrow(/installed Capacitor CLI/);
+  const nativeDir = path.join(appDir, 'android');
+  await expect(runCapBuild({ appDir, request: { nativeDir, platform: 'android', gradleTask: 'assembleDebug' } })).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
 test('platform creation checks the configured directory even when the default directory exists', async () => {
