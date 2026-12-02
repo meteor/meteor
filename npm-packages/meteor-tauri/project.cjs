@@ -25,6 +25,9 @@ function ensureProject(appDir, appId) {
     const defaults = defaultsFor({ name: (pkg.name || path.basename(appDir)).split('/').pop(),
       version: pkg.version || '0.1.0', appId });
     fs.writeFileSync(path.join(staging, 'tauri.conf.json'), JSON.stringify(defaults, null, 2) + '\n');
+    // Debian installs the executable and icons into system-wide directories.
+    fs.writeFileSync(path.join(staging, 'tauri.linux.conf.json'),
+      JSON.stringify({ mainBinaryName: defaults.identifier }, null, 2) + '\n');
     fs.renameSync(staging, dir);
   } finally {
     fs.rmSync(staging, { recursive: true, force: true });

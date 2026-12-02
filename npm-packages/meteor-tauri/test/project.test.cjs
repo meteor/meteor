@@ -12,6 +12,9 @@ test('repeated setup preserves native files and composes host and application ov
   const dir = ensureProject(app, 'stable-app-id');
   const nativeFile = path.join(dir, 'tauri.conf.json');
   const native = JSON.parse(fs.readFileSync(nativeFile));
+  assert.equal(resolveConfig(app, { platform: 'tauri-linux' }).mainBinaryName, 'com.meteor.my-app');
+  const linuxFile = path.join(dir, 'tauri.linux.conf.json');
+  fs.writeFileSync(linuxFile, JSON.stringify({ mainBinaryName: 'custom-binary' }));
   native.app.windows[0].width = 987;
   fs.writeFileSync(nativeFile, JSON.stringify(native));
   fs.writeFileSync(path.join(dir, 'src', 'main.rs'), '// application customization');
@@ -20,6 +23,7 @@ test('repeated setup preserves native files and composes host and application ov
     module.exports = defineConfig(({buildMode}) => ({productName: buildMode, bundle: {targets: ['app']}}));`);
   ensureProject(app, 'stable-app-id');
   const config = resolveConfig(app, { platform: 'tauri-macos', buildMode: 'production' });
+  assert.equal(resolveConfig(app, { platform: 'tauri-linux' }).mainBinaryName, 'custom-binary');
   assert.equal(config.app.windows[0].width, 987);
   assert.equal(config.productName, 'production');
   assert.equal(config.bundle.category, 'Utility');
