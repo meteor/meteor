@@ -1038,8 +1038,9 @@ Object.assign(ProjectContext.prototype, {
 
     const platforms = self.platformList.getPlatforms();
     const requested = global.currentCommand?.options?.platforms?.split?.(',') || [];
-    const candidates = [...platforms, ...requested, ...(global.currentCommand?.nativeTargets || [])];
-    if (candidates.some(p => !['browser', 'server', 'modern', 'legacy', 'android', 'ios'].includes(p))) {
+    const runPlatforms = (global.currentCommand?.nativeTargets || []).map(target => target.name);
+    const candidates = [...platforms, ...requested, ...runPlatforms];
+    if (self.platformList.hasCustomPlatforms(candidates)) {
       const { createRegistryForProject } = require('./tool-extensions/project');
       const registry = await createRegistryForProject(self);
       self.platformList.setProviderTargets(registry, candidates);
@@ -1579,6 +1580,12 @@ Object.assign(exports.PlatformList.prototype, {
   usesCordova: function () {
     var self = this;
     return ! _.isEmpty(self.getCordovaPlatforms());
+  },
+
+  hasCustomPlatforms(platforms = this.getPlatforms()) {
+    const builtIn = ['browser', 'server', 'modern', 'legacy', 'android', 'ios',
+      'web.browser', 'web.browser.legacy', 'web.cordova'];
+    return platforms.some(p => !builtIn.includes(p));
   },
 
   setProviderTargets(registry, platforms) {

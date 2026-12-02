@@ -419,7 +419,8 @@ export function isMeteorAppNativeIos() {
  * @returns {boolean}
  */
 export function isMeteorAppNative() {
-  return !!Package?.meteor?.global?.currentCommand?.nativeTargets?.length || isMeteorAppNativeAndroid() || isMeteorAppNativeIos();
+  const targets = Package?.meteor?.global?.currentCommand?.nativeTargets;
+  return targets ? targets.length > 0 : isMeteorAppNativeAndroid() || isMeteorAppNativeIos();
 }
 
 /**
@@ -452,12 +453,14 @@ export function isMeteorCapacitorProject() {
 }
 
 /**
- * Checks if the current Meteor run/build targets Capacitor: the `capacitor`
- * package is added AND a native arg (android|ios|*-device) is present.
+ * Checks whether the resolved CLI target belongs to Capacitor. Older command
+ * contexts use the package list and mobile positional arguments.
  * @returns {boolean}
  */
 export function isMeteorAppCapacitor() {
-  return isMeteorCapacitorProject() && isMeteorAppNative();
+  const targets = Package?.meteor?.global?.currentCommand?.nativeTargets;
+  return targets ? targets.some(target => target.provider === 'capacitor') :
+    isMeteorCapacitorProject() && (isMeteorAppNativeAndroid() || isMeteorAppNativeIos());
 }
 
 /**

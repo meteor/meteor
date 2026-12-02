@@ -568,7 +568,7 @@ async function doRunCommand(options) {
 
   let toolExtensionRegistry = null;
   const configuredPlatforms = projectContext.platformList.getPlatforms();
-  if (requestedRunTargetNames.length || configuredPlatforms.some(p => !['browser', 'server', 'modern', 'legacy', 'android', 'ios'].includes(p))) {
+  if (requestedRunTargetNames.length || projectContext.platformList.hasCustomPlatforms()) {
     const registryProjectContext = new projectContextModule.ProjectContext({
       projectDir: options.appDir,
       allowIncompatibleUpdate: options['allow-incompatible-update'],
@@ -591,8 +591,9 @@ async function doRunCommand(options) {
       };
     });
 
-    global.currentCommand.nativeTargets = resolvedRunTargets.filter(({ resolution }) =>
-      ['mobile', 'desktop'].includes(resolution.platform.kind)).map(({ resolution }) => resolution.platform.name);
+    global.currentCommand.nativeTargets = resolvedRunTargets
+      .map(({ resolution }) => resolution.platform)
+      .filter(({ kind }) => kind === 'mobile' || kind === 'desktop');
     projectContext.platformList.setProviderTargets(toolExtensionRegistry, configuredPlatforms);
     runTargets = parseRunTargets(resolvedRunTargets
       .filter(result => result.resolution.isFallback)
