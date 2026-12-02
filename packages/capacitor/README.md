@@ -29,8 +29,9 @@ Use HTTPS, or HTTP on loopback for local testing.
 
 The default run launches the bundled client and connects to the configured DDP
 server. `METEOR_CAPACITOR_MODE=livereload meteor run electron` instead loads the
-development server's page. HMR, when provided by the app's bundler, is a
-development feature of that server. Neither live reload nor HMR exercises
+development server's page. For Rspack Fast Refresh in this local preview, install
+the checkout's `@meteorjs/rspack` package too. It uses Meteor's same-origin `/ws`
+proxy for native livereload. Neither live reload nor Fast Refresh exercises
 packaged Hot Code Push.
 
 Keep the app's `electron/` scaffold, its lockfile, `electron/meteor-native-dependencies.json`,
