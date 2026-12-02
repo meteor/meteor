@@ -382,6 +382,7 @@ Tinytest.add('capacitor - transform - preserves app directory asset paths', test
     const ok = _syncBundleFiles({
       appDir: tempDir,
       webDir: '_build/native-dev',
+      cordovaOutDir: sourceDir,
       hcpMode: 'none',
     });
 
@@ -517,6 +518,7 @@ Tinytest.add('capacitor - transform - ships program.json when HCP webapp mode is
     const ok = _syncBundleFiles({
       appDir: tempDir,
       webDir: '_build/native-prod',
+      cordovaOutDir: sourceDir,
       hcpMode: 'webapp',
     });
 

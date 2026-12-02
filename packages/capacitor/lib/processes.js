@@ -113,7 +113,7 @@ export function getCapacitorEnv({ platform, mode, mobileServerUrl } = {}) {
     ...getNativeCommandEnv(nativePlatform),
     ...(normalizedMobileServerUrl ? {
       MOBILE_ROOT_URL: normalizedMobileServerUrl,
-      MOBILE_DDP_URL: process.env.MOBILE_DDP_URL || normalizedMobileServerUrl,
+      MOBILE_DDP_URL: (nativePlatform === 'electron' && process.env.MOBILE_DDP_URL) || normalizedMobileServerUrl,
     } : {}),
   };
 }

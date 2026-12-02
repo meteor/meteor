@@ -26,6 +26,10 @@ Tinytest.add('capacitor - runtime flag - detector requires cordova and native pl
     test.isFalse(detectIsCapacitorRuntime({
       Capacitor: {},
     }));
+    test.isTrue(detectIsCapacitorRuntime({
+      Capacitor: {},
+      CapacitorCustomPlatform: { name: 'electron' },
+    }));
     test.isFalse(detectIsCapacitorRuntime({
       Capacitor: {
         isNativePlatform() {
