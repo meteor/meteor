@@ -532,6 +532,7 @@ describe('Capacitor App Web Lifecycle /', () => {
 
     await assertNativeReactApp(PORT);
     await assertRspackDevelopmentArtifacts(tempDir);
+    await assertFileExist(tempDir, 'node_modules/.cache/rspack/_build-client-development-bundled');
     expectOutputContains(result.outputLines, /Rspack Build Client|Used .*Rspack/);
     await wait(1000);
     await assertNativeReactApp(PORT);
@@ -578,6 +579,7 @@ describe('Capacitor App Web Lifecycle /', () => {
     meteorProcess = result.meteorProcess;
 
     await assertRspackDevelopmentArtifacts(tempDir);
+    await assertFileExist(tempDir, 'node_modules/.cache/rspack/_build-client-development-livereload');
 
     const serverEntry = await fs.readFile(
       path.join(tempDir, '_build/main-dev/server-entry.js'),

@@ -52,7 +52,7 @@ function safeRequire(moduleName) {
 function createCacheStrategy(
   mode,
   side,
-  { projectConfigPath, configPath, buildContext } = {},
+  { projectConfigPath, configPath, buildContext, nativeMode } = {},
 ) {
   // Check for configuration files
   const tsconfigPath = path.join(process.cwd(), 'tsconfig.json');
@@ -106,7 +106,7 @@ function createCacheStrategy(
         // between `meteor run` and `meteor build` leaves both caches warm.
         // See meteor/meteor#14568.
         directory: `node_modules/.cache/rspack/${
-          [buildContext, side, mode].filter(Boolean).join('-') || 'default'
+          [buildContext, side, mode, nativeMode].filter(Boolean).join('-') || 'default'
         }`,
       },
       ...(buildDependencies.length > 0 && {
@@ -320,13 +320,15 @@ module.exports = async function (inMeteor = {}, argv = {}) {
     (isRun && initialIsDev && !isTest && !arch && (!isNative || isNativeLivereload)) ||
     (initialIsDev && isClientDevServe && !arch);
 
-  // Initialized with pre-load values so helpers work during the first config load;
-  // reassigned after load once mode is fully resolved.
-  let cacheStrategy = createCacheStrategy(
-    initialMode,
-    arch || (Meteor.isClient && "client") || "server",
-    { projectConfigPath, configPath, buildContext }
-  );
+  // Bundled and livereload clients use different entries and plugins. Restoring
+  // a web compilation's module graph for a native run can panic in Rspack.
+  const cacheSide = arch || (isClient ? "client" : "server");
+  const cacheOptions = {
+    projectConfigPath, configPath, buildContext,
+    nativeMode: isNative && (isNativeLivereload ? 'livereload' : 'bundled'),
+  };
+  // Helpers need a cache strategy even before the user config resolves its mode.
+  let cacheStrategy = createCacheStrategy(initialMode, cacheSide, cacheOptions);
   let swcConfigRule = createSwcConfig({
     isTypescriptEnabled,
     isReactEnabled,
@@ -413,15 +415,7 @@ module.exports = async function (inMeteor = {}, argv = {}) {
   // Determine output points
   const outputFilename = Meteor.outputFilename;
 
-  cacheStrategy = createCacheStrategy(
-    mode,
-    arch || (Meteor.isClient && "client") || "server",
-    // buildContext must be passed here too: this reassignment is the
-    // effective cache strategy, and omitting it made the cache directory
-    // collide across build contexts (e.g. custom METEOR_LOCAL_DIR setups).
-    // See meteor/meteor#14568.
-    { projectConfigPath, configPath, buildContext }
-  );
+  cacheStrategy = createCacheStrategy(mode, cacheSide, cacheOptions);
 
   // Determine run point
   const runPath = Meteor.runPath || "";
