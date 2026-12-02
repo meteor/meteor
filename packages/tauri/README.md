@@ -6,7 +6,7 @@ The `tauri` Atmosphere package adds desktop targets to the Meteor CLI. The deskt
 | --- | --- | --- |
 | `tauri-macos` | `.app` | Intel macOS, development and release |
 | `tauri-windows` | NSIS installer | CLI registration on macOS only |
-| `tauri-linux` | Debian package | CLI registration on macOS only |
+| `tauri-linux` | Debian package | Debian 13 x86_64, installed release under Xvfb |
 
 Run and package each target on its native OS. The commands below use macOS. This first version covers desktop. Code signing, notarization and native application updates belong to the application's distribution process. [Tauri distribution guide](https://v2.tauri.app/distribute/)
 
@@ -25,21 +25,20 @@ rustc --version
 cargo --version
 export DESKTOP_LAB="$(mktemp -d)"
 cd "$DESKTOP_LAB"
-git clone --branch feat/tauri-meteor-integration https://github.com/wreiske/meteor-tauri.git contributor
-git -C contributor checkout --detach b2d706fdba45198a65d410c8fa13d28e4db0587b
-cp -R contributor/examples/tauri-smoke app
+mkdir app
+git -C "$METEOR_CHECKOUT" archive b2d706fdba45198a65d410c8fa13d28e4db0587b:examples/tauri-smoke | tar -xf - -C app
 cd app
 awk '$0 != "tauri-macos"' .meteor/platforms > .meteor/platforms.tmp
 mv .meteor/platforms.tmp .meteor/platforms
 "$METEOR_BIN" npm ci
 "$METEOR_BIN" add tauri
 "$METEOR_BIN" npm pack --silent --pack-destination "$DESKTOP_LAB" "$METEOR_CHECKOUT/npm-packages/meteor-tauri"
-"$METEOR_BIN" npm install --save-dev "$DESKTOP_LAB"/meteorjs-tauri-*.tgz @tauri-apps/cli@2.13.0
+"$METEOR_BIN" npm install --save-dev "$DESKTOP_LAB"/meteorjs-tauri-*.tgz
 "$METEOR_BIN" add-platform tauri-macos
 "$METEOR_BIN" list-platforms
 ```
 
-The example is William Reiske's original smoke app. It displays the client version, native runtime flag, DDP status and a published counter that changes every second. The first platform edit above lets the example exercise a fresh add. For an existing Meteor app, start with `meteor add tauri` in the app root. The local tarball supplies the unpublished npm companion, including its Rust crate. The tool extension can install missing npm dependencies from the app's package manager when they are available there.
+The example comes directly from William Reiske's native companion commit preserved in this checkout. It displays the client version, native runtime flag, DDP status and a published counter that changes every second. The first platform edit above lets the example exercise a fresh add. For an existing Meteor app, start with `meteor add tauri` in the app root. The local tarball supplies the unpublished npm companion, including its Rust crate. The first desktop add installs the Tauri CLI through the app's package manager. If the app sets `meteor.autoInstallDeps` to `false`, install `@tauri-apps/cli@2.13.0` alongside the tarball.
 
 Adding the first desktop target creates `src-tauri/`. Commit this directory, its Cargo lockfile after the first native build, and the app's npm package and lock files. Subsequent commands preserve these files. If the application already has a Tauri project, integrate the scaffold's Rust plugin registration, bundled resources and loopback capability into the existing project. Keep `.meteor/.id` under version control so the desktop app and server share the same application identity.
 
@@ -69,6 +68,8 @@ From the Isobuild example app, build v1 and start its backend in production mode
 "$METEOR_BIN" run --production --exclude-archs web.browser.legacy --port 3217
 ```
 
+The explicit exclusion keeps `web.cordova` in this backend-only run. With the baseline's default `modern.webArchOnly` optimization, a plain `meteor run` can omit the native program. A production `--server-only` build includes the configured desktop program automatically.
+
 In a second terminal, set `DESKTOP_LAB` to the same directory. Open the release app and change the served example from v1 to v2.
 
 ```sh
@@ -88,6 +89,33 @@ A deployable backend can also be built without installing Rust, a Tauri CLI or t
 cd "$DESKTOP_LAB/backend/bundle"
 PORT=3217 ROOT_URL=http://127.0.0.1:3217 MONGO_URL=mongodb://127.0.0.1:27017/desktop \
   "$METEOR_CHECKOUT/dev_bundle/bin/node" main.js
+```
+
+## Other desktop hosts
+
+On Debian, install Rust stable and the Tauri build prerequisites, including `build-essential`, `pkg-config`, `libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `libssl-dev`, `libxdo-dev`, `librsvg2-dev` and `patchelf`. Use the same checkout and npm tarball setup, substituting `tauri-linux` for the first add-platform command. Run the native commands from the app root.
+
+```sh
+"$METEOR_BIN" run tauri-linux --port 3217
+# Stop the development run before packaging.
+"$METEOR_BIN" build "$DESKTOP_LAB/release" --directory --platforms=tauri-linux --server=http://127.0.0.1:3217
+sudo apt install "$DESKTOP_LAB"/release/tauri-linux/deb/*.deb
+```
+
+The generated `tauri.linux.conf.json` gives the installed executable the app's initial bundle identifier. Existing native projects can set `mainBinaryName` to their chosen system-wide command. Open the installed application from the desktop menu while its backend is running. The update checks above use the same backend and manifest endpoints on each host.
+
+On Windows, install the Tauri MSVC and WebView2 prerequisites and put 7-Zip's `7z.exe` on PATH for the Meteor source launcher. The following PowerShell commands start in an existing Meteor app, with `METEOR_CHECKOUT` pointing to the local integration checkout. Windows native packaging and runtime verification require a Windows host.
+
+```powershell
+$meteor = Join-Path $env:METEOR_CHECKOUT 'meteor.bat'
+& $meteor add tauri
+$tarball = & $meteor npm pack --silent --pack-destination $env:TEMP (Join-Path $env:METEOR_CHECKOUT 'npm-packages/meteor-tauri')
+& $meteor npm install --save-dev (Join-Path $env:TEMP $tarball)
+& $meteor add-platform tauri-windows
+& $meteor run tauri-windows --port 3217
+# Stop the development run before packaging.
+& $meteor build ../release --directory --platforms=tauri-windows --server=http://127.0.0.1:3217
+Get-ChildItem ../release/tauri-windows/nsis/*.exe | Select-Object -First 1 | ForEach-Object { Start-Process $_.FullName -Wait }
 ```
 
 ## Configuration and update compatibility
@@ -110,3 +138,15 @@ Meteor's autoupdate publication announces a new web program. The native adapter 
 Rebuild and redistribute the native artifact for changes to Rust code, native plugins, permissions, window configuration, icons, baked-in backend endpoints or the native bridge. Set `public.tauriNativeVersion` to a new value when the web app depends on a changed native interface. Use the same public settings for `meteor build --mobile-settings settings.json` and for the backend (`meteor run --settings settings.json` or the deployment's `METEOR_SETTINGS`). The default value is `"1"`. Compatibility is an application-maintained contract. HCP covers compatible HTML, JavaScript, CSS and assets.
 
 The Meteor tool selects the registered target and supplies completed build output. The Atmosphere package owns desktop command behavior, bootstrap generation and the update manifest. The npm companion supplies config composition, the native scaffold and William Reiske's adapted Rust plugin. The plugin serves the local webview and owns update validation, activation and recovery. No Meteor backend is bundled in the desktop app. [Original Meteor contribution](https://github.com/meteor/meteor/pull/14441) · [Native companion contribution](https://github.com/wreiske/meteor-tauri/pull/1) · [Capacitor architectural baseline](https://github.com/meteor/meteor/pull/14633)
+
+## Focused checks
+
+Run these from the Meteor checkout. The Rust tests use temporary directories and a local HTTP server to exercise update validation and recovery.
+
+```sh
+./meteor npm --prefix tools/unit-tests ci
+./meteor npm --prefix tools/unit-tests test -- --runInBand capacitor tool-extensions hmr-native-reload native-targets
+./meteor npm --prefix npm-packages/meteor-tauri test
+cargo test --locked --manifest-path npm-packages/meteor-tauri/native/Cargo.toml
+packages/test-in-console/run.sh webapp-hashing
+```
