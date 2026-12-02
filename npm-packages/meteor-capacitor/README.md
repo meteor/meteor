@@ -1,6 +1,6 @@
 # @meteorjs/capacitor
 
-CapacitorJS integration helpers and native runtime bindings for Meteor's `capacitor` mobile flow.
+CapacitorJS integration helpers and native runtime bindings for Meteor's `capacitor` mobile and desktop targets.
 
 This runtime targets Capacitor 9, Node.js 24+, JDK 21 and Android SDK 37 for
 Android (minimum API 26), and Xcode 27+ for iOS (deployment target iOS 16+).
@@ -58,6 +58,27 @@ meteor run ios
 ```
 
 On first use, Meteor prepares the Capacitor project, writes or reuses the app config, creates the generated native web directory, and runs `cap sync`.
+
+### Desktop main
+
+The experimental Electron target uses `@capawesome/capacitor-electron`. Meteor
+scaffolds this entry point on first add. In an existing native project, keep
+your own hooks and pass the same Capawesome configuration to the helper:
+
+```ts
+// electron/main.ts
+import { createMeteorElectronApp } from '@meteorjs/capacitor/electron';
+import config from './capacitor.electron.config';
+
+createMeteorElectronApp(config);
+```
+
+Use `Meteor.platform === 'electron'` or `Meteor.isNativeElectron` in the
+root `defineConfig` factory. The main helper supplies a Content Security Policy
+for bundled assets and the configured backend. It uses Capawesome's sandboxed
+preload and plugin registrar. Desktop HCP uses `CapacitorMeteorWebApp` by
+default; it does not require `bootCapacitor`, an update service or an embedded
+Meteor server. `meteor.capacitor.hcp: false` disables the updater.
 
 ## Config files
 

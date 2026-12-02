@@ -14,7 +14,8 @@ export interface MeteorCapacitorContext {
   isBundled: boolean;
   isNativeAndroid: boolean;
   isNativeIos: boolean;
-  platform: "android" | "ios" | "";
+  isNativeElectron: boolean;
+  platform: "android" | "ios" | "electron" | "";
   buildContext: string;
   webDir: string;
   rootUrl: string;
