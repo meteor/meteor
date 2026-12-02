@@ -1,83 +1,52 @@
-use tauri::{command, AppHandle, Emitter, Runtime, State};
+use tauri::{command, State};
 
-use crate::downloader::{download_bundle, fetch_manifest};
-use crate::asset_bundle::AssetBundle;
-use crate::error::Result;
-use crate::MeteorWebappState;
+use crate::{downloader, Error, MeteorWebappState, Result};
 
-/// Check the server for a new client version and, if found, download it as the
-/// pending bundle. Emits `meteor-webapp://new-version-ready` on success so the
-/// JS side (autoupdate) can trigger a reload.
 #[command]
-pub async fn check_for_updates<R: Runtime>(
-    app: AppHandle<R>,
-    state: State<'_, MeteorWebappState>,
-) -> Result<()> {
-    let (root_url, versions_dir, current_version) = {
-        let inner = state.0.lock().unwrap();
-        (
-            inner.root_url.clone(),
-            inner.versions_dir.clone(),
-            inner.current.as_ref().map(|b| b.version.clone()),
-        )
-    };
-
-    // Fetch and parse the manifest first so we can compare versions before
-    // downloading anything. An up-to-date app must not re-download the bundle.
-    let (manifest_json, manifest) = tauri::async_runtime::spawn_blocking({
-        let root_url = root_url.clone();
-        move || fetch_manifest(&root_url)
+pub async fn check_for_updates(state: State<'_, MeteorWebappState>) -> Result<bool> {
+    let shared = state.inner.clone();
+    let downloads = state.downloads.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = downloads.lock().unwrap();
+        let (root, directory) = {
+            let state = shared.lock().unwrap();
+            (state.backend.server_url.clone(), state.versions.clone())
+        };
+        let (json, manifest) = downloader::fetch_manifest(&root)?;
+        {
+            let inner = shared.lock().unwrap();
+            if !inner.accepts(&manifest)? {
+                return Ok(false);
+            }
+            if inner
+                .pending
+                .as_ref()
+                .is_some_and(|b| b.version == manifest.version)
+            {
+                return Ok(true);
+            }
+        }
+        let tmp = tempfile::Builder::new()
+            .prefix("download-")
+            .tempdir_in(&directory)?;
+        downloader::download_bundle(&root, tmp.path(), &json, &manifest)?;
+        let mut inner = shared.lock().unwrap();
+        if !inner.accepts(&manifest)? {
+            return Ok(false);
+        }
+        inner.stage(tmp, &manifest.version)?;
+        Ok(true)
     })
     .await
-    .map_err(|e| crate::error::Error::Other(e.to_string()))??;
-
-    let new_version = manifest.version.clone().unwrap_or_default();
-    if Some(&new_version) == current_version.as_ref() {
-        // Already up to date; nothing to download.
-        return Ok(());
-    }
-
-    // Version changed: download the new bundle into a fresh pending directory.
-    let pending_dir = versions_dir.join("pending");
-    if pending_dir.exists() {
-        let _ = std::fs::remove_dir_all(&pending_dir);
-    }
-
-    tauri::async_runtime::spawn_blocking({
-        let root_url = root_url.clone();
-        let pending_dir = pending_dir.clone();
-        move || download_bundle(&root_url, &pending_dir, &manifest_json, &manifest)
-    })
-    .await
-    .map_err(|e| crate::error::Error::Other(e.to_string()))??;
-
-    let bundle = AssetBundle::load(pending_dir)?;
-    {
-        let mut inner = state.0.lock().unwrap();
-        inner.pending = Some(bundle);
-    }
-
-    let _ = app.emit("meteor-webapp://new-version-ready", &new_version);
-    Ok(())
+    .map_err(|e| Error::Other(e.to_string()))?
 }
 
-/// Promote the pending bundle to current. Called before the webview reloads.
 #[command]
-pub async fn switch_pending_version(
-    state: State<'_, MeteorWebappState>,
-) -> Result<()> {
-    let mut inner = state.0.lock().unwrap();
-    if let Some(pending) = inner.pending.take() {
-        inner.current = Some(pending);
-    }
-    Ok(())
+pub fn switch_pending_version(state: State<'_, MeteorWebappState>) -> Result<()> {
+    state.inner.lock().unwrap().switch_pending()
 }
 
-/// Signal that the new version started up successfully (placeholder for the
-/// "last known good" bookkeeping that prevents boot loops).
 #[command]
-pub async fn startup_did_complete(
-    _state: State<'_, MeteorWebappState>,
-) -> Result<()> {
-    Ok(())
+pub fn startup_did_complete(state: State<'_, MeteorWebappState>, version: String) -> Result<()> {
+    state.inner.lock().unwrap().confirm(&version)
 }

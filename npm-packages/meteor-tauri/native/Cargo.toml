@@ -15,7 +15,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 log = "0.4"
-sha1 = "0.10"
+sha2 = "0.10"
+tempfile = "3"
+mime_guess = "2"
 hex = "0.4"
 # Blocking HTTP client used to download new client bundles during HCP.
 ureq = { version = "2", features = ["json"] }

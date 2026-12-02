@@ -5,144 +5,101 @@ use serde::Deserialize;
 
 use crate::error::{Error, Result};
 
-/// A single entry in a Meteor client program manifest (program.json).
-///
-/// Several fields mirror the on-disk manifest schema but are not yet consumed
-/// by the runtime; they are retained for forward compatibility and clearer
-/// deserialization.
-#[derive(Debug, Clone, Deserialize)]
-#[allow(dead_code)]
+#[derive(Debug, Deserialize)]
 pub struct ManifestEntry {
     pub path: String,
     pub url: Option<String>,
-    #[serde(rename = "type")]
-    pub kind: String,
     #[serde(rename = "where")]
-    pub where_: Option<String>,
-    pub cacheable: Option<bool>,
-    pub hash: Option<String>,
-    #[serde(rename = "sourceMap")]
-    pub source_map: Option<String>,
-    #[serde(rename = "sourceMapUrl")]
-    pub source_map_url: Option<String>,
+    pub location: String,
+    pub digest: Option<String>,
 }
 
-/// Parsed program.json describing a Meteor client bundle.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AssetManifest {
-    pub format: Option<String>,
-    pub version: Option<String>,
-    #[serde(default)]
+    pub format: String,
+    pub app_id: String,
+    pub compatibility: String,
+    pub version: String,
     pub manifest: Vec<ManifestEntry>,
+    pub index: Option<String>,
 }
 
 impl AssetManifest {
     pub fn from_json(json: &str) -> Result<Self> {
-        let parsed: AssetManifest = serde_json::from_str(json)?;
-        if let Some(format) = &parsed.format {
-            if format != "web-program-pre1" {
-                return Err(Error::IncompatibleManifest(format.clone()));
-            }
+        let data: Self = serde_json::from_str(json)?;
+        if data.format != "web-program-pre1" || data.version.is_empty() || data.app_id.is_empty() {
+            return Err(Error::IncompatibleManifest(data.format));
         }
-        Ok(parsed)
-    }
-
-    pub fn from_file(path: &Path) -> Result<Self> {
-        let json = std::fs::read_to_string(path)?;
-        Self::from_json(&json)
+        Ok(data)
     }
 }
 
-/// An on-disk Meteor client bundle: a directory containing program.json,
-/// index.html and the client assets. Maps URL paths to files on disk.
-#[derive(Debug, Clone)]
 pub struct AssetBundle {
     pub directory: PathBuf,
     pub version: String,
-    /// Maps a request URL path (e.g. "/app/foo.js") to a file on disk.
+    pub app_id: String,
+    pub compatibility: String,
     url_map: HashMap<String, PathBuf>,
 }
 
-impl AssetBundle {
-    /// Load a bundle from a directory that contains program.json and assets.
-    pub fn load(directory: PathBuf) -> Result<Self> {
-        let manifest_path = directory.join("program.json");
-        let manifest = AssetManifest::from_file(&manifest_path)?;
+pub fn asset_path(base: &Path, name: &str) -> Result<PathBuf> {
+    if name.is_empty()
+        || name.contains(['\\', ':'])
+        || name
+            .split('/')
+            .any(|p| p.is_empty() || p == "." || p == "..")
+        || !Path::new(name)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
+    {
+        return Err(Error::Download(format!("invalid asset path: {name}")));
+    }
+    Ok(base.join("assets").join(name))
+}
 
+impl AssetBundle {
+    pub fn load(directory: PathBuf) -> Result<Self> {
+        let manifest =
+            AssetManifest::from_json(&std::fs::read_to_string(directory.join("program.json"))?)?;
         let mut url_map = HashMap::new();
         for entry in &manifest.manifest {
-            if entry.where_.as_deref() != Some("client") {
+            if entry.location != "client" {
                 continue;
             }
             if let Some(url) = &entry.url {
-                // Reject manifest paths that would escape the bundle directory
-                // (path traversal); skip such entries rather than mapping them.
-                if let Some(file) = safe_join(&directory, &entry.path) {
-                    url_map.insert(strip_query(url), file);
+                let key = url.split('?').next().unwrap();
+                let file = asset_path(&directory, &entry.path)?;
+                if !file.is_file() {
+                    return Err(Error::Download(format!("missing {}", entry.path)));
+                }
+                url_map.insert(key.to_string(), file.clone());
+                if let Some(relative) = key.strip_prefix("/__cordova/") {
+                    url_map.insert(format!("/{relative}"), file);
                 }
             }
         }
-
-        // The index page is served at "/".
         let index = directory.join("index.html");
-        if index.exists() {
-            url_map.insert("/".to_string(), index);
+        if !index.is_file() {
+            return Err(Error::Download("missing index.html".into()));
         }
-
-        Ok(AssetBundle {
+        url_map.insert("/".to_string(), index);
+        Ok(Self {
             directory,
-            version: manifest.version.unwrap_or_else(|| "unknown".into()),
+            version: manifest.version,
+            app_id: manifest.app_id,
+            compatibility: manifest.compatibility,
             url_map,
         })
     }
 
-    /// Resolve a request URL path to a file on disk, falling back to index.html
-    /// for client-side routed paths.
-    pub fn file_for_url_path(&self, url_path: &str) -> Option<PathBuf> {
-        let key = strip_query(url_path);
-        if let Some(file) = self.url_map.get(&key) {
-            return Some(file.clone());
-        }
-        // SPA fallback: serve index.html for navigation requests (paths that
-        // look like routes), but not for missing static assets — returning HTML
-        // in place of a missing .js/.css would mask the real error.
-        let looks_like_asset = key
-            .rsplit('/')
-            .next()
-            .map(|seg| seg.contains('.'))
-            .unwrap_or(false);
-        if looks_like_asset {
-            return None;
-        }
-        self.url_map.get("/").cloned()
-    }
-}
-
-fn strip_leading_slash(p: &str) -> &str {
-    p.strip_prefix('/').unwrap_or(p)
-}
-
-/// Joins a manifest-relative path onto `base`, returning `None` if the result
-/// would escape `base` (a leading `/`, a `..` component, or a Windows drive
-/// prefix). Prevents a malformed or malicious manifest from making the local
-/// server read files outside the bundle directory.
-fn safe_join(base: &Path, rel: &str) -> Option<PathBuf> {
-    let mut out = base.to_path_buf();
-    for comp in Path::new(strip_leading_slash(rel)).components() {
-        match comp {
-            Component::Normal(seg) => out.push(seg),
-            Component::CurDir => {}
-            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                return None;
+    pub fn file_for_url_path(&self, path: &str) -> Option<PathBuf> {
+        self.url_map.get(path).cloned().or_else(|| {
+            if path.rsplit('/').next()?.contains('.') {
+                None
+            } else {
+                self.url_map.get("/").cloned()
             }
-        }
-    }
-    Some(out)
-}
-
-fn strip_query(u: &str) -> String {
-    match u.split_once('?') {
-        Some((path, _)) => path.to_string(),
-        None => u.to_string(),
+        })
     }
 }
