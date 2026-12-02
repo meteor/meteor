@@ -208,4 +208,15 @@ describe('Capacitor host dependencies', () => {
     expect(requested).toContain('@meteorjs/capacitor@0.2.0-alpha.2');
     expect(requested).not.toContain('@capacitor/core@9.0.0');
   });
+
+  test('keeps a packed companion when its installed version satisfies the app range and Meteor minimum', () => {
+    const companion = getCapacitorDependenciesForPlatforms([]).find(dep => dep.name === '@meteorjs/capacitor');
+    writeManifest({ devDependencies: { [companion.name]: '^0.2.0-alpha.1' } });
+    installFixture(companion.name, '0.2.0-alpha.1');
+    expect(detectMissingOrOutdatedDeps([companion])[0].status).toBe('outdated');
+    installFixture(companion.name, companion.version);
+    expect(detectMissingOrOutdatedDeps([companion])[0].status).toBe('ok');
+    writeManifest({ devDependencies: { [companion.name]: '0.2.0-alpha.1' } });
+    expect(detectMissingOrOutdatedDeps([companion])[0].status).toBe('outdated');
+  });
 });

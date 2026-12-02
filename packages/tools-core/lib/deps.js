@@ -116,19 +116,10 @@ export function getDependencyInstallContext(appDir) {
   };
 }
 
-function readCurrentVersion(name, cwd) {
-  try {
-    const packageJsonPath = path.join(cwd, 'package.json');
-    if (!fs.existsSync(packageJsonPath)) return null;
-    const pkg = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
-    const sections = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'];
-    for (const section of sections) {
-      if (pkg[section] && pkg[section][name]) {
-        return pkg[section][name].replace(/^[\^~>=<\s]+/, '').trim() || null;
-      }
-    }
-  } catch (e) {
-    // ignore
+function readDeclaredVersion(name, cwd) {
+  const pkg = readPackageJson(cwd);
+  for (const section of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) {
+    if (typeof pkg[section]?.[name] === 'string') return pkg[section][name];
   }
   return null;
 }
@@ -184,40 +175,41 @@ export function detectMissingOrOutdatedDeps(dependencies, options = {}) {
       };
     }
 
+    const declaration = readDeclaredVersion(dep.name, cwd);
+    const currentVersion = declaration?.replace(/^[\^~>=<\s]+/, '').trim() || null;
     if (existenceOnly) {
       return {
         name: dep.name,
         status: 'ok',
         requiredVersion: dep.version,
-        currentVersion: readCurrentVersion(dep.name, cwd),
+        currentVersion,
         dev,
         existenceOnly,
       };
     }
 
-    const localProtocol = /^(file|link|portal|workspace):/.test(
-      readCurrentVersion(dep.name, cwd) || '',
-    );
     const versionOptions = {
       versionRequirement: dep.version,
       semverCondition: dep.semverCondition || 'gte',
     };
-    const ok = checkNpmDependencyVersion(dep.name, {
-      ...versionOptions,
-      cwd: localProtocol && installedRoot ? installedRoot : cwd,
-      // Local protocols describe a source location, not a semver range.
-      checkNodeModules: localProtocol,
-    }) && (!dep.requireInstalled || checkNpmDependencyVersion(dep.name, {
-      ...versionOptions,
-      cwd: installedRoot,
-      checkNodeModules: true,
-    }));
+    const localSource = /^(file|link|portal|workspace):/.test(declaration);
+    let ok;
+    if (installedRoot) {
+      // Check the concrete version against both contracts. The lower bound of
+      // an app range can predate the tool minimum even with a compatible install.
+      const installedOptions = { cwd: installedRoot, checkNodeModules: true };
+      ok = (localSource || checkNpmDependencyVersion(dep.name, {
+        ...installedOptions, versionRequirement: declaration, semverCondition: 'satisfies',
+      })) && checkNpmDependencyVersion(dep.name, { ...installedOptions, ...versionOptions });
+    } else {
+      ok = checkNpmDependencyVersion(dep.name, { ...versionOptions, cwd, checkNodeModules: localSource });
+    }
 
     return {
       name: dep.name,
       status: ok ? 'ok' : 'outdated',
       requiredVersion: dep.version,
-      currentVersion: readCurrentVersion(dep.name, cwd),
+      currentVersion,
       dev,
       existenceOnly,
     };

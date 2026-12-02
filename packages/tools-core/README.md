@@ -70,7 +70,9 @@ reference integration.
 
 Descriptors may set `requireDeclaredSection: true` to require the dependency in
 the section selected by `dev`, and `requireInstalled: true` to check the installed
-version as well as its declaration. Installed packages may be hoisted to a parent
+version against both the app's declared range and the tool's requirement. A packed
+checkout dependency can satisfy both even if the range starts at an older release.
+Installed packages may be hoisted to a parent
 workspace's `node_modules`. These checks let native tools preserve runtime
 dependency placement and detect missing binaries without maintaining a second
 installer.
