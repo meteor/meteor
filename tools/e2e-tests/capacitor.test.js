@@ -9,6 +9,7 @@ import {
   killMeteorProcess,
   killProcessByPort,
   killStrayAppProcesses,
+  resetPlaywrightPage,
   restoreFiles,
   runMeteorApp,
   runMeteorCommand,
@@ -369,6 +370,7 @@ describe('Capacitor App Web Lifecycle /', () => {
   });
 
   afterEach(async () => {
+    await resetPlaywrightPage();
     if (meteorProcess) {
       await killMeteorProcess(meteorProcess);
       meteorProcess = null;
@@ -1062,6 +1064,7 @@ describe('Capacitor App Web Lifecycle / Blaze', () => {
   });
 
   afterEach(async () => {
+    await resetPlaywrightPage();
     if (meteorProcess) {
       await killMeteorProcess(meteorProcess);
       meteorProcess = null;
