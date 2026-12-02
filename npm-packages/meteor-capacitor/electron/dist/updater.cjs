@@ -53,6 +53,7 @@ class DesktopUpdater {
     catch (error) { if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error; }
     this.state = { binary: this.binary, current: null, good: null, pending: null, testing: false, failed: [] };
     if (saved?.binary === this.binary) this.state = saved;
+    else this.save({}); // Replace the previous binary's selection before removing its cached files.
     if (this.state.testing) this.rollback();
     if (!fs.existsSync(path.join(this.folder(this.state.current), 'index.html'))) {
       this.save({ current: null, good: null, testing: false });

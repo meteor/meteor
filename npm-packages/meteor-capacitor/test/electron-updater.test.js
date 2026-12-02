@@ -108,6 +108,8 @@ test('only complete compatible bundles activate; confirmed updates and failed bo
   boot();
   assert.equal(served, fixed);
   metadata.compatibility = 'd'.repeat(40);
-  boot();
+  const replacement = boot();
   assert.equal(served, bundledDir);
+  assert.equal(replacement.state.current, null);
+  assert.deepEqual(JSON.parse(fs.readFileSync(replacement.stateFile, 'utf8')), replacement.state);
 });
