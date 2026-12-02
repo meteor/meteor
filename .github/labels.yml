@@ -120,7 +120,7 @@
   description: "Waiting on something else: a release, another PR or a decision"
 - name: "status: done"
   color: "fbca04"
-  description: "Fix approved or merged into a release branch, waiting for the release"
+  description: "Fix merged into a release branch, or pull request approved and held, waiting for the release"
 - name: "status: stale"
   color: "fbca04"
   description: "No human comment for 90 days (weekly script, removed after a human comment)"
