@@ -10,7 +10,8 @@ import {
   isMeteorAppRun,
   isMeteorAppBuild,
   isMeteorAppAddPlatform,
-  isMeteorAppNative,
+  isMeteorAppNativeAndroid,
+  isMeteorAppNativeIos,
   getMeteorAppPlatforms,
 } from 'meteor/tools-core/lib/meteor';
 
@@ -22,7 +23,8 @@ export { CAPACITOR_PLATFORMS };
  * METEOR_CORDOVA_DISABLE, reusing the existing positional args.
  */
 export function isCapacitorRunOptIn() {
-  return isMeteorAppRun() && isMeteorAppNative();
+  return isMeteorAppRun() && (isMeteorAppNativeAndroid() || isMeteorAppNativeIos() ||
+    Package.meteor.global.currentCommand.nativeTargets?.some(p => CAPACITOR_PLATFORMS.includes(p)));
 }
 
 /**
@@ -47,7 +49,8 @@ export function isCapacitorBuildOptIn() {
  * against the requested platforms.
  */
 export function isCapacitorAddPlatformOptIn() {
-  return isMeteorAppAddPlatform();
+  return isMeteorAppAddPlatform() && Package.meteor.global.currentCommand.options.args.some(
+    arg => CAPACITOR_PLATFORMS.includes(arg.replace(/^capacitor:/, '')));
 }
 
 export function isCapacitorOptIn() {

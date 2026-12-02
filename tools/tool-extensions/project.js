@@ -16,7 +16,9 @@ export async function createRegistryForProject(projectContext, {
     extensions.push(...projectContext.isopackCache.getToolExtensions());
   } else if (projectContext?.packageMap) {
     await projectContext.packageMap.eachPackage(async (packageName, info = {}) => {
-      for (const extension of info.packageSource?.toolExtensions || []) {
+      const metadata = info.packageSource || require('../isobuild/isopack.js').Isopack
+        .readMetadataFromDirectory(projectContext.tropohouse.packagePath(packageName, info.version)).metadata;
+      for (const extension of metadata?.toolExtensions || []) {
         extensions.push({
           ...extension,
           packageName,

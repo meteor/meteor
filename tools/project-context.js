@@ -1036,10 +1036,18 @@ Object.assign(ProjectContext.prototype, {
       }
     });
 
+    const platforms = self.platformList.getPlatforms();
+    const requested = global.currentCommand?.options?.platforms?.split?.(',') || [];
+    const candidates = [...platforms, ...requested, ...(global.currentCommand?.nativeTargets || [])];
+    if (candidates.some(p => !['browser', 'server', 'modern', 'legacy', 'android', 'ios'].includes(p))) {
+      const { createRegistryForProject } = require('./tool-extensions/project');
+      const registry = await createRegistryForProject(self);
+      self.platformList.setProviderTargets(registry, candidates);
+    }
     self.isopackCache = new isopackCacheModule.IsopackCache({
       packageMap: self.packageMap,
       includeCordovaUnibuild: (self._forceIncludeCordovaUnibuild
-                               || self.platformList.usesCordova()),
+                               || self.platformList.getWebArchs().includes('web.cordova')),
       cacheDir: self.getProjectLocalDirectory('isopacks'),
       pluginCacheDirRoot: self.getProjectLocalDirectory('plugin-cache'),
       tropohouse: self.tropohouse,
@@ -1573,6 +1581,12 @@ Object.assign(exports.PlatformList.prototype, {
     return ! _.isEmpty(self.getCordovaPlatforms());
   },
 
+  setProviderTargets(registry, platforms) {
+    const known = registry.allPlatformNames();
+    this.providerWebArchs = _.uniq(platforms.filter(p => known.includes(p))
+      .flatMap(p => registry.getBaseWebArchsForPlatform(p)));
+  },
+
   getWebArchs() {
     var self = this;
     var archs = [
@@ -1582,7 +1596,7 @@ Object.assign(exports.PlatformList.prototype, {
     if (self.usesCordova()) {
       archs.push("web.cordova");
     }
-    return archs;
+    return _.union(archs, self.providerWebArchs || []);
   },
 
   canDelayBuildingArch(arch) {

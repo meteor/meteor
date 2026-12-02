@@ -419,7 +419,7 @@ export function isMeteorAppNativeIos() {
  * @returns {boolean}
  */
 export function isMeteorAppNative() {
-  return isMeteorAppNativeAndroid() || isMeteorAppNativeIos();
+  return !!Package?.meteor?.global?.currentCommand?.nativeTargets?.length || isMeteorAppNativeAndroid() || isMeteorAppNativeIos();
 }
 
 /**

@@ -3444,7 +3444,7 @@ async function bundle({
     var app = await compiler.compile(packageSource, {
       packageMap: projectContext.packageMap,
       isopackCache: projectContext.isopackCache,
-      includeCordovaUnibuild: projectContext.platformList.usesCordova()
+      includeCordovaUnibuild: webArchs.includes('web.cordova')
     });
 
     const mergeAppWatchSets = () => {
