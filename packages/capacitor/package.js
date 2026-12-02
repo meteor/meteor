@@ -6,6 +6,7 @@ Package.describe({
 Package.registerToolExtension({
   id: 'meteor:capacitor',
   label: 'Meteor Capacitor',
+  appRootFiles: ['meteor.electron'],
   nativeProjectConfig: {
     file: 'capacitor.config',
     platformEnv: 'METEOR_CAPACITOR_PLATFORM',
