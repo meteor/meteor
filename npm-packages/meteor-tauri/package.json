@@ -3,7 +3,7 @@
   "version": "0.1.0-alpha.0",
   "description": "Meteor desktop project defaults and Tauri web app runtime",
   "main": "index.cjs",
-  "files": ["index.cjs", "project.cjs", "skeleton", "native/src", "native/build.rs", "native/Cargo.toml", "native/permissions", "NOTICE"],
+  "files": ["index.cjs", "project.cjs", "artifacts.cjs", "skeleton", "native/src", "native/build.rs", "native/Cargo.toml", "native/permissions", "NOTICE"],
   "license": "MIT",
   "scripts": { "test": "node --test test/*.test.cjs" }
 }

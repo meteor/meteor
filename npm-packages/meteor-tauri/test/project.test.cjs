@@ -1,0 +1,30 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { ensureProject, resolveConfig } = require('../project.cjs');
+
+test('repeated setup preserves native files and composes host and application overrides', t => {
+  const app = fs.mkdtempSync(path.join(os.tmpdir(), 'meteor-tauri-'));
+  t.after(() => fs.rmSync(app, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(app, 'package.json'), JSON.stringify({ name: 'my-app', version: '1.2.3' }));
+  const dir = ensureProject(app, 'stable-app-id');
+  const nativeFile = path.join(dir, 'tauri.conf.json');
+  const native = JSON.parse(fs.readFileSync(nativeFile));
+  native.app.windows[0].width = 987;
+  fs.writeFileSync(nativeFile, JSON.stringify(native));
+  fs.writeFileSync(path.join(dir, 'src', 'main.rs'), '// application customization');
+  fs.writeFileSync(path.join(dir, 'tauri.macos.conf.json'), JSON.stringify({ bundle: { category: 'Utility' } }));
+  fs.writeFileSync(path.join(app, 'tauri.config.cjs'), `const {defineConfig} = require(${JSON.stringify(require.resolve('../index.cjs'))});
+    module.exports = defineConfig(({buildMode}) => ({productName: buildMode, bundle: {targets: ['app']}}));`);
+  ensureProject(app, 'stable-app-id');
+  const config = resolveConfig(app, { platform: 'tauri-macos', buildMode: 'production' });
+  assert.equal(config.app.windows[0].width, 987);
+  assert.equal(config.productName, 'production');
+  assert.equal(config.bundle.category, 'Utility');
+  assert.deepEqual(config.bundle.targets, ['app']);
+  assert.deepEqual(config.bundle.resources, native.bundle.resources);
+  assert.equal(fs.readFileSync(path.join(dir, 'src', 'main.rs'), 'utf8'), '// application customization');
+  assert.equal(fs.readFileSync(nativeFile, 'utf8'), JSON.stringify(native));
+});

@@ -1,6 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const { defaultsFor } = require('./index.cjs');
+const { defaultsFor, defineConfig } = require('./index.cjs');
 
 function ensureProject(appDir, appId) {
   const dir = path.join(appDir, 'src-tauri');
@@ -34,7 +34,16 @@ function ensureProject(appDir, appId) {
 
 function resolveConfig(appDir, context) {
   const file = path.join(appDir, 'src-tauri', 'tauri.conf.json');
-  const defaults = JSON.parse(fs.readFileSync(file, 'utf8'));
+  let defaults = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const platform = context.platform.replace(/^tauri-/, '');
+  const platformFile = path.join(path.dirname(file), 'tauri.' + platform + '.conf.json');
+  if (fs.existsSync(platformFile)) {
+    defaults = defineConfig(JSON.parse(fs.readFileSync(platformFile, 'utf8')))({ defaults });
+  }
+  if (defaults.bundle?.targets === undefined) {
+    const format = { macos: 'app', windows: 'nsis', linux: 'deb' }[platform];
+    if (format) defaults.bundle = { ...defaults.bundle, targets: [format] };
+  }
   const overlay = path.join(appDir, 'tauri.config.cjs');
   if (!fs.existsSync(overlay)) return defaults;
   delete require.cache[require.resolve(overlay)];
