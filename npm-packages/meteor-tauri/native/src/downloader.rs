@@ -27,6 +27,7 @@ pub fn download_bundle(
     json: &str,
     manifest: &AssetManifest,
 ) -> Result<()> {
+    let mut downloaded = std::collections::HashMap::new();
     for entry in &manifest.manifest {
         if entry.location != "client" {
             continue;
@@ -44,6 +45,13 @@ pub fn download_bundle(
             root.trim_end_matches('/'),
             relative
         );
+        // Isobuild can expose the same file at both /x and /__cordova/x.
+        if let Some(previous) = downloaded.insert(&entry.path, &entry.digest) {
+            if previous != &entry.digest {
+                return Err(Error::Download("conflicting asset digests".into()));
+            }
+            continue;
+        }
         fs::create_dir_all(path.parent().unwrap())?;
         let mut file = fs::File::create_new(&path)?;
         io::copy(&mut request(&asset_url)?.into_reader(), &mut file)?;

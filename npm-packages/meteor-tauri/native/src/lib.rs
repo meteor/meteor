@@ -5,6 +5,8 @@ mod commands;
 mod downloader;
 mod error;
 mod state;
+#[cfg(test)]
+mod tests;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -39,8 +41,10 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             let bridge = format!("Object.assign(__meteor_runtime_config__, {});\n{}",
                 serde_json::json!({ "ROOT_URL": backend.server_url, "DDP_DEFAULT_CONNECTION_URL": backend.ddp_url,
                     "ROOT_URL_PATH_PREFIX": "" }), include_str!("bridge.js"));
+            let versions = app.path().app_data_dir()?.join("meteor-webapp")
+                .join(backend.asset_port.to_string()).join("versions");
             let state = Arc::new(Mutex::new(Bundles::open(AssetBundle::load(directory)?, backend,
-                app.path().app_data_dir()?.join("meteor-webapp/versions"))?));
+                versions)?));
             for _ in 0..4 {
                 let (server, state, bridge) = (server.clone(), state.clone(), bridge.clone());
                 thread::spawn(move || serve(server, state, &bridge));

@@ -19,9 +19,6 @@ pub enum Error {
     #[error("download failed: {0}")]
     Download(String),
 
-    #[error("no asset bundle is currently loaded")]
-    NoCurrentBundle,
-
     #[error("{0}")]
     Other(String),
 }
