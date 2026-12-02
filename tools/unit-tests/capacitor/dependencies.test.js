@@ -119,6 +119,16 @@ describe('Capacitor host dependencies', () => {
     expect((await ensureCapacitorInstalled({ platforms: ['ios'] })).mode).toBe('noop');
   });
 
+  test('desktop dependencies are only requested by the Electron target', () => {
+    const names = platforms => getCapacitorDependenciesForPlatforms(platforms).map(dep => dep.name);
+    expect(names(['electron'])).toContain('@capawesome/capacitor-electron');
+    expect(names(['electron'])).not.toContain('@capacitor/android');
+    for (const platforms of [undefined, [], ['android', 'ios']]) {
+      expect(names(platforms)).not.toContain('@capawesome/capacitor-electron');
+      expect(names(platforms)).not.toContain('parse5');
+    }
+  });
+
   test('accepts native tooling in devDependencies while requiring installed tools and valid local runtime links', () => {
     const dependencies = getCapacitorDependenciesForPlatforms(['android']);
     const manifest = { dependencies: {}, devDependencies: {} };

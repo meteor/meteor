@@ -28,12 +28,12 @@ process.env.CAPACITOR_BUILD_CONTEXT = CAPACITOR_BUILD_CONTEXT;
  * @param {{ isDevelopment?: boolean, isProduction?: boolean }} [env]
  * @returns {string}
  */
-export function getCapacitorWebDir({ isDevelopment, isProduction } = {}) {
+export function getCapacitorWebDir({ isDevelopment, isProduction, platform } = {}) {
   if (process.env.METEOR_CAPACITOR_WEB_DIR) {
     return process.env.METEOR_CAPACITOR_WEB_DIR;
   }
   const suffix = isDevelopment ? 'dev' : isProduction ? 'prod' : 'dev';
-  return `${CAPACITOR_BUILD_CONTEXT}/native-${suffix}`;
+  return `${CAPACITOR_BUILD_CONTEXT}/${platform === 'electron' ? 'electron' : 'native'}-${suffix}`;
 }
 
 /**
@@ -45,6 +45,8 @@ export function getCapacitorWebDirCandidates() {
   return Array.from(new Set([
     `${CAPACITOR_BUILD_CONTEXT}/native-dev`,
     `${CAPACITOR_BUILD_CONTEXT}/native-prod`,
+    `${CAPACITOR_BUILD_CONTEXT}/electron-dev`,
+    `${CAPACITOR_BUILD_CONTEXT}/electron-prod`,
     ...(process.env.METEOR_CAPACITOR_WEB_DIR ? [process.env.METEOR_CAPACITOR_WEB_DIR] : []),
   ]));
 }
@@ -58,12 +60,16 @@ export const CAPACITOR_CORDOVA_OUTPUT_DIR = `${
   process.env.METEOR_LOCAL_DIR || '.meteor/local'
 }/build/programs/web.cordova`;
 
-export const CAPACITOR_PLATFORMS = ['android', 'ios'];
+export const MOBILE_PLATFORMS = ['android', 'ios'];
+export const CAPACITOR_PLATFORMS = [...MOBILE_PLATFORMS, 'electron'];
+export const ELECTRON_PLATFORM_PACKAGE = '@capawesome/capacitor-electron';
+export const ELECTRON_PLATFORM_VERSION = '0.2.3';
+export const ELECTRON_VERSION = '45.6.0';
 
 export function getCapacitorIgnoreCandidates(nativeProjectDirs = []) {
   return Array.from(new Set([
     ...getCapacitorWebDirCandidates(),
-    ...CAPACITOR_PLATFORMS,
+    ...MOBILE_PLATFORMS,
     ...nativeProjectDirs,
   ]));
 }

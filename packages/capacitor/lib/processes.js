@@ -21,13 +21,12 @@ const {
 const {
   getMeteorAppDir,
   getNativeCommandEnv,
+  getMeteorAppNativePlatform,
   inheritMeteorToolNodeFlags,
   isMeteorAppDevelopment,
   isMeteorAppProduction,
   isMeteorAppDebug,
   isMeteorAppConfigModernVerbose,
-  isMeteorAppNativeAndroid,
-  isMeteorAppNativeIos,
 } = require('meteor/tools-core/lib/meteor');
 
 const isVerbose = () => isMeteorAppDebug() || isMeteorAppConfigModernVerbose();
@@ -41,7 +40,9 @@ const { gradleWrapper, withSigningInitScript } = require('./android-bundle');
 const {
   CAPACITOR_BUILD_CONTEXT,
   getCapacitorWebDir,
+  ELECTRON_PLATFORM_PACKAGE,
 } = require('./constants');
+const { ensureElectronProject, verifyElectronSync } = require('./electron');
 
 const fs = require('fs');
 const path = require('path');
@@ -96,10 +97,10 @@ export function getCapacitorRunMode({
  * Meteor flag object handed to the user's capacitor.config.js factory.
  */
 export function getCapacitorEnv({ platform, mode, mobileServerUrl } = {}) {
-  const nativePlatform = platform || (isMeteorAppNativeAndroid() ? 'android' : isMeteorAppNativeIos() ? 'ios' : '');
+  const nativePlatform = platform || getMeteorAppNativePlatform() || '';
   const isDev = isMeteorAppDevelopment();
   const isProd = isMeteorAppProduction();
-  const webDir = getCapacitorWebDir({ isDevelopment: isDev, isProduction: isProd });
+  const webDir = getCapacitorWebDir({ platform: nativePlatform, isDevelopment: isDev, isProduction: isProd });
   const capacitorMode = getCapacitorRunMode({ mode });
   const normalizedMobileServerUrl = normalizeMobileServerUrl(mobileServerUrl);
   return {
@@ -112,7 +113,7 @@ export function getCapacitorEnv({ platform, mode, mobileServerUrl } = {}) {
     ...getNativeCommandEnv(nativePlatform),
     ...(normalizedMobileServerUrl ? {
       MOBILE_ROOT_URL: normalizedMobileServerUrl,
-      MOBILE_DDP_URL: normalizedMobileServerUrl,
+      MOBILE_DDP_URL: process.env.MOBILE_DDP_URL || normalizedMobileServerUrl,
     } : {}),
   };
 }
@@ -156,6 +157,7 @@ export function _ensureCapacitorWebDirIndex({
 }
 
 function spawnCap(args, options) {
+  if (args[1] === 'electron') args = [args[0], ELECTRON_PLATFORM_PACKAGE, ...args.slice(2)];
   const { command, args: cmdArgs } = _getCapCommand(args, { cwd: options.cwd });
   // Capacitor reports the plugins it selected and their native setup warnings
   // during add and sync, before the next Xcode or Gradle build.
@@ -201,6 +203,7 @@ function spawnNative(command, cmdArgs, { cwd, label, env, onExit, onError, mode,
       cwd,
       env: getNativeProcessEnv({ platform, mode, env }),
       stdio: 'inherit',
+      detached: platform === 'electron' && process.platform !== 'win32',
       onError: err => {
         logError(`Capacitor ${label} error: ${redact(err.message)}`);
         if (onError) onError(err);
@@ -244,21 +247,23 @@ export async function addNativePlatformIfMissing({ appDir = getMeteorAppDir(), p
   if (!nativeDir) {
     const reader = Plugin.projectConfig;
     const file = reader.findProjectConfig(appDir, 'capacitor.config');
-    const configured = file && await reader.readPlatformPath(file, [platform, 'path'], getCapacitorEnv({ platform }));
+    const configured = platform !== 'electron' && file && await reader.readPlatformPath(file, [platform, 'path'], getCapacitorEnv({ platform }));
     nativeDir = path.resolve(appDir, configured || platform);
   }
   if (fs.existsSync(nativeDir)) {
+    if (platform === 'electron') await ensureElectronProject(appDir, false);
     if (isVerbose()) logInfo(`[Capacitor] Native project already exists at ${nativeDir}, skipping cap add`);
     return 0;
   }
 
-  return new Promise(resolve => {
+  const code = await new Promise((resolve, reject) => {
     logProgress(`=> Capacitor: adding ${platform} platform`);
-    _ensureCapacitorWebDirIndex({ appDir });
+    _ensureCapacitorWebDirIndex({ appDir, webDir: getCapacitorEnv({ platform }).METEOR_CAPACITOR_WEB_DIR });
     spawnCap(['add', platform], {
       cwd: appDir,
       label: `Add/${platform}`,
       platform,
+      onError: reject,
       onExit: code => {
         if (code === 0) logSuccess(`=> Capacitor: added ${platform} platform`);
         else logError(`=> Capacitor: add ${platform} exited with code ${code}`);
@@ -266,6 +271,8 @@ export async function addNativePlatformIfMissing({ appDir = getMeteorAppDir(), p
       },
     });
   });
+  if (code === 0 && platform === 'electron') await ensureElectronProject(appDir, true);
+  return code;
 }
 
 /**
@@ -275,10 +282,7 @@ export async function addNativePlatformIfMissing({ appDir = getMeteorAppDir(), p
  *
  * @returns {Promise<number>} Exit code.
  */
-export function ensureNativePlatformAdded({ appDir = getMeteorAppDir() } = {}) {
-  const platform = isMeteorAppNativeAndroid() ? 'android'
-    : isMeteorAppNativeIos() ? 'ios'
-    : null;
+export function ensureNativePlatformAdded({ appDir = getMeteorAppDir(), platform = getMeteorAppNativePlatform() } = {}) {
   return addNativePlatformIfMissing({ appDir, platform });
 }
 
@@ -297,16 +301,20 @@ export function runCapSync({ appDir = getMeteorAppDir(), platform, mode } = {}) 
     return Promise.resolve(0);
   }
 
-  return new Promise(resolve => {
+  return new Promise((resolve, reject) => {
     logProgress(`=> Capacitor: syncing${platform ? ` ${platform}` : ''}`);
     const proc = spawnCap(['sync', ...(platform ? [platform] : [])], {
       cwd: appDir,
       label: 'Sync',
       platform,
       mode,
+      onError: reject,
       onExit: code => {
         setGlobalState(PROC_KEYS.SYNC, null);
         if (code === 0) {
+          if (platform === 'electron') {
+            try { verifyElectronSync(appDir); } catch (error) { reject(error); return; }
+          }
           logSuccess(`=> Capacitor: synced${platform ? ` ${platform}` : ''}`);
         } else {
           logError(`=> Capacitor: sync exited with code ${code}`);
@@ -406,6 +414,7 @@ async function onlineCapTargets({ appDir, platform, targets }) {
  * @returns {Promise<string|null>}
  */
 export async function resolveCapTarget({ appDir = getMeteorAppDir(), platform, extraArgs = [] } = {}) {
+  if (platform === 'electron') return null; // A desktop launch runs on the host.
   if (extraArgs.some(arg => /^--(?:target|target-name|list)(?:=|$)/.test(arg))) return null;
   if (process.env.METEOR_CAPACITOR_TARGET) return process.env.METEOR_CAPACITOR_TARGET;
   if (process.env.METEOR_CAPACITOR_TARGET_NAME || /^(1|true|yes)$/i.test(process.env.METEOR_CAPACITOR_LIST || '')) return null;
@@ -497,7 +506,7 @@ export function _mergeExtraArgsWithEnv(extraArgs = []) {
  *
  * @returns {Object} The spawned process.
  */
-export function runCapRun({ appDir = getMeteorAppDir(), platform, extraArgs = [], mode }) {
+export function runCapRun({ appDir = getMeteorAppDir(), platform, extraArgs = [], mode, mobileServerUrl }) {
   const existing = getGlobalState(PROC_KEYS.RUN, null);
   if (existing && isProcessRunning(existing)) {
     return existing;
@@ -511,6 +520,7 @@ export function runCapRun({ appDir = getMeteorAppDir(), platform, extraArgs = []
     label: `Run/${platform}`,
     platform,
     mode,
+    env: getCapacitorEnv({ platform, mode, mobileServerUrl }),
     interactive: true,
     onExit: code => {
       setGlobalState(PROC_KEYS.RUN, null);
@@ -532,6 +542,7 @@ export function scheduleCapRunAfterMeteorReady({
   appDir = getMeteorAppDir(),
   platform,
   mode,
+  mobileServerUrl,
   extraArgs = [],
   readinessUrl = getMeteorIndexUrl(),
   waitForReady = waitForMeteorIndexReady,
@@ -578,7 +589,7 @@ export function scheduleCapRunAfterMeteorReady({
       logInfo(`=> Capacitor launching on ${target}`);
       runArgs.push(`--target=${target}`);
     }
-    run({ appDir, platform, mode, extraArgs: runArgs });
+    run({ appDir, platform, mode, extraArgs: runArgs, ...(mobileServerUrl && { mobileServerUrl }) });
   })().catch(error => {
     setGlobalState(RUN_LAUNCH_STATE_KEY, null);
     logError(`=> Capacitor: launch failed: ${error.message}`);

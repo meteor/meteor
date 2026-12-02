@@ -1,5 +1,5 @@
 Package.describe({
-  summary: "Integrate Capacitor as a mobile target on top of Meteor's web.cordova build",
+  summary: "Run Meteor clients on mobile and desktop with Capacitor",
   version: '0.1.0-alpha.0',
 });
 
@@ -31,6 +31,16 @@ Package.registerToolExtension({
       aliases: ['capacitor:ios'],
       buildTargets: ['web.capacitor'],
       nativeProjectDir: 'ios',
+      hcpMode: 'native-runtime',
+    },
+    {
+      name: 'electron',
+      kind: 'desktop',
+      provider: 'capacitor',
+      aliases: ['capacitor:electron'],
+      buildTargets: ['web.capacitor'],
+      nativeProjectDir: 'electron',
+      nativeProjectMarker: 'capacitor.electron.config.ts',
       hcpMode: 'native-runtime',
     },
   ],
@@ -66,6 +76,8 @@ Package.registerBuildPlugin({
     'lib/build-context.js',
     'lib/android-bundle.js',
     'lib/build.js',
+    'lib/electron.js',
+    'lib/electron-compatibility.js',
     'lib/transforms.js',
     'lib/readiness.js',
     'lib/processes.js',
@@ -77,6 +89,7 @@ Package.registerBuildPlugin({
 
 Package.onUse(function (api) {
   api.use('ecmascript', ['client', 'server']);
+  api.use('isobuild:compiler-plugin@1.0.0');
   api.use(['tools-core', 'webapp']);
 
   api.mainModule('capacitor_client.js', 'client');

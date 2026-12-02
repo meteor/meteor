@@ -96,7 +96,7 @@ function resolveCordovaOutDir({ appDir, cordovaOutDir }) {
       ? cordovaOutDir
       : path.join(appDir, cordovaOutDir);
   }
-  return path.join(appDir, CAPACITOR_CORDOVA_OUTPUT_DIR);
+  return path.resolve(appDir, CAPACITOR_CORDOVA_OUTPUT_DIR);
 }
 
 /**
@@ -142,7 +142,7 @@ export function patchCordovaIndexHtml(html, { hcpMode = getCapacitorHcpMode() } 
 async function buildIndex({ appDir = getMeteorAppDir(), webDir = resolveWebDir(), cordovaOutDir = null, hcpMode = getCapacitorHcpMode() } = {}) {
   cordovaOutDir = resolveCordovaOutDir({ appDir, cordovaOutDir });
   const programJsonPath = path.join(cordovaOutDir, 'program.json');
-  const targetPath = path.join(appDir, webDir, 'index.html');
+  const targetPath = path.resolve(appDir, webDir, 'index.html');
 
   if (!fs.existsSync(programJsonPath)) {
     logError(`Capacitor: ${path.relative(appDir, programJsonPath)} not found - has the web.cordova arch been built?`);
@@ -220,13 +220,14 @@ async function buildIndex({ appDir = getMeteorAppDir(), webDir = resolveWebDir()
     return false;
   }
 
-  const patched = patchCordovaIndexHtml(html, { hcpMode });
+  const patched = process.env.METEOR_CAPACITOR_PLATFORM === 'electron'
+    ? html : patchCordovaIndexHtml(html, { hcpMode });
 
   try {
     fs.mkdirSync(path.dirname(targetPath), { recursive: true });
     fs.writeFileSync(targetPath, patched, 'utf8');
     if (hcpMode === 'webapp') {
-      writeJsonFileReplacing(path.join(appDir, webDir, 'program.json'), program);
+      writeJsonFileReplacing(path.resolve(appDir, webDir, 'program.json'), program);
     }
   } catch (err) {
     logError(`Capacitor: failed to write ${targetPath}: ${err.message}`);
@@ -298,7 +299,7 @@ function ensureCordovaJsStub({ targetDir }) {
  */
 function syncBundleFiles({ appDir = getMeteorAppDir(), webDir = resolveWebDir(), cordovaOutDir = null, hcpMode = getCapacitorHcpMode() } = {}) {
   const sourceDir = resolveCordovaOutDir({ appDir, cordovaOutDir });
-  const targetDir = path.join(appDir, webDir);
+  const targetDir = path.resolve(appDir, webDir);
   const excludedFiles = getCapacitorExcludedFiles(hcpMode);
 
   if (!fs.existsSync(sourceDir)) {

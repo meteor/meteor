@@ -8,6 +8,9 @@ const {
   DEFAULT_CAPACITOR_VERSION,
   DEFAULT_METEOR_CAPACITOR_VERSION,
   CAPACITOR_PLATFORMS,
+  MOBILE_PLATFORMS,
+  ELECTRON_PLATFORM_PACKAGE,
+  ELECTRON_PLATFORM_VERSION,
 } = require('./constants');
 
 const BASE_DEPENDENCIES = [
@@ -19,25 +22,29 @@ const BASE_DEPENDENCIES = [
 const PLATFORM_DEPENDENCIES = {
   android: { name: '@capacitor/android', version: DEFAULT_CAPACITOR_VERSION, dev: false },
   ios: { name: '@capacitor/ios', version: DEFAULT_CAPACITOR_VERSION, dev: false },
+  electron: { name: ELECTRON_PLATFORM_PACKAGE, version: ELECTRON_PLATFORM_VERSION, dev: true, semverCondition: 'eq' },
 };
 
 export function getCapacitorDependenciesForPlatforms(platforms) {
   const selectedPlatforms = platforms
     ? Array.from(new Set(platforms)).filter(platform => CAPACITOR_PLATFORMS.includes(platform))
-    : CAPACITOR_PLATFORMS;
+    : MOBILE_PLATFORMS;
 
   return [
     ...BASE_DEPENDENCIES,
     ...selectedPlatforms.map(platform => PLATFORM_DEPENDENCIES[platform]),
+    ...(selectedPlatforms.includes('electron') ? [
+      { name: 'parse5', version: '7.3.0', dev: true, semverCondition: 'eq' },
+    ] : []),
   ].map(dependency => ({
-    ...dependency,
     // Use the shared minimum-version policy, accepting either dependency section.
     semverCondition: 'gte',
+    ...dependency,
     requireInstalled: true,
   }));
 }
 
-function readInstalledPackage(appDir, name) {
+export function readInstalledPackage(appDir, name) {
   let directory = appDir;
   while (true) {
     const manifest = path.join(directory, 'node_modules', name, 'package.json');
