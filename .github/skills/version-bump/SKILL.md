@@ -115,7 +115,10 @@ Include the npm package in the bump table and apply it after confirmation. Keep
 
 When creating the **first beta** for a release, each changed package needs a version bump from its current stable version. The magnitude depends on the nature of changes.
 
-For subsequent betas, RCs, and official releases, the base version (`X.Y.Z`) stays the same — only the prerelease suffix changes.
+For subsequent betas, RCs, and official releases, normally retain the base version
+(`X.Y.Z`) and change the requested prerelease suffix. Reassess the base when new
+changes require a larger magnitude or another release has occupied the allocation.
+Apply the cross-release checks below before finalizing the target.
 
 ### Magnitude Rules
 
@@ -124,6 +127,39 @@ For subsequent betas, RCs, and official releases, the base version (`X.Y.Z`) sta
 | **Patch** | Bug fixes, performance improvements, type fixes, internal refactors with no API changes | Fix passwordValidator precedence, remove redundant await, TypeScript type corrections |
 | **Minor** | New public APIs, new exported functions/methods, new user-facing features or capabilities | New `getUserIdsInRoleAsync` method, new CSS auto-delegation feature, new test assertion methods |
 | **Major** | Breaking changes, removed APIs, renamed exports, changed function signatures | Removed public method, renamed package export, async migration of sync API |
+
+### Ordinary versions and cross-release allocations
+
+Prefer ordinary patch/minor/major bumps for new upstream changes. A package at
+`1.2.3_1` can advance to an available `1.2.4` for a compatible fix or `1.3.0` for
+new public capabilities. The existing wrap does not require future `_N` versions.
+Reserve another wrap for a compatible fix on an older implementation that must
+stay ordered below a newer published or planned implementation; explain that
+exception in the bump table. Never strip the wrap to reuse an older version.
+
+Package versions are global across Meteor release branches. Before allocating:
+
+1. Check the current official package catalog, including wraps and prereleases,
+   plus pending allocations in maintained release branches and PRs. Use
+   `meteor show <package> --show-all` and inspect the relevant package records.
+2. Check both the exact prerelease and its eventual stable target. An unused RC
+   string does not mean that its `X.Y.Z` target is free. A published version can
+   only be reused for the same shipped implementation and dependency definition.
+3. Compare against security backports with Meteor's package-version parser:
+   `1.2.3-rc360.1 < 1.2.3_1 < 1.2.4-rc360.1`. Review effective dependency
+   constraints and intended recipients as well as ordering. Do not place older
+   code above newer implementations just because a version number is unused.
+4. Choose patch/minor/major from the complete shipped changes and compatibility,
+   not the presence of a wrap or the Meteor release number. Recheck build-plugin
+   cascades and synchronize affected consumers when an allocation changes.
+
+For preparation-only work, also compare with the last published candidate. Keep
+an adequate existing allocation when the package source and dependencies have
+not changed. Fix an insufficient base or collision where needed, but preserve
+the selected release stage until the next beta, RC or official release is chosen.
+Do not republish existing versions or advance every RC counter merely to record
+an audit. A catalog check is a snapshot, not a reservation; repeat it before
+publication, especially after another maintenance release ships.
 
 ### When NOT to Bump
 
@@ -160,7 +196,10 @@ For each changed package, Claude should analyze the diff to determine the bump m
 git diff devel -- packages/<name>/
 ```
 
-**IMPORTANT — Auto-update safety rule:** Meteor patch versions are picked up automatically by apps using `~` semver ranges. A patch bump that changes observable behavior can silently break apps on their next update. **When in doubt, bump minor** — it's always safer. Minor bumps require explicit opt-in, giving users control over when they adopt changes.
+Apps on an older Meteor release can pick up newer Atmosphere patches during
+dependency resolution because release package maps use `~` constraints.
+When a behavior change warrants deliberate adoption, consider a minor bump and
+verify the actual release, app, and package constraints.
 
 **Check for minor bump signals:**
 - New functions or methods exported in `package.js` (`api.export`, `api.addFiles` for new files)
@@ -169,6 +208,7 @@ git diff devel -- packages/<name>/
 - Significant new features even without new exports (e.g., new bundler capabilities)
 - **Removed internal methods/functions** — even `_`-prefixed methods, since Meteor users commonly monkey-patch internals
 - **Changed which implementation runs** — e.g., switching from a polyfill to native, or replacing a dependency, even if the API is the same
+- **Changed a default Cordova plugin that affects Hot Code Push**. Evaluate a minor bump for the Atmosphere package declaring `Cordova.depends()` when earlier releases should retain their previous default through the normal `~` release constraints.
 - **Behavioral changes in existing code paths** — changed defaults, different error handling, altered timing/ordering, even if "correct"
 - **Changed HTML templates or UI content** — packages that deliver HTML via `addFiles` (e.g., `*-config-ui` packages with OAuth setup instructions) produce different user-visible output when their templates change
 
@@ -184,6 +224,31 @@ git diff devel -- packages/<name>/
 - Changed function signatures (new required parameters, changed return types)
 - Removed public methods from classes
 - Behavior changes that could break existing user code
+
+### Cordova Hot Code Push compatibility
+
+When a candidate changes a default Cordova plugin or platform pin, compare the
+per-platform `cordovaCompatibilityVersions` of a representative app before and
+after the upgrade. Use the previous published release as the baseline. Build
+with the default plugin selection and check an explicit app pin when its
+precedence matters to the rollout.
+
+Choose the Cordova npm package version from its own changes. By default, a
+plugin version change affects the computed hash. When reviewing an app build,
+check whether `METEOR_CORDOVA_COMPAT_VERSION_EXCLUDE` omits that plugin or
+`METEOR_CORDOVA_COMPAT_VERSION_ANDROID` or `METEOR_CORDOVA_COMPAT_VERSION_IOS`
+supplies the compatibility version for that platform. An Atmosphere package minor
+can limit update uptake under older releases' normal `~` constraints. Apps that
+upgrade to the Meteor release carrying the changed hash still need a native
+rollout. A Cordova platform pin is owned by the tool and has the same HCP
+impact when its hash changes.
+
+Schedule planned changes that break HCP for a Meteor minor release. When a
+security fix needs to ship as a patch, record the exception and explain the
+impact on installed apps in Breaking Changes. Put the native rebuild and rollout
+steps in Migration Steps. Include a temporary app pin only when it preserves
+compatibility with the shipped binary, and state which native fix remains
+pending until users update.
 
 ### Presenting the Decision
 

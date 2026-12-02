@@ -1,12 +1,21 @@
 name: Unit Tests
 
 on:
+  workflow_call:
   pull_request:
     paths:
       - 'tools/**'
       - 'scripts/**'
+      # testMatch also covers this package, so a PR that only touches it must
+      # still run the suite.
+      - 'npm-packages/meteor-rspack/**'
+      - 'packages/rspack/**'
+      - 'packages/tools-core/**'
+      - 'npm-packages/meteor-rspack/**'
       - 'package.json'
       - '.github/workflows/unit-tests.yml'
+      - '.github/workflows/cleanup-runners.yml'
+      - '.github/scripts/run-self-hosted-runner-cleanup.js'
   push:
     branches:
       - devel
@@ -15,22 +24,16 @@ concurrency:
   group: unit-tests-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Unit Tests
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22.x
-
-      - name: Install unit test deps
-        run: npm run install:unit
-
-      - name: Run unit tests
-        run: npm run test:unit
+    uses: ./.github/workflows/run-linux-check-in-docker.yml
+    with:
+      image: node:26-bookworm
+      command: |
+        npm run test:self-hosted-runner-cleanup
+        npm run install:unit
+        npm run test:unit

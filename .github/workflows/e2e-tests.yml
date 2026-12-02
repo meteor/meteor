@@ -1,20 +1,29 @@
 name: E2E Tests
 
 on:
+  workflow_call:
   pull_request:
     paths:
       - "meteor"
+      - "package.json"
+      - "package-lock.json"
+      - "tools/cli/**"
       - "tools/e2e-tests/**"
       - "packages/rspack/**"
       - "packages/tools-core/**"
       - "packages/babel-compiler/**"
       - "packages/meteor-tool/**"
+      - "packages/test-in-browser/**"
       - "npm-packages/meteor-rspack/**"
       - "tools/isobuild/**"
       - "scripts/dev-bundle-tool-package.js"
       - "tools/fs/safe-watcher.ts"
       - "tools/static-assets/skel-**"
       - ".github/workflows/e2e-tests.yml"
+      - ".github/actions/prepare-e2e/**"
+
+permissions:
+  contents: read
 
 concurrency:
   group: meteor-e2e-tests-${{ github.ref }}
@@ -33,18 +42,81 @@ env:
   METEOR_E2E_TEST_RETRIES: 1
 
 jobs:
+  groups:
+    name: E2E group audit
+    # Publish the matrix as soon as discovery finishes, even when Meteor's pool is busy.
+    runs-on: >-
+      ${{ github.repository == 'meteor/meteor'
+          && 'ubuntu-latest'
+          || fromJSON(format('["self-hosted","linux",{0}]', toJSON(
+               github.event.pull_request.head.repo.full_name != github.repository
+               && (vars.METEOR_CI_FORK_LINUX_RUNNER || 'meteor-fork-ci')
+               || vars.METEOR_CI_LINUX_RUNNER || 'oss-vm'))) }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ci-e2e-audit
+    outputs:
+      matrix: ${{ steps.groups.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: ci-e2e-audit
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Use a job-local npm cache
+        run: echo "npm_config_cache=$RUNNER_TEMP/meteor-audit-npm" >> "$GITHUB_ENV"
+      - name: Cache audit dependency downloads
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/meteor-audit-npm/_cacache
+          key: e2e-audit-npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ci-e2e-audit/tools/e2e-tests/package-lock.json') }}
+      - name: Install discovery dependencies
+        run: npm ci --prefix tools/e2e-tests
+      - name: Audit all E2E groups
+        run: npm run test:e2e:groups:audit
+      - name: Generate group matrix
+        id: groups
+        run: echo "matrix=$(node tools/e2e-tests/scripts/list-test-groups.js --json)" >> "$GITHUB_OUTPUT"
+
+      - name: Remove audit checkout
+        if: always()
+        working-directory: .
+        run: rm -rf -- ci-e2e-audit
+
   test:
+    needs: groups
     name: ${{ matrix.category }}
-    runs-on: oss-vm
-    timeout-minutes: 60
+    runs-on: >-
+      ${{ github.repository == 'meteor/meteor'
+          && github.event.pull_request.head.repo.full_name != github.repository
+          && 'ubuntu-latest'
+          || fromJSON(format('["self-hosted","linux",{0}]', toJSON(
+               github.event.pull_request.head.repo.full_name != github.repository
+               && (vars.METEOR_CI_FORK_LINUX_RUNNER || 'meteor-fork-ci')
+               || vars.METEOR_CI_LINUX_RUNNER || 'oss-vm'))) }}
+    # Budget both longer Regressions attempts and environment preparation.
+    timeout-minutes: ${{ matrix.group == 'regressions' && 110 || 60 }}
+    env:
+      E2E_GROUP: ${{ matrix.group }}
+      # SWC's native addon cache rejects parents owned by another user.
+      # Actions mounts the host-owned /github/home into this root container.
+      # Keep materialized addons in a private namespace on its own filesystem.
+      SWC_NATIVE_BINDING_CACHE: /tmp/meteor-swc-native
+    defaults:
+      run:
+        working-directory: ci-e2e
     container:
       image: node:22-bookworm
       # --init runs tini as PID 1 so orphaned processes get reaped. Without it
       # the container's PID 1 is `tail -f /dev/null`, which never calls wait(),
       # leaving every orphan (chrome, mongod, sh, ...) as a permanent zombie.
+      # A quota caps CPU time and lets Docker start the job on smaller runners.
       options: >-
         --init
-        --cpus 6
+        --cpu-period 100000 --cpu-quota 600000
         --memory 16g
         --security-opt seccomp=unconfined
         -v /var/run/docker.sock:/var/run/docker.sock
@@ -52,40 +124,19 @@ jobs:
     strategy:
       fail-fast: false
       max-parallel: 4
-      matrix:
-        category:
-          - Angular
-          - Babel
-          - Blaze
-          - Coffeescript
-          - Full Skeleton
-          - Tailwind Skeleton
-          - Examples
-          - Monorepo
-          - Other
-          - React
-          - R.Router
-          - Solid
-          - Svelte
-          - Typescript
-          - Vue
-        include:
-          # Server Runtime is the largest coherent regression suite. Keep it
-          # separate while sending new regression tests to the general shard.
-          - category: Server Runtime
-            test_pattern: 'Regressions / Server Runtime'
-          - category: Regressions
-            test_pattern: 'Regressions / (?!Server Runtime)'
+      matrix: ${{ fromJSON(needs.groups.outputs.matrix) }}
 
     steps:
       - name: Install Docker CLI
+        working-directory: .
         run: |
           # Install a current docker CLI from Docker's official repo. Debian
           # bookworm's `docker.io` is 20.10 (API 1.41), which the self-hosted
           # host daemon (Docker 29+, minimum API 1.44) rejects with
           # "client version 1.41 is too old. Minimum supported API version is 1.44".
           apt-get update
-          apt-get install -y ca-certificates curl
+          # Port cleanup needs ss, lsof and fuser to find orphaned listeners.
+          apt-get install -y ca-certificates curl iproute2 lsof psmisc procps
           install -m 0755 -d /etc/apt/keyrings
           curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
           chmod a+r /etc/apt/keyrings/docker.asc
@@ -99,53 +150,20 @@ jobs:
 
       - name: Checkout code
         uses: actions/checkout@v6
-
-      - name: Cache dependencies
-        id: deps-cache
-        uses: actions/cache@v4
         with:
-          path: |
-            /root/.npm
-            /root/.cache/ms-playwright
-            dev_bundle
-            .babel-cache
-            .meteor
-            node_modules
-            tools/e2e-tests/node_modules
-          key: e2e-${{ runner.os }}-${{ hashFiles('package-lock.json', 'meteor', 'tools/e2e-tests/package-lock.json') }}
-          restore-keys: |
-            e2e-${{ runner.os }}-
+          path: ci-e2e
+          submodules: recursive
+          persist-credentials: false
 
-      - name: Install Playwright browsers
-        if: steps.deps-cache.outputs.cache-hit != 'true'
-        run: npx playwright install chromium chromium-headless-shell
-
-      - name: Install Playwright system dependencies
-        run: npx playwright install-deps chromium
-
-      - name: Install deps
-        run: npm install
-
-      - name: Install test deps
-        run: npm run install:e2e
-
-      - name: Set NPM_LINK_RSPACK=false for release branches
-        run: |
-          echo "Current branch: ${{ github.head_ref || github.ref_name }}"
-          if [[ "${{ github.head_ref || github.ref_name }}" == release-* ]]; then
-            echo "NPM_LINK_RSPACK=false" >> $GITHUB_ENV
-            echo "::warning::NPM_LINK_RSPACK=false on release branch. E2E tests will install @meteorjs/rspack from npm — make sure the latest version is published or tests may fail."
-          fi
-
-      - name: Prepare Meteor
-        if: steps.deps-cache.outputs.cache-hit != 'true'
-        run: ./meteor --get-ready --allow-superuser
+      - name: Prepare E2E dependencies
+        id: prepare
+        uses: ./ci-e2e/.github/actions/prepare-e2e
 
       - name: Run tests for ${{ matrix.category }}
         id: test-run
         continue-on-error: true
-        timeout-minutes: 15
-        run: METEOR_ALLOW_SUPERUSER=1 npm run test:e2e -- -t="${{ matrix.test_pattern || matrix.category }}"
+        timeout-minutes: ${{ matrix.group == 'regressions' && 40 || 20 }}
+        run: METEOR_ALLOW_SUPERUSER=1 npm run test:e2e:group -- "$E2E_GROUP"
 
       - name: Clean up before retry
         if: steps.test-run.outcome == 'failure'
@@ -164,7 +182,20 @@ jobs:
 
       - name: Retry failed tests for ${{ matrix.category }}
         if: steps.test-run.outcome == 'failure'
-        timeout-minutes: 20
+        timeout-minutes: ${{ matrix.group == 'regressions' && 45 || 25 }}
         run: |
           echo "::warning::First attempt failed, retrying..."
-          METEOR_ALLOW_SUPERUSER=1 npm run test:e2e -- -t="${{ matrix.test_pattern || matrix.category }}"
+          METEOR_ALLOW_SUPERUSER=1 npm run test:e2e:group -- "$E2E_GROUP"
+
+      # Save only successful runs, while the checkout and browser cache still exist.
+      - name: Save E2E dependencies
+        if: success() && steps.prepare.outputs.save-key != ''
+        uses: actions/cache/save@v4
+        with:
+          key: ${{ steps.prepare.outputs.save-key }}
+          path: ${{ steps.prepare.outputs.cache-paths }}
+
+      - name: Remove E2E checkout
+        if: always()
+        working-directory: .
+        run: rm -rf -- ci-e2e
