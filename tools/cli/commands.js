@@ -311,7 +311,7 @@ function resolveToolPlatformOrExit(registry, platformName) {
   }
 }
 
-function filterWebArchs(webArchs, excludeArchsOption, appDir, options) {
+function filterWebArchs(webArchs, excludeArchsOption, appDir, options, providerWebArchs = []) {
   const platforms = (options.platforms || []);
   const isBuildMode = platforms?.length > 0;
   if (isBuildMode) {
@@ -321,7 +321,7 @@ function filterWebArchs(webArchs, excludeArchsOption, appDir, options) {
       webArchs = webArchs.filter(arch => arch !== 'web.browser.legacy');
     }
     const hasCordovaPlatforms = platforms.includes('android') || platforms.includes('ios');
-    if (!hasCordovaPlatforms) {
+    if (!hasCordovaPlatforms && !providerWebArchs.includes('web.cordova')) {
       webArchs = webArchs.filter(arch => arch !== 'web.cordova');
     }
   } else {
@@ -334,7 +334,8 @@ function filterWebArchs(webArchs, excludeArchsOption, appDir, options) {
       if (hasExcludeArchsOptions && hasModernArchsOnlyEnabled) {
         console.warn('modern.webArchOnly and --exclude-archs are both active. If both are set, --exclude-archs takes priority.');
       }
-      const automaticallyIgnoredLegacyArchs = (!hasExcludeArchsOptions && hasModernArchsOnlyEnabled) ? ['web.browser.legacy', 'web.cordova'] : [];
+      const automaticallyIgnoredLegacyArchs = (!hasExcludeArchsOptions && hasModernArchsOnlyEnabled)
+        ? ['web.browser.legacy', 'web.cordova'].filter(arch => !providerWebArchs.includes(arch)) : [];
       if (hasExcludeArchsOptions || automaticallyIgnoredLegacyArchs.length) {
         const excludeArchs = [...excludeArchsOptions, ...automaticallyIgnoredLegacyArchs];
         webArchs = webArchs.filter(arch => !excludeArchs.includes(arch));
@@ -536,7 +537,7 @@ async function doRunCommand(options) {
 
   const { parsedServerUrl, parsedMobileServerUrl, parsedCordovaServerPort } =
     parseServerOptionsForRunCommand(options, initiallyKnownRunTargets);
-  const mobileServerUrl =
+  let mobileServerUrl =
     setCommandMobileServerUrl(parsedMobileServerUrl);
 
   var includePackages = [];
@@ -549,6 +550,7 @@ async function doRunCommand(options) {
     allowIncompatibleUpdate: options['allow-incompatible-update'],
     lintAppAndLocalPackages: !options['no-lint'],
     includePackages: includePackages,
+    requestedPlatforms: requestedRunTargetNames.map(name => name.replace(/-device$/, '')),
   });
 
   await main.captureAndExit("=> Errors while initializing project:", function () {
@@ -567,21 +569,16 @@ async function doRunCommand(options) {
   }
 
   let toolExtensionRegistry = null;
-  if (!_.isEmpty(requestedRunTargetNames)) {
-    const registryProjectContext = new projectContextModule.ProjectContext({
-      projectDir: options.appDir,
-      allowIncompatibleUpdate: options['allow-incompatible-update'],
-      lintAppAndLocalPackages: !options['no-lint'],
-      includePackages: includePackages,
-    });
-    await main.captureAndExit("=> Errors while initializing project:", function () {
-      return registryProjectContext.readProjectMetadata();
-    });
+  const configuredProviders = projectContext.platformList.getProviderCandidates();
+  if (requestedRunTargetNames.length || configuredProviders.length) {
     await main.captureAndExit("=> Errors while resolving package constraints:", function () {
-      return registryProjectContext.resolveConstraints();
+      return projectContext.downloadMissingPackages();
     });
 
-    toolExtensionRegistry = await createRegistryForProject(registryProjectContext);
+    toolExtensionRegistry = await createRegistryForProject(projectContext);
+    projectContext.platformList.setProviderWebArchs(toolExtensionRegistry, configuredProviders);
+  }
+  if (requestedRunTargetNames.length) {
     const resolvedRunTargets = requestedRunTargetNames.map(targetName => {
       const platformName = targetName.replace(/-device$/, '');
       return {
@@ -600,6 +597,15 @@ async function doRunCommand(options) {
     providerRunPlatformNames = resolvedRunTargets
       .filter(result => !result.resolution.isFallback)
       .map(result => result.resolution.platform.name);
+    global.currentCommand.nativeTargets = resolvedRunTargets
+      .map(result => result.resolution.platform)
+      .filter(platform => ['desktop', 'mobile'].includes(platform.kind));
+    if (!options['mobile-server'] && resolvedRunTargets.every(({ resolution }) => resolution.platform.kind === 'desktop')) {
+      // Desktop clients run on this host. The address discovered for a physical
+      // phone is inappropriate for a local desktop development server.
+      mobileServerUrl = setCommandMobileServerUrl(parseMobileServerOption(process.env.MOBILE_ROOT_URL || process.env.ROOT_URL ||
+        `http://localhost:${parsedServerUrl.port}`));
+    }
   }
 
   let appHost, appPort;
@@ -635,17 +641,10 @@ async function doRunCommand(options) {
       webArchs.push("web.cordova");
     }
   }
-  if (toolExtensionRegistry) {
-    for (const platformName of providerRunPlatformNames) {
-      for (const webArch of toolExtensionRegistry.getBaseWebArchsForPlatform(platformName)) {
-        if (!webArchs.includes(webArch)) {
-          webArchs.push(webArch);
-        }
-      }
-    }
-  }
-
-  webArchs = filterWebArchs(webArchs, options['exclude-archs'], options.appDir, options);
+  const providerWebArchs = providerRunPlatformNames.flatMap(name =>
+    toolExtensionRegistry.getBaseWebArchsForPlatform(name));
+  webArchs = filterWebArchs(_.union(webArchs, providerWebArchs),
+    options['exclude-archs'], options.appDir, options, providerWebArchs);
   // Set the webArchs to include for compilation later
   global.includedWebArchs = webArchs;
 
@@ -1633,6 +1632,7 @@ var buildCommand = async function (options) {
   var projectContext = new projectContextModule.ProjectContext({
     projectDir: options.appDir,
     serverArchitectures: _.uniq([bundleArch, archinfo.host()]),
+    requestedPlatforms: options.platforms?.split(','),
     allowIncompatibleUpdate: options['allow-incompatible-update']
   });
 
@@ -1758,7 +1758,7 @@ on an OS X system.");
     webArchs = filterWebArchs(baseWebArchs, options['exclude-archs'], options.appDir, {
       ...options,
       platforms: projectContext.platformList.getPlatforms(),
-    });
+    }, projectContext.platformList.providerWebArchs);
   }
 
   // Share selected architectures with compilers, as run and test already do.

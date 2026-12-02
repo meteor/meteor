@@ -1,7 +1,7 @@
 var selftest = require('../tool-testing/selftest.js');
 var Sandbox = selftest.Sandbox;
 
-function writeFakeNativePackage(s) {
+function writeFakeNativePackage(s, baseArch = 'web.browser') {
   s.mkdir('packages');
   s.mkdir('packages/fake-native');
   s.write('packages/fake-native/package.js', `
@@ -27,7 +27,7 @@ Package.registerToolExtension({
   buildTargets: [
     {
       name: 'web.fake-native',
-      baseArch: 'web.browser',
+      baseArch: ${JSON.stringify(baseArch)},
       outputKind: 'web-dir',
       runtime: 'test',
       hcpMode: 'none',
@@ -78,7 +78,7 @@ selftest.define('tool-extension build accepts fake platform', async function () 
   await s.init();
   await s.createApp('myapp', 'standard-app');
   s.cd('myapp');
-  writeFakeNativePackage(s);
+  writeFakeNativePackage(s, 'web.cordova');
 
   let run = s.run('add', 'fake-native');
   await run.waitSecs(60);
@@ -87,6 +87,11 @@ selftest.define('tool-extension build accepts fake platform', async function () 
   run = s.run('build', '../out', '--directory', '--platforms=fake-native');
   await run.waitSecs(120);
   await run.expectExit(0);
+  const { programs } = JSON.parse(s.read('../out/bundle/star.json'));
+  selftest.expectTrue(programs.some(program => program.arch === 'web.cordova'));
+  selftest.expectFalse(programs.some(program => program.arch === 'web.browser'));
+  const { manifest } = JSON.parse(s.read('../out/bundle/programs/web.cordova/program.json'));
+  selftest.expectTrue(manifest.some(asset => asset.where === 'client' && asset.type === 'js'));
 
   // A known fallback platform that is not configured does not perform a
   // mobile build or require a mobile server URL.

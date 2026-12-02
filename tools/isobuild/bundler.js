@@ -1810,9 +1810,8 @@ class ClientTarget extends Target {
         return Buffer.from(")]}'\n" + sourceMap, 'utf8');
       });
 
+      let mapData;
       if (file.sourceMap) {
-        let mapData = null;
-
         // don't need to do this in devel mode
         if (minifyMode === 'production') {
           mapData = antiXSSIPrepend(JSON.stringify(file.sourceMap));
@@ -1849,6 +1848,11 @@ class ClientTarget extends Target {
       manifestItem.size = file.size();
       manifestItem.hash = file.hash();
       manifestItem.sri = file.sri();
+      // Native updaters verify the transferred bytes. A static asset's
+      // precomputed build hash includes compiler inputs and is not a byte digest.
+      if (this.arch === 'web.cordova' && !manifestItem.sri) {
+        manifestItem.sri = watch.sha512(file.contents());
+      }
 
       if (! isDynamic) {
         await writeFile(file, builder, {
@@ -1887,6 +1891,7 @@ class ClientTarget extends Target {
           type: "json",
           path: manifestItem.sourceMap,
           url: manifestItem.sourceMapUrl,
+          ...(this.arch === 'web.cordova' && { size: mapData.length, sri: watch.sha512(mapData) }),
           where: manifestItem.where,
           cacheable: manifestItem.cacheable,
           hash: manifestItem.hash,
@@ -3444,7 +3449,7 @@ async function bundle({
     var app = await compiler.compile(packageSource, {
       packageMap: projectContext.packageMap,
       isopackCache: projectContext.isopackCache,
-      includeCordovaUnibuild: projectContext.platformList.usesCordova()
+      includeCordovaUnibuild: webArchs.includes('web.cordova')
     });
 
     const mergeAppWatchSets = () => {

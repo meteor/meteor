@@ -44,7 +44,7 @@ async function compileApp(options) {
   await main.captureAndExit('=> Errors prevented the build:', async () => {
     await compileContext.prepareProjectForBuild();
   });
-  await buildmessage.capture({ title: 'updating the application' }, async () => {
+  await main.captureAndExit('=> Errors while adding the platform:', async () => {
     const packageSource = new PackageSource();
     packageSource.initFromAppDir(compileContext, [/~$/, /^\.#/, /^(\.meteor\/|\.git\/|Thumbs\.db|\.DS_Store\/?|Icon\r|ehthumbs\.db|\..*\.sw.|#.*#)$/]);
     await compiler.compile(packageSource, {

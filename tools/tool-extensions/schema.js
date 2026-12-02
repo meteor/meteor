@@ -63,6 +63,10 @@ function normalizePlatforms(platforms) {
     if (platform.hcpMode && !HCP_MODES.has(platform.hcpMode)) {
       throw schemaError(`unsupported hcp mode: ${platform.hcpMode}`);
     }
+    if (platform.nativeProjectMarker != null && (typeof platform.nativeProjectMarker !== 'string' ||
+        !/^[\w.-]+$/.test(platform.nativeProjectMarker) || /^\.\.?$/.test(platform.nativeProjectMarker))) {
+      throw schemaError(`platform ${platform.name} nativeProjectMarker must be a filename`);
+    }
 
     return {
       name: platform.name,
@@ -72,6 +76,7 @@ function normalizePlatforms(platforms) {
       aliases: [...(platform.aliases || [])],
       buildTargets: [...(platform.buildTargets || [])],
       nativeProjectDir: platform.nativeProjectDir || null,
+      ...(platform.nativeProjectMarker && { nativeProjectMarker: platform.nativeProjectMarker }),
       hcpMode: platform.hcpMode || 'none',
     };
   });
