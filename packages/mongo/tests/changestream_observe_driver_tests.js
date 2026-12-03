@@ -3848,6 +3848,44 @@ Tinytest.addAsync(
   }
 );
 
+Tinytest.addAsync('changestream - a write fence waits for the buffered deletes in the current reply', async test => {
+  const c = makeCollection();
+  const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
+  await c.rawCollection().insertMany(ids.map(_id => ({ _id })));
+  const removed = [];
+  const handle = await c.find({}).observeChanges({ added() {}, removed: id => removed.push(id) });
+  const driver = handle._multiplexer._observeDriver;
+  const stream = driver._sharedStream._changeStream;
+  const onChange = driver._onChange.bind(driver);
+  const pending = [];
+  let wait;
+  driver._onChange = change => {
+    onChange(change);
+    if (change.operationType !== 'delete') return;
+    const buffered = stream.cursor.bufferedCount();
+    if (!wait && buffered > 0) {
+      wait = driver._waitUntilCaughtUp({
+        _csTargetTsByCollection: { [fenceKey(c._name)]: change.clusterTime },
+      });
+    }
+    if (wait) pending.push({ buffered, parked: driver._catchingUpResolvers.length > 0 });
+  };
+  try {
+    await c.rawCollection().deleteMany({});
+    test.isTrue(await waitFor(() => removed.length === ids.length, 5000));
+    test.equal(removed.slice().sort(), ids);
+    test.isTrue(pending.length >= 2, 'at least two deletes arrived in the same reply');
+    const endOfReply = pending.findIndex(event => event.buffered === 0);
+    test.isTrue(endOfReply > 0);
+    test.isTrue(pending.slice(0, endOfReply).every(event => event.parked));
+    test.isFalse(pending[endOfReply]?.parked);
+  } finally {
+    delete driver._onChange;
+    await handle.stop();
+    await wait;
+  }
+});
+
 Tinytest.addAsync(
   'changestream- stop() releases a fence waiter parked in _waitUntilCaughtUp (#14452)',
   async function (test) {
