@@ -62,6 +62,9 @@ export class SharedChangeStream {
     // is pending), so this de-dupes the count; reset in _open for each fresh
     // cursor.
     this._failureCounted = false;
+    // Whether the event being dispatched leaves more events of its getMore
+    // reply behind (see hasUndeliveredChanges).
+    this._moreFetched = false;
   }
 
   get size() {
@@ -150,6 +153,7 @@ export class SharedChangeStream {
     this._changeStream = changeStream;
     // Fresh cursor: its failure (if any) has not been counted yet.
     this._failureCounted = false;
+    this._moreFetched = false;
 
     // _onChange drops every event while _historyLost is set, and a dropped
     // event never advances its drivers: a fence waiting on that write would
@@ -196,9 +200,30 @@ export class SharedChangeStream {
           return;
         }
         if (this._stopped || this._changeStream !== changeStream) return;
+        // Set before the dispatch and left until the next pull returns, so it
+        // also covers the event that is on its way from the driver's buffer.
+        this._moreFetched = (changeStream.cursor?.bufferedCount?.() ?? 0) > 0;
         dispatch(change);
       }
     })();
+  }
+
+  // Whether the event dispatched last left more events of its getMore reply
+  // behind in the driver, so more are about to be dispatched without another
+  // round trip. The pump records it at each dispatch: it describes that event,
+  // not the stream at the time of the call. MongoDB applies a multi-document
+  // delete in batches whose events share a clusterTime, and nothing in an
+  // event marks the last one; this is how a driver learns that the rest of
+  // such a batch is on its way (see
+  // ChangeStreamObserveDriver._setLastProcessedOperationTime).
+  //
+  // It cannot see past the reply: a batch whose events are split across two
+  // replies looks complete at the cut. A reply is cut at 16MB, at the getMore
+  // batch size (the node driver asks for 1000 events), and at 101 events for
+  // the first reply of a cursor that was just opened or resumed. Reads the node
+  // driver's internal cursor; false if that ever moves.
+  hasUndeliveredChanges() {
+    return this._moreFetched;
   }
 
   // The driver is done with this stream: a resume attempt failed, the error is

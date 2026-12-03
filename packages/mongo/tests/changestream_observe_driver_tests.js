@@ -4597,6 +4597,213 @@ Tinytest.addAsync(
   }
 );
 
+// Routes the pump through `gate(change)`, which stalls it on an event by
+// returning a promise. The event is already fetched by then, so the driver's
+// buffer is what the pump will read when it dispatches. The pump may still be
+// inside the original next() when this is installed; one event moves it onto
+// the gated one.
+const gatePump = async (test, c, stream, added, gate) => {
+  let pulls = 0;
+  const next = stream.next.bind(stream);
+  stream.next = async () => {
+    pulls++;
+    const change = await next();
+    await gate(change);
+    return change;
+  };
+  await c.insertAsync({ _id: 'moves-the-pump' });
+  test.isTrue(
+    await waitFor(() => pulls > 0 && added.includes('moves-the-pump'), 3000),
+    'the pump is pulling through the gated next()'
+  );
+};
+
+Tinytest.addAsync(
+  'changestream- a fenced multi-document delete is caught up only after its last event',
+  async function (test) {
+    const c = makeCollection();
+    const total = 6;
+    for (let i = 0; i < total - 1; i++) await c.insertAsync({ _id: `doc-${i}` });
+
+    const added = [];
+    const removed = [];
+    const handle = await c.find({}).observeChanges({
+      added: (id) => added.push(id),
+      removed: (id) => removed.push(id),
+    });
+    test.isTrue(isChangeStreamDriver(handle));
+    const driver = handle._multiplexer._observeDriver;
+    const stream = driver._sharedStream._changeStream;
+
+    // The first delete is held until the fence is waiting for it, so the
+    // outcome does not depend on which arrives first. The second is held until
+    // the test has looked at the fence with one of the six delivered.
+    let fenceIsWaiting;
+    const fenceWaiting = new Promise((resolve) => { fenceIsWaiting = resolve; });
+    let releaseRest;
+    const restReleased = new Promise((resolve) => { releaseRest = resolve; });
+    let deletesFetched = 0;
+    await gatePump(test, c, stream, added, async (change) => {
+      if (change.operationType !== 'delete') return;
+      deletesFetched++;
+      if (deletesFetched === 1) await fenceWaiting;
+      if (deletesFetched === 2) await restReleased;
+    });
+
+    // MongoDB applies the delete as one batch, so its events share the
+    // clusterTime the fence waits for. Count how many had been delivered when
+    // the wait was released.
+    let deletesSeen = 0;
+    let deletesAtRelease = null;
+    const onChange = driver._onChange.bind(driver);
+    driver._onChange = (change) => {
+      if (change.operationType === 'delete') deletesSeen++;
+      return onChange(change);
+    };
+    const setLastProcessed = driver._setLastProcessedOperationTime.bind(driver);
+    driver._setLastProcessedOperationTime = (ts) => {
+      const waiting = driver._catchingUpResolvers.length;
+      setLastProcessed(ts);
+      if (waiting > 0 && driver._catchingUpResolvers.length === 0 && deletesAtRelease === null) {
+        deletesAtRelease = deletesSeen;
+      }
+    };
+    const waitUntilCaughtUp = driver._waitUntilCaughtUp.bind(driver);
+    driver._waitUntilCaughtUp = (...args) => {
+      const wait = waitUntilCaughtUp(...args);
+      fenceIsWaiting();
+      return wait;
+    };
+
+    try {
+      // The fence firing is when a method's `updated` message is sent.
+      let fired = false;
+      const fenced = withFence(() => c.removeAsync({})).then(() => { fired = true; });
+
+      test.isTrue(
+        await waitFor(() => deletesFetched === 2 && removed.length === 1, 5000),
+        'the pump stalls with one of the six removals delivered'
+      );
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      test.isFalse(fired, 'the fence does not fire while the rest of the batch is undelivered');
+      test.equal(removed.length, 1);
+
+      releaseRest();
+      test.isTrue(await waitFor(() => fired, 5000), 'the fence fires once the batch is delivered');
+      if (fired) await fenced;
+      test.equal(removed.length, total, 'every removal reached the observer before the fence fired');
+      test.equal(deletesAtRelease, total, 'the wait was released by the last event of the batch, not the first');
+    } finally {
+      fenceIsWaiting();
+      releaseRest();
+      delete stream.next;
+      delete driver._onChange;
+      delete driver._setLastProcessedOperationTime;
+      delete driver._waitUntilCaughtUp;
+      handle.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream- _waitUntilCaughtUp waits when its ts was reached by an earlier event of an undelivered batch',
+  async function (test) {
+    const c = makeCollection();
+    const total = 6;
+    for (let i = 0; i < total - 1; i++) await c.insertAsync({ _id: `doc-${i}` });
+
+    const added = [];
+    const removed = [];
+    const handle = await c.find({}).observeChanges({
+      added: (id) => added.push(id),
+      removed: (id) => removed.push(id),
+    });
+    test.isTrue(isChangeStreamDriver(handle));
+    const driver = handle._multiplexer._observeDriver;
+    const shared = driver._sharedStream;
+    const stream = shared._changeStream;
+
+    let releaseRest;
+    const restReleased = new Promise((resolve) => { releaseRest = resolve; });
+    let deletesFetched = 0;
+    await gatePump(test, c, stream, added, async (change) => {
+      if (change.operationType === 'delete' && ++deletesFetched === 2) await restReleased;
+    });
+
+    try {
+      // The first event of the batch moves the processed time onto the batch's
+      // clusterTime before anyone waits for it: the fence of a write whose
+      // first event won the race against its method's return.
+      await c.rawCollection().deleteMany({});
+      test.isTrue(
+        await waitFor(() => deletesFetched === 2 && removed.length === 1, 5000),
+        'the pump stalls with one of the six removals delivered'
+      );
+      test.isTrue(shared.hasUndeliveredChanges(), 'the delivered event left more of its reply behind');
+
+      const fence = {
+        _csTargetTsByCollection: { [fenceKey(c._name)]: driver._lastProcessedOperationTime },
+      };
+      let caughtUp = false;
+      const wait = driver._waitUntilCaughtUp(fence).then(() => { caughtUp = true; });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      test.isFalse(caughtUp, 'reaching the ts is not caught up while the batch is undelivered');
+      test.equal(driver._catchingUpResolvers.length, 1, 'the waiter is parked');
+
+      releaseRest();
+      test.isTrue(await waitFor(() => caughtUp, 5000), 'the rest of the batch releases the waiter');
+      if (caughtUp) await wait;
+      test.isTrue(await waitFor(() => removed.length === total, 3000), 'every removal is delivered');
+    } finally {
+      releaseRest();
+      delete stream.next;
+      handle.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream- without the driver\'s buffered count a fenced multi-document delete still catches up',
+  async function (test) {
+    const c = makeCollection();
+    const total = 6;
+    for (let i = 0; i < total; i++) await c.insertAsync({ _id: `doc-${i}` });
+
+    const removed = [];
+    const handle = await c.find({}).observeChanges({
+      added: () => {},
+      removed: (id) => removed.push(id),
+    });
+    test.isTrue(isChangeStreamDriver(handle));
+    const shared = handle._multiplexer._observeDriver._sharedStream;
+    const cursor = shared._changeStream.cursor;
+    test.equal(typeof cursor?.bufferedCount, 'function', 'the node driver still exposes cursor.bufferedCount()');
+
+    // What a driver that moved or renamed this internal would look like.
+    let seenByPump = 0;
+    const onChange = shared._onChange.bind(shared);
+    shared._onChange = (...args) => {
+      seenByPump++;
+      return onChange(...args);
+    };
+    cursor.bufferedCount = undefined;
+
+    try {
+      let fired = false;
+      const fenced = withFence(() => c.removeAsync({})).then(() => { fired = true; });
+      test.isTrue(await waitFor(() => fired, 5000), 'the fence fires: nothing waits on a count that is not there');
+      if (fired) await fenced;
+      test.isTrue(await waitFor(() => removed.length === total, 3000), 'every removal is delivered');
+      test.isTrue(seenByPump >= total, 'the pump kept dispatching');
+      test.isFalse(shared.hasUndeliveredChanges(), 'and reports nothing buffered');
+    } finally {
+      delete cursor.bufferedCount;
+      delete shared._onChange;
+      handle.stop();
+    }
+  }
+);
+
 Tinytest.addAsync(
   'changestream- stop() releases a fence waiter parked in _waitUntilCaughtUp (#14452)',
   async function (test) {
