@@ -58,6 +58,7 @@ export class SharedChangeStream {
     // emits both 'error' and 'close' for one failure, so this de-dupes the count;
     // reset in _open for each fresh cursor.
     this._failureCounted = false;
+    this._moreFetched = false;
   }
 
   get size() {
@@ -150,6 +151,8 @@ export class SharedChangeStream {
 
     changeStream.on('change', Meteor.bindEnvironment((change) => {
       if (this._stopped || this._changeStream !== changeStream) return;
+      const cursor = changeStream.cursor;
+      this._moreFetched = typeof cursor?.bufferedCount === 'function' && cursor.bufferedCount() > 0;
       this._onChange(change);
     }));
 
@@ -194,6 +197,13 @@ export class SharedChangeStream {
         Meteor?.settings?.packages?.mongo?.changeStream?.delay?.close || 100
       ));
     }));
+  }
+
+  // Events in a single server reply can share a clusterTime. A fence at that
+  // time waits for the remaining buffered events. An adapter may hide the
+  // buffer, and the cursor cannot report events in a future reply.
+  hasUndeliveredChanges() {
+    return this._moreFetched;
   }
 
   _onChange(change) {
@@ -414,6 +424,7 @@ export class SharedChangeStream {
   async _closeStream() {
     const stream = this._changeStream;
     this._changeStream = null;
+    this._moreFetched = false;
     if (stream) {
       try {
         await stream.close();
