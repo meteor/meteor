@@ -3639,6 +3639,91 @@ Tinytest.addAsync(
 );
 
 Tinytest.addAsync(
+  'changestream - a stream that fails before its first event resumes from the driver\'s position',
+  async function (test) {
+    const c = makeCollection();
+    const added = [];
+    const handle = await c.find({}).observeChanges({ added: (id) => added.push(id) });
+    test.isTrue(isChangeStreamDriver(handle));
+    const shared = handle._multiplexer._observeDriver._sharedStream;
+    const stream = shared._changeStream;
+
+    // Hold the restart so a write can land while no cursor is open.
+    let restartsHeld = 0;
+    shared._scheduleRestart = () => { restartsHeld++; };
+    try {
+      test.isTrue(
+        await waitFor(() => !!stream.resumeToken, 5000),
+        'the driver caches a position before any event arrives'
+      );
+      test.equal(shared._resumeToken, null, 'no event has been delivered yet');
+
+      // Closing the cursor under the pump rejects its pending next().
+      await stream.close();
+      test.isTrue(await waitFor(() => restartsHeld === 1, 5000), 'the rejected next() schedules a restart');
+      test.isTrue(!!shared._resumeToken, 'the restart has a token although no event was delivered');
+      test.equal(shared._resumeToken, stream.resumeToken, 'it is the driver\'s cached position');
+      test.isFalse(shared._historyLost, 'no resync is needed');
+
+      // Without a token the reopen would start at "now" and, with no resync,
+      // lose this write for good.
+      await c.rawCollection().insertOne({ _id: 'written-while-down' });
+
+      delete shared._scheduleRestart;
+      shared._scheduleRestart(0);
+      test.isTrue(
+        await waitFor(() => added.includes('written-while-down'), 5000),
+        'the write made while the stream was down is replayed'
+      );
+    } finally {
+      delete shared._scheduleRestart;
+      handle.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - a cursor the server ends (collection dropped) is reported as a close and restarted',
+  async function (test) {
+    const c = makeCollection();
+    await c.insertAsync({ _id: 'before-drop' });
+    const added = [];
+    const handle = await c.find({}).observeChanges({ added: (id) => added.push(id) });
+    test.isTrue(isChangeStreamDriver(handle));
+    const shared = handle._multiplexer._observeDriver._sharedStream;
+    const stream = shared._changeStream;
+
+    const errors = [];
+    const onStreamError = shared._onStreamError.bind(shared);
+    shared._onStreamError = (changeStream, error) => {
+      errors.push(error);
+      return onStreamError(changeStream, error);
+    };
+    try {
+      // The drop invalidates the stream: the server ends the cursor and the
+      // pump's next() rejects, with no stubbed failure involved.
+      await c.rawCollection().drop();
+      test.isTrue(await waitFor(() => errors.length === 1, 5000), 'next() rejects once the cursor has ended');
+      test.isTrue(
+        shared._isStreamClosedError(errors[0]),
+        'the rejection is treated as a close, so changeStream.delay.close applies'
+      );
+      test.isFalse(shared._historyLost, 'a close keeps the token: no resync');
+
+      test.isTrue(
+        await waitFor(() => !!shared._changeStream && shared._changeStream !== stream, 5000),
+        'the stream is reopened'
+      );
+      await c.insertAsync({ _id: 'after-drop' });
+      test.isTrue(await waitFor(() => added.includes('after-drop'), 5000), 'events flow after the restart');
+    } finally {
+      delete shared._onStreamError;
+      handle.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
   'changestream - a live event applied during a resync is recorded so the resync leaves that id alone (#14604)',
   async function (test) {
     const c = makeCollection();
