@@ -3724,6 +3724,65 @@ Tinytest.addAsync(
 );
 
 Tinytest.addAsync(
+  'changestream - a resume the server rejects reaches the failure handler through the pump and resyncs',
+  async function (test) {
+    const c = makeCollection();
+    const added = [];
+    const handle = await c.find({}).observeChanges({ added: (id) => added.push(id) });
+    test.isTrue(isChangeStreamDriver(handle));
+    const shared = handle._multiplexer._observeDriver._sharedStream;
+
+    // Record only failures of the live cursor: closing a superseded one also
+    // rejects its next(), and _onStreamError ignores that.
+    const errors = [];
+    const onStreamError = shared._onStreamError.bind(shared);
+    shared._onStreamError = (changeStream, error) => {
+      if (shared._changeStream === changeStream) errors.push(error);
+      return onStreamError(changeStream, error);
+    };
+    let resyncs = 0;
+    const resyncDrivers = shared._resyncDrivers.bind(shared);
+    shared._resyncDrivers = async (...args) => {
+      resyncs++;
+      return resyncDrivers(...args);
+    };
+
+    try {
+      await c.insertAsync({ _id: 'first' });
+      test.isTrue(await waitFor(() => !!shared._resumeToken, 3000), 'the first event leaves a token');
+
+      // A token the server cannot resume from: a real one with its timestamp
+      // (the eight hex digits after the type byte) moved back to before the
+      // oplog begins.
+      const token = shared._resumeToken._data;
+      shared._resumeToken = { _data: token.slice(0, 2) + '00000001' + token.slice(10) };
+
+      // Nothing is stubbed from here on: the server fails the reopened
+      // cursor, the pump's next() rejects, and the handler must take over.
+      await shared._restart();
+      test.isTrue(await waitFor(() => errors.length === 1, 5000), 'the pump hands over the server\'s rejection');
+      test.equal(errors[0]?.name, 'MongoServerError', 'it is the server\'s own error');
+      test.isTrue(shared._isNonResumableError(errors[0]), 'which is not resumable');
+
+      test.isTrue(
+        await waitFor(() => resyncs === 1 && !shared._restarting, 5000),
+        'the stream reopens from a fresh time and resyncs'
+      );
+      test.equal(shared._historyLost, false, 'the resync is done');
+
+      await c.insertAsync({ _id: 'after-recovery' });
+      test.isTrue(await waitFor(() => added.includes('after-recovery'), 5000), 'events flow after the recovery');
+      test.equal(errors.length, 1, 'the reopened cursor does not fail again');
+      test.equal(resyncs, 1, 'one resync was enough');
+    } finally {
+      delete shared._onStreamError;
+      delete shared._resyncDrivers;
+      handle.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
   'changestream - a live event applied during a resync is recorded so the resync leaves that id alone (#14604)',
   async function (test) {
     const c = makeCollection();
