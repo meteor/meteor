@@ -9,7 +9,7 @@ Describes the high-level features and actions for the Meteor project in the near
 
 ## Introduction
 
-**Last updated: November 26, 2026.**
+**Last updated: December 3, 2026.**
 
 The description of many items includes sentences and ideas from Meteor community members.
 
@@ -31,9 +31,15 @@ Sponsorship funds go back into the community through the [Meteor Contributor Spo
 
 ## Current projects
 
-Our immediate focus is stabilizing recent releases and addressing security reports, alongside work on Capacitor, Blaze, and email-based two-factor authentication.
+Current work is split between projects led by the Meteor Software team, through the [Technical Steering Committee (TSC)](/community/contributors#technical-steering-committee-tsc), and initiatives led by the community. [GOVERNANCE.md](https://github.com/meteor/meteor/blob/devel/GOVERNANCE.md) describes both roles. These projects will also inform the 2027 roadmap.
 
-### Release stabilization
+Beyond these, each release includes runtime and dependency updates, security and reliability fixes, Meteor core code quality improvements, documentation, and community contributions. Release scope is tracked in the [milestones](https://github.com/meteor/meteor/milestones); work in progress is subject to review and validation before inclusion.
+
+### Meteor Software team (TSC)
+
+Our immediate focus is stabilizing recent releases and addressing security reports. The next projects, planned for Q1 2027, are multi-platform support with CapacitorJS and testing infrastructure.
+
+#### Release stabilization
 
 > Resolve regressions reported against Meteor 3.6 and earlier affected releases, and turn application feedback into validated patch releases.
 
@@ -43,7 +49,7 @@ Our immediate focus is stabilizing recent releases and addressing security repor
 
 🔗 [Meteor 3.6.2 stabilization milestone](https://github.com/meteor/meteor/milestone/135)
 
-### Security follow-up
+#### Security follow-up
 
 > Investigate current security reports and dependency advisories, validate fixes, and coordinate updates for affected releases.
 
@@ -51,7 +57,7 @@ Our immediate focus is stabilizing recent releases and addressing security repor
 
 **Goal:** Address newly reported vulnerabilities and remaining hardening work, verify compatibility and upgrade behavior, and prepare the necessary security backports for affected earlier release lines. Security fixes may ship alongside the stabilization work above or in separate security releases, depending on urgency and readiness. Published fixes are recorded in the delivered security project below.
 
-### Native stack (CapacitorJS)
+#### Multi-platform (CapacitorJS)
 
 > Provide a modern way to build Android and iOS applications with CapacitorJS, keeping Meteor's build pipeline, familiar CLI workflow, and Hot Code Push while using Capacitor's native projects and plugin ecosystem.
 
@@ -59,13 +65,33 @@ Our immediate focus is stabilizing recent releases and addressing security repor
 
 🔗 [CapacitorJS is coming to Meteor as its modern native stack](https://forums.meteor.com/t/capacitorjs-is-coming-to-meteor-as-its-modern-native-stack/64722)
 
+**Target:** Next project, Q1 2027.
+
 **Status:** Experimental integration available from a source checkout ([PR](https://github.com/meteor/meteor/pull/14633)). The implementation includes Capacitor 8, native plugins, bundled and live-reload modes, Hot Code Push, production builds, a Cordova migration guide, and [companion examples](https://github.com/meteor/examples/pull/47).
 
 **Goal:** Prepare an initial opt-in beta and gather real application and Cordova migration feedback. Broader Android and iOS validation, review, and adoption feedback will guide the path to a stable release.
 
 The integration introduces reusable tool-extension APIs so native targets can evolve through packages. Cordova remains supported while Capacitor is developed.
 
-### Blaze 3.1
+#### Testing infrastructure
+
+> Provide a modern workflow for unit, component, browser, end-to-end, and real Meteor runtime tests in Meteor applications and packages.
+
+**Feedback and discussion**
+
+🔗 [Meteor + Rstest: a natural modern testing integration for Meteor-Rspack apps](https://forums.meteor.com/t/meteor-rstest-a-natural-modern-testing-integration-for-meteor-rspack-apps/64744)
+
+**Target:** Next project, Q1 2027.
+
+**Status:** An experimental Rstest integration ([PR](https://github.com/meteor/meteor/pull/14804)) implements application and Atmosphere package testing, snapshots, coverage, watch mode, and isolated runtime workers.
+
+**Goal:** Complete review and compatibility validation, then publish the integration ahead of broader adoption.
+
+### Community initiatives
+
+Led by [Core Maintainers](/community/contributors#core-maintainers) and community contributors, with review and release support from the TSC. These initiatives have no fixed deadline: each one ships when it is reviewed and ready.
+
+#### Blaze 3.1
 
 > Modernize Blaze with an optional jQuery dependency, native DOM event handling, and improvements to async helpers, reactive updates, and error reporting. Preserve a compatibility path for applications using jQuery.
 
@@ -73,25 +99,21 @@ The integration introduces reusable tool-extension APIs so native targets can ev
 
 **Goal:** Consolidate the beta through application feedback, validate the native and jQuery backends with Meteor, finish the documentation rollout, and prepare RC and stable releases.
 
-### Email codes for two-factor authentication
+#### Email codes for two-factor authentication
 
 > Give apps using `accounts-2fa` the option to send a sign-in code by email for users who cannot use an authenticator app.
 
 **Status:** A [community PR](https://github.com/meteor/meteor/pull/14819) implements email codes alongside the existing authenticator flow.
 
-**Goal:** Review and test both sign-in flows and ship the email option in Meteor 3.7.
+**Goal:** Review and test both sign-in flows and ship the email option, with Meteor 3.7 as the current target.
 
-## Next priorities
+#### OpenTelemetry & Observability support
 
-For Meteor 3.8, we plan to ship Rstest for Meteor apps and packages and the first phase of OpenTelemetry support. These projects and the work above will also inform the 2027 roadmap.
+> Build on the [`instrumentation` package](/packages/instrumentation) delivered in Meteor 3.6 to provide OpenTelemetry support.
 
-* Rstest for Meteor applications and packages ([PR](https://github.com/meteor/meteor/pull/14804))
-> Provide a modern workflow for unit, component, browser, end-to-end, and real Meteor runtime tests. An experimental Rstest integration already implements application and Atmosphere package testing, snapshots, coverage, watch mode, and isolated runtime workers. Further review, compatibility validation, and publication remain ahead of broader adoption. 🔗 [Discussion](https://forums.meteor.com/t/meteor-rstest-a-natural-modern-testing-integration-for-meteor-rspack-apps/64744)
+**Status:** A [PR](https://github.com/meteor/meteor/pull/14086) adds server-side tracing and metrics for methods, publications, and DDP connections.
 
-* OpenTelemetry & Observability support ([PR](https://github.com/meteor/meteor/pull/14086))
-> Build on the [`instrumentation` package](/packages/instrumentation) delivered in Meteor 3.6 to provide OpenTelemetry support. The goal for 3.8 is to validate the exporter and ship server-side tracing and metrics for methods, publications, and DDP connections. Logging and instrumentation for HTTP and MongoDB are planned for a later release.
-
-Beyond these, each release includes runtime and dependency updates, security and reliability fixes, Meteor core code quality improvements, documentation, and community contributions. Release scope is tracked in the [milestones](https://github.com/meteor/meteor/milestones); work in progress is subject to review and validation before inclusion.
+**Goal:** Validate the exporter and ship this first phase, with Meteor 3.8 as the current target. Logging and instrumentation for HTTP and MongoDB are planned for a later release.
 
 ## 🤝 Help with an upcoming release
 
@@ -99,7 +121,7 @@ Beyond these, each release includes runtime and dependency updates, security and
 
 <!-- @include: ../../../README.md#release-collaboration -->
 
-[roadmap-priorities]: #next-priorities
+[roadmap-priorities]: #current-projects
 
 </div>
 
