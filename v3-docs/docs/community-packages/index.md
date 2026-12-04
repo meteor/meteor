@@ -48,6 +48,10 @@ Please bear in mind if you are adding a package to this list, try providing as m
 
 - [`dupontbertrand:mail-preview`](./mail-preview.md), Zero-config dev-mode mail preview UI — view captured emails at `/__meteor_mail__/`
 
+#### Authentication
+
+- [`wildhart:dynamic-import-auth`](./dynamic-import-auth.md), Require a valid login before Meteor serves lazy client code
+
 #### Utilities
 
 - [`jam:offline`](./offline.md), An easy way to give your Meteor app offline capabilities and make it feel instant
