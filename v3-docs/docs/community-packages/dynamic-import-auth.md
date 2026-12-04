@@ -14,7 +14,15 @@ Use Meteor 3.5 or later and serve the app and its chunks from the same origin. T
 meteor add accounts-express wildhart:dynamic-import-auth
 ```
 
-Add these settings and run or deploy the app with them:
+Enable the cookie endpoints in your server entry point:
+
+```js
+import { Accounts } from 'meteor/accounts-base';
+
+Accounts.config({ useHttpOnlyCookies: true });
+```
+
+Enable the browser side of the cookie flow in your settings file and run or deploy the app with those settings:
 
 ```json
 {
