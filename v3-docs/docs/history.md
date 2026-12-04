@@ -493,6 +493,68 @@ Meteor's continued development is supported by our sponsors. Thank you:
 Support Meteor through the [Meteor Sponsorship Program](https://www.meteor.com/sponsorship).
 
 ✨✨✨
+## v3.5.6, 2026-12-04
+
+### Highlights
+
+- Prevent malformed WebSocket connection requests from taking down the SockJS server.
+- Protect access to server-only dynamic imports with a cryptographically generated key.
+- Keep the server running and log the error when an async callback passed to `Meteor.setTimeout`, `Meteor.setInterval`, or `Meteor.defer` throws. [PR#14834](https://github.com/meteor/meteor/pull/14834)
+- Fix a MongoDB oplog observer deadlock that could leave clients waiting indefinitely for a method to finish and stop later subscription updates. [PR#14899](https://github.com/meteor/meteor/pull/14899)
+- Update the WebSocket dependencies used by DDP servers, Node.js DDP clients, and the Meteor CLI’s hot module replacement server. [PR#15060](https://github.com/meteor/meteor/pull/15060) · [PR#15059](https://github.com/meteor/meteor/pull/15059)
+- Update the `cross-spawn` dependency used when installing `accounts-password` on Windows. [PR#15060](https://github.com/meteor/meteor/pull/15060)
+- Restore discovery of nested packages such as Blaze when running Meteor from a source checkout on Windows.
+
+#### Breaking Changes
+
+N/A
+
+#### Internal API changes
+
+N/A
+
+#### Migration Steps
+
+```bash
+meteor update --release 3.5.6
+```
+
+#### Bumped Meteor Packages
+
+- accounts-password@3.3.1_3
+- ddp-server@3.5.2
+- dynamic-import@0.8.0_2
+- meteor@2.3.1_1
+- meteor-tool@3.5.6
+- mongo@2.5.3
+- socket-stream-client@0.7.1_1
+
+#### Bumped NPM Packages
+
+- cross-spawn@7.1.2 (accounts-password)
+- websocket-driver@0.8.3
+- ws@7.5.14 (Meteor CLI)
+
+#### Special thanks to
+
+✨✨✨
+
+- [@Grubba27](https://github.com/Grubba27)
+- [@taekop](https://github.com/taekop)
+- [@morehek](https://github.com/morehek)
+- [@senad-zaimovic](https://github.com/senad-zaimovic)
+- [@perbergland](https://github.com/perbergland)
+- [@nachocodoner](https://github.com/nachocodoner)
+- [@dupontbertrand](https://github.com/dupontbertrand)
+- [@MaxTwentythree](https://github.com/MaxTwentythree)
+- [@TimHeckel](https://github.com/TimHeckel)
+- [@aarongainz](https://github.com/aarongainz)
+- [@niko-azumuta](https://github.com/niko-azumuta)
+- [@bmartin1134](https://github.com/bmartin1134)
+- [@TylerThompson](https://github.com/TylerThompson)
+- [@italojs](https://github.com/italojs)
+
+✨✨✨
 ## v3.5.5, 2026-11-12
 
 ### Highlights
@@ -1134,6 +1196,64 @@ N/A
 - [@OleksandrChekhovskyi](https://github.com/OleksandrChekhovskyi)
 - [@StorytellerCZ](https://github.com/StorytellerCZ)
 - [@vlasky](https://github.com/vlasky)
+
+✨✨✨
+## v3.4.5, 2026-12-04
+
+### Highlights
+
+- Prevent malformed WebSocket connection requests from taking down the SockJS server.
+- Protect access to server-only dynamic imports with a cryptographically generated key.
+- Keep the server running and log the error when an async callback passed to `Meteor.setTimeout`, `Meteor.setInterval`, or `Meteor.defer` throws. [PR#14834](https://github.com/meteor/meteor/pull/14834)
+- Fix a MongoDB oplog observer deadlock that could leave clients waiting indefinitely for a method to finish and stop later subscription updates. [PR#14899](https://github.com/meteor/meteor/pull/14899)
+- Update the WebSocket dependencies used by DDP servers, Node.js DDP clients, and the Meteor CLI’s hot module replacement server. [PR#15060](https://github.com/meteor/meteor/pull/15060) · [PR#15059](https://github.com/meteor/meteor/pull/15059)
+
+#### Breaking Changes
+
+N/A
+
+#### Internal API changes
+
+N/A
+
+#### Migration Steps
+
+```bash
+meteor update --release 3.4.5
+```
+
+#### Bumped Meteor Packages
+
+- ddp-server@3.2.4
+- dynamic-import@0.8.0_1
+- meteor@2.3.0_1
+- meteor-tool@3.4.5
+- mongo@2.3.3
+- socket-stream-client@0.6.2
+
+#### Bumped NPM Packages
+
+- websocket-driver@0.8.3
+- ws@7.5.14 (Meteor CLI)
+
+#### Special thanks to
+
+✨✨✨
+
+- [@Grubba27](https://github.com/Grubba27)
+- [@taekop](https://github.com/taekop)
+- [@morehek](https://github.com/morehek)
+- [@senad-zaimovic](https://github.com/senad-zaimovic)
+- [@perbergland](https://github.com/perbergland)
+- [@nachocodoner](https://github.com/nachocodoner)
+- [@dupontbertrand](https://github.com/dupontbertrand)
+- [@MaxTwentythree](https://github.com/MaxTwentythree)
+- [@TimHeckel](https://github.com/TimHeckel)
+- [@aarongainz](https://github.com/aarongainz)
+- [@niko-azumuta](https://github.com/niko-azumuta)
+- [@bmartin1134](https://github.com/bmartin1134)
+- [@TylerThompson](https://github.com/TylerThompson)
+- [@italojs](https://github.com/italojs)
 
 ✨✨✨
 ## v3.4.4, 2026-11-12
