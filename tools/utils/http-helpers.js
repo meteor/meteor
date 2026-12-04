@@ -19,6 +19,10 @@ import { Writable } from "stream";
 class ConcatStream extends Writable {
   constructor() {
     super();
+    this.reset();
+  }
+
+  reset() {
     this.chunks = [];
     this.size = 0;
   }
@@ -446,42 +450,50 @@ Object.assign(exports, {
     const masterProgress = options.progress;
     const outputStream = new ConcatStream();
 
-    function attempt(triesRemaining = maxAttempts, startAt = 0) {
+    async function attempt(triesRemaining = maxAttempts, startAt = 0) {
+      const requestOptions = { outputStream, ...options };
       if (startAt > 0) {
-        options.headers = {
+        requestOptions.headers = {
           ...options.headers,
           Range: `bytes=${startAt}-`
+        };
+        const { onRequest } = options;
+        requestOptions.onRequest = req => {
+          req.once('response', response => {
+            // A server can ignore Range and send the whole file. Drop the
+            // previous prefix before any bytes of that response are piped.
+            if (response.statusCode === 200) {
+              outputStream.reset();
+            }
+          });
+          if (_.isFunction(onRequest)) onRequest(req);
         };
       }
 
       if (masterProgress &&
           masterProgress.addChildTask) {
-        options.progress = masterProgress.addChildTask({
+        requestOptions.progress = masterProgress.addChildTask({
           title: masterProgress.title
         });
       }
 
       try {
-        return Promise.resolve(httpHelpers.request({
-          outputStream,
-          ...options,
-        }));
+        return await httpHelpers.request(requestOptions);
 
       } catch (e) {
         const size = outputStream.size;
-        const useTry = size === startAt;
-        const change = size - startAt;
+        const madeProgress = size > startAt;
 
-        if (!useTry || triesRemaining > 0) {
-          if (useTry) {
-            Console.debug(`Request failed, ${triesRemaining - 1} attempts left`);
+        if (madeProgress || triesRemaining > 0) {
+          if (madeProgress) {
+            Console.debug(`Request failed after ${size - startAt} bytes, retrying`);
           } else {
-            Console.debug(`Request failed after ${change} bytes, retrying`);
+            Console.debug(`Request failed, ${triesRemaining - 1} attempts left`);
           }
 
           return new Promise(
             resolve => setTimeout(resolve, retryDelaySecs * 1000)
-          ).then(() => attempt(triesRemaining - (useTry ? 1 : 0), size));
+          ).then(() => attempt(madeProgress ? triesRemaining : triesRemaining - 1, size));
         }
 
         Console.debug(`Request failed ${maxAttempts} times: failing`);
