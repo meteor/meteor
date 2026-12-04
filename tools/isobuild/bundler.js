@@ -150,6 +150,11 @@
 
 var assert = require('assert');
 var _ = require('underscore');
+import {
+  parse as parseJavaScript,
+  tokenizer as tokenizeJavaScript,
+  tokTypes as tokenTypes,
+} from 'acorn';
 
 var compiler = require('./compiler.js');
 var PackageSource = require('./package-source.js');
@@ -1782,14 +1787,15 @@ class ClientTarget extends Target {
         replaceable: file.replaceable
       };
 
-      // writeFile() (below) strips //# sourceMappingURL / //# sourceURL
-      // comments from non-asset client files before writing them. Apply that
-      // strip before reading size/hash/sri so the manifest describes the bytes
-      // actually written and served (#10710).
+      // Strip old source map comments before reading size/hash/sri so the
+      // manifest describes the bytes actually written and served (#10710).
       if (type !== 'asset') {
         const original = file.contents();
-        const stripped = removeSourceMappingURLs(original);
-        if (stripped !== original && ! stripped.equals(original)) {
+        const stripped = removeSourceMappingURLs(original, {
+          isCss: type === 'css',
+          isDynamic,
+        });
+        if (stripped !== original) {
           file.setContents(stripped);
         }
       }
@@ -1846,9 +1852,7 @@ class ClientTarget extends Target {
       manifestItem.sri = file.sri();
 
       if (! isDynamic) {
-        await writeFile(file, builder, {
-          leaveSourceMapUrls: type === 'asset'
-        });
+        await writeFile(file, builder);
         manifest.push(manifestItem);
         return;
       }
@@ -1872,11 +1876,7 @@ class ClientTarget extends Target {
         // source maps can be very large), but rather include a normal URL
         // referring to the source map (as a comment), so that it can be
         // loaded from the web server when needed.
-        // The source map URL was added before the manifest fields were
-        // computed, so preserve those exact bytes when writing the file.
-        await writeFile(file, builder, {
-          leaveSourceMapUrls: true,
-        });
+        await writeFile(file, builder);
 
         manifest.push({
           type: "json",
@@ -2527,9 +2527,9 @@ class JsImage {
         delete loadItem.node_modules;
       }
 
-      // Will be initialized with a Buffer version of item.source, with
-      // //# sourceMappingURL comments appropriately removed/appended.
-      let sourceBuffer;
+      let sourceBuffer = removeSourceMappingURLs(item.source, {
+        isDynamic: item.targetPath.startsWith("dynamic/"),
+      });
 
       if (item.sourceMap) {
         const sourceMapBuffer =
@@ -2544,10 +2544,8 @@ class JsImage {
             "data:application/json;charset=utf8;base64," +
             sourceMapBuffer.toString("base64");
 
-        // Remove any existing sourceMappingURL line. (eg, if roundtripping
-        // through JsImage.readFromDisk, don't end up with two!)
         sourceBuffer = addSourceMappingURL(
-            item.source,
+            sourceBuffer,
             sourceMappingURL,
             item.targetPath,
         );
@@ -2555,11 +2553,6 @@ class JsImage {
         if (item.sourceMapRoot) {
           loadItem.sourceMapRoot = item.sourceMapRoot;
         }
-      } else {
-        // If we do not have an item.sourceMap, then we still want to
-        // remove any existing //# sourceMappingURL comments.
-        // https://github.com/meteor/meteor/issues/9894
-        sourceBuffer = removeSourceMappingURLs(item.source);
       }
 
       loadItem.path = await builder.writeToGeneratedFilename(
@@ -2949,7 +2942,7 @@ class ServerTarget extends JsImageTarget {
   ServerTarget.prototype[method] = Profile(`ServerTarget#${method}`, ServerTarget.prototype[method]);
 });
 
-var writeFile = Profile("bundler writeFile", async function (file, builder, options) {
+var writeFile = Profile("bundler writeFile", async function (file, builder) {
   if (! file.targetPath) {
     throw new Error("No targetPath?");
   }
@@ -2959,56 +2952,124 @@ var writeFile = Profile("bundler writeFile", async function (file, builder, opti
   // (rather than just serving all of the files in a certain
   // directories)
 
-  let data = file.contents();
   const hash = await file.hash();
 
   if (builder.usePreviousWrite(file.targetPath, hash)) {
     return;
   }
 
-  if (options && options.sourceMapUrl) {
-    const url = (process.env.ROOT_URL || "") + options.sourceMapUrl;
-    data = addSourceMappingURL(data, url);
-  } else if (!options || !options.leaveSourceMapUrls) {
-    // If we do not have an options.sourceMapUrl to append, then we still
-    // want to remove any existing //# sourceMappingURL comments.
-    // https://github.com/meteor/meteor/issues/9894
-    data = removeSourceMappingURLs(data);
-  }
-
-  await builder.write(file.targetPath, { data, hash });
+  await builder.write(file.targetPath, { data: file.contents(), hash });
 });
 
-// Takes a Buffer or string and returns a Buffer. If it looks like there
-// are no //# sourceMappingURL comments to remove, an attempt is made to
-// return the provided buffer without modification.
-function removeSourceMappingURLs(data) {
-  if (Buffer.isBuffer(data)) {
-    // Unfortunately there is no way to search a Buffer using a RegExp, so
-    // there's a chance of false positives here, which could lead to
-    // unnecessarily stringifying and re-Buffer.from-ing the data, though
-    // that should not cause any logical problems.
-    if (! data.includes("//# source", 0, "utf8")) {
-      return data;
-    }
-    data = data.toString("utf8");
+const sourceMapCommentLine = /\n\/\/# source(?:Mapping)?URL=[^\n]+/g;
+const sourceMapDirectiveComment = /^# source(?:Mapping)?URL=./;
+
+// Exported so that bundler tests can cover the cleanup in isolation.
+export function removeSourceMappingURLs(
+  data,
+  { isCss = false, isDynamic = false } = {},
+) {
+  const buffer = Buffer.isBuffer(data) ? data : Buffer.from(data, "utf8");
+  if (! buffer.includes("//# source", 0, "utf8")) {
+    return buffer;
   }
 
-  // Remove any/all existing //# sourceMappingURL comments using
-  // String#replace (since unfortunately there is no Buffer#replace).
-  data = data.replace(/\n\/\/# source(?:Mapping)?URL=[^\n]+/g, "\n");
+  const source = typeof data === "string" ? data : buffer.toString("utf8");
+  if (source.search(sourceMapCommentLine) < 0) {
+    return buffer;
+  }
 
-  // Always return a Buffer.
-  return Buffer.from(data, "utf8");
+  if (isCss) {
+    return Buffer.from(source.replace(sourceMapCommentLine, "\n"), "utf8");
+  }
+
+  const ranges = findSourceMapDirectiveRanges(source, isDynamic);
+  if (ranges.length === 0) {
+    return buffer;
+  }
+
+  const parts = [];
+  let endOfLastComment = 0;
+  ranges.forEach(function ([start, end]) {
+    parts.push(source.slice(endOfLastComment, start));
+    endOfLastComment = end;
+  });
+  parts.push(source.slice(endOfLastComment));
+
+  return Buffer.from(parts.join(""), "utf8");
+}
+
+// Returns the [start, end] ranges of actual source URL directive comments.
+// A minifier can turn an escaped newline into a literal newline inside a
+// template, which makes directive-looking text part of the template contents
+// rather than a comment, so ranges reported by a parser are used instead of a
+// regular expression.
+function findSourceMapDirectiveRanges(source, isDynamic) {
+  // Dynamic modules are emitted as function expressions, not programs.
+  const prefix = isDynamic ? "!" : "";
+  const text = prefix + source;
+
+  let comments = [];
+
+  const options = {
+    ecmaVersion: "latest",
+    allowImportExportEverywhere: true,
+    allowReturnOutsideFunction: true,
+    onComment(block, commentText, start, end) {
+      if (! block) {
+        comments.push({
+          start: start - prefix.length,
+          end: end - prefix.length,
+          text: commentText,
+        });
+      }
+    },
+  };
+
+  const attempts = [
+    // Parse as a plain script first: `await` is a valid identifier in bare
+    // client scripts and must not be read as a top-level await expression.
+    () => parseJavaScript(text, options),
+    // The linker can emit top-level await when the client supports it.
+    () => parseJavaScript(text, { ...options, allowAwaitOutsideFunction: true }),
+    // Syntax newer than this parser version supports (for example `using`
+    // declarations) can still be tokenized, and tokenizing reports comments
+    // without enforcing statement grammar.
+    () => {
+      const tokenizer = tokenizeJavaScript(text, options);
+      while (tokenizer.getToken().type !== tokenTypes.eof) {
+        // Draining the tokenizer is what reports the comments.
+      }
+    },
+  ];
+
+  for (const attempt of attempts) {
+    comments = [];
+    try {
+      attempt();
+    } catch (error) {
+      continue;
+    }
+
+    return comments
+      .filter(function ({ start, text }) {
+        return source[start - 1] === "\n" &&
+          sourceMapDirectiveComment.test(text);
+      })
+      .map(function ({ start, end }) {
+        return [start, end];
+      });
+  }
+
+  // Rather than risk corrupting a bundle we cannot tokenize, keep the source
+  // untouched. The stale comments are harmless compared to a syntax error.
+  return [];
 }
 
 const newLineBuffer = Buffer.from("\n", "utf8");
 
-// The data argument may be either a Buffer or a string, but this function
-// always returns a Buffer.
 function addSourceMappingURL(data, url, targetPath) {
-  // An array of Buffer objects, even when data is a string.
-  const parts = [removeSourceMappingURLs(data)];
+  const parts = [data];
 
   if (targetPath) {
     // If a targetPath was provided, use it to add a sourceURL comment to
