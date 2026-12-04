@@ -57,19 +57,82 @@ export function createProxyAddressTracker() {
 
 /**
  * Configuration via Meteor.settings:
- *   { "packages": { "ddp-server": { "transport": "uws", "uws": { "port": 5001, "host": "127.0.0.1", "payloadLength": 48, "timeout": 45 } } } }
+ *   { "packages": { "ddp-server": { "transport": "uws", "uws": { "port": 5001, "host": "127.0.0.1", "payloadLength": 48, "headerSize": 16, "timeout": 45 } } } }
+ *
+ * `headerSize` is in KiB, matching `payloadLength`. It controls the
+ * maximum combined size of the HTTP request line and headers during the
+ * WebSocket handshake (distinct from `payloadLength`, which limits each
+ * DDP message once the connection is already open).
  */
+
+// uWebSockets.js has no JS-level option for the handshake's header size
+// limit. The native uWS core reads it once, from the
+// UWS_HTTP_MAX_HEADERS_SIZE environment variable, the moment its native
+// addon is first loaded in this process (uNetworking/uWebSockets's
+// HttpParser.h: `MAX_FALLBACK_SIZE`). That means this env var MUST be set
+// before the first `Npm.require('uWebSockets.js')` anywhere in the
+// process — setting it later, or setting Meteor.settings after the addon
+// has loaded, has no effect, because the native static initializer
+// already read whatever value existed at that moment.
+//
+// uWS's compiled-in default is 4KiB (4096 bytes), well below what
+// Meteor's previous (pre-uWS) transport allowed (16KiB), which is why a
+// normal-sized session cookie or auth header can silently 431 and
+// disconnect after upgrading. We restore that 16KiB default here, while
+// still letting an operator override it via Meteor.settings.
+//
+// This is pulled out into its own pure function (no Npm.require, no
+// process.env mutation, no server startup) specifically so it can be
+// unit tested in isolation: once the native uWS addon is loaded once in
+// a process, the env var it read is latched for that process's lifetime,
+// so any test exercising the *actual* native behavior needs a separate
+// child process. The settings-resolution logic itself has no such
+// constraint, and testing it here doesn't need one either.
+export function resolveUwsHeaderSizeEnv(settings, currentEnvValue) {
+  const uwsHeaderSizeKiB = Number(settings.headerSize) || 16;
+
+  if (currentEnvValue === undefined) {
+    return { value: String(uwsHeaderSizeKiB * 1024), warning: null };
+  }
+
+  if (settings.headerSize !== undefined) {
+    return {
+      value: currentEnvValue,
+      warning:
+        'ddp-server: Meteor.settings.packages["ddp-server"].uws.headerSize ' +
+        'was ignored because UWS_HTTP_MAX_HEADERS_SIZE was already set in ' +
+        'the environment before Meteor started. Remove the environment ' +
+        'variable if you want this setting to take effect, or adjust the ' +
+        'environment variable directly instead.',
+    };
+  }
+
+  return { value: currentEnvValue, warning: null };
+}
+
 export function createUwsTransport() {
   return {
     name: 'uws',
     setup(httpServer, pathPrefix, options) {
       const emitter = new EventEmitter();
-      const uws = Npm.require('uWebSockets.js');
 
       const settings = Meteor.settings?.packages?.['ddp-server']?.uws || {};
       const uwsPort = Number(settings.port) || 5001;
       const uwsPayloadLength = Number(settings.payloadLength) || DEFAULT_PAYLOAD_LENGTH_KIB;
       const uwsSocketTimeout = Number(settings.timeout) || 45;
+
+      const { value: resolvedHeaderSizeEnv, warning } = resolveUwsHeaderSizeEnv(
+        settings,
+        process.env.UWS_HTTP_MAX_HEADERS_SIZE
+      );
+      if (process.env.UWS_HTTP_MAX_HEADERS_SIZE === undefined) {
+        process.env.UWS_HTTP_MAX_HEADERS_SIZE = resolvedHeaderSizeEnv;
+      }
+      if (warning) {
+        Meteor._debug(warning);
+      }
+
+      const uws = Npm.require('uWebSockets.js');
       const uwsHost = settings.host || '127.0.0.1';
       const uwsProxyHost = uwsHost === '0.0.0.0'
         ? '127.0.0.1'
@@ -232,12 +295,29 @@ export function createUwsTransport() {
         pathPrefix,
         uwsProxyHost,
         uwsPort,
-        proxyAddresses
+        proxyAddresses,
+        emitter
       );
 
       return emitter;
     }
   };
+}
+
+// uWS's native layer rejects a handshake whose headers exceed the
+// UWS_HTTP_MAX_HEADERS_SIZE limit with a plain "HTTP/1.1 431 ..." response,
+// written directly to the socket before any JS callback runs — the proxy
+// below otherwise just pipes these bytes through unexamined, which is
+// exactly why Meteor currently has no visibility into this rejection at
+// all. This only needs to look at the very start of the first response
+// chunk: a 431 is the first thing uWS ever writes to a brand-new
+// connection, so nothing else can precede it.
+//
+// Exported as its own pure function (a Buffer/string in, a boolean out) so
+// it can be unit tested directly against fixture bytes, without needing a
+// real uws server or socket.
+export function isHeaderTooLargeResponse(chunk) {
+  return chunk.toString('latin1', 0, 32).startsWith('HTTP/1.1 431');
 }
 
 /**
@@ -249,7 +329,8 @@ function proxyWebsocketToUws(
   pathPrefix,
   uwsHost,
   uwsPort,
-  proxyAddresses
+  proxyAddresses,
+  emitter
 ) {
   const oldUpgradeListeners = httpServer.listeners('upgrade').slice(0);
   httpServer.removeAllListeners('upgrade');
@@ -278,6 +359,27 @@ function proxyWebsocketToUws(
 
         uwsSocket.write(httpRequest);
         if (head && head.length) uwsSocket.write(head);
+
+        // Look at only the first chunk uWS sends back, then get out of
+        // the way — .pipe() below still forwards every byte (including
+        // this first chunk) to the client untouched either way.
+        uwsSocket.once('data', function (chunk) {
+          if (isHeaderTooLargeResponse(chunk)) {
+            Meteor._debug(
+              'ddp-server: a WebSocket handshake from ' +
+              (rawSocket.remoteAddress || 'an unknown address') +
+              ' was rejected with HTTP 431 (request header fields too ' +
+              'large). Its headers exceeded ' +
+              'Meteor.settings.packages["ddp-server"].uws.headerSize ' +
+              '(or the default, 16KiB). If this is a legitimate client ' +
+              '(e.g. one sending a large auth header or many cookies), ' +
+              'raise that setting.'
+            );
+            emitter.emit('headerSizeRejected', {
+              remoteAddress: rawSocket.remoteAddress,
+            });
+          }
+        });
 
         rawSocket.pipe(uwsSocket);
         uwsSocket.pipe(rawSocket);
