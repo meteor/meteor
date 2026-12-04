@@ -6,7 +6,7 @@
 import path from 'path';
 
 /* Minimum accepted and auto-install version for `@rspack/core` and `@rspack/cli`. */
-export const DEFAULT_RSPACK_VERSION = '2.2.7';
+export const DEFAULT_RSPACK_VERSION = '2.3.5';
 
 /* Minimum accepted and auto-install version for `@rspack/dev-server`. */
 export const DEFAULT_RSPACK_DEV_SERVER_VERSION = '2.2.1';
