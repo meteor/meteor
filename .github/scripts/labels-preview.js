@@ -79,7 +79,10 @@ function preview(items, manifest, { reviewed, repoLabels = [] } = {}) {
       const values = after.filter((name) => name.startsWith(facet) && name !== 'status: stale');
       if (values.length > 1) decide.conflicts.push({ item, values });
     }
-    if (item.pull_request && after.some((name) => name.startsWith('status: '))) decide.prStatuses.push(item);
+    // `status: done` is the one status a pull request carries: approved and held on purpose.
+    if (item.pull_request && after.some((name) => name.startsWith('status: ') && name !== 'status: done')) {
+      decide.prStatuses.push(item);
+    }
   }
   for (const name of repoLabels) {
     const key = `${name} → (deleted)`;
@@ -111,7 +114,7 @@ function report({ rows, moves, decide }, repoUrl) {
     `**Open items with two values in a facet**:\n\n${
       decide.conflicts.map(({ item, values }) => `- ${link(item)}: ${values.join(', ')}`).join('\n') || 'None.'
     }`,
-    `**Open pull requests with a status** (pull requests use GitHub's states):\n\n${list(decide.prStatuses)}`,
+    `**Open pull requests with a status** (pull requests use GitHub's states, \`status: done\` aside):\n\n${list(decide.prStatuses)}`,
     `**Deleted labels still on open items**, with no new label:\n\n${dropped.join('\n') || 'None.'}`,
   ].join('\n\n');
 }

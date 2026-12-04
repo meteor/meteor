@@ -156,6 +156,15 @@ test('90 days inactivity but already labeled `status: in-progress` -> no action'
   assert.equal(botComments.length, 0, 'Should not comment again');
 });
 
+test('90 days inactivity but labeled `status: done` -> no action', async () => {
+  const issue = makeIssue({ daysSinceHumanActivity: 100, labels: ['status: done'] });
+  const commentsByIssue = { [issue.number]: [] };
+
+  await runScript({ issues: [issue], commentsByIssue });
+
+  assert.ok(!issue.labels.some(l => l.name === 'status: stale'), 'Should not label it stale');
+  assert.equal(commentsByIssue[issue.number].length, 0, 'Should not comment');
+});
 
 test('Human reply after reminder resets cycle (no immediate labeling)', async () => {
   // Scenario: last human activity 10 days ago, bot commented 40 days ago (which was 50 days after original). Should NOT comment again or label.
