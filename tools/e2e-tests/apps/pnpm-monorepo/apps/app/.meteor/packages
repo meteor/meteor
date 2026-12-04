@@ -14,3 +14,4 @@ shell-server
 hot-module-replacement
 
 static-html
+pnpm-imports

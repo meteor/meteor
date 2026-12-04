@@ -1,3 +1,4 @@
+import pino from 'pino';
 import { Meteor } from 'meteor/meteor';
 import { accentColor, createServerMessage } from '@example/shared';
 import { describeServerPackage } from '@example/server';
@@ -10,6 +11,7 @@ Meteor.startup(() => {
   Meteor.methods({
     'pnpmMonorepo.packageStatus'() {
       return {
+        logLevel: pino({ level: 'warn' }).level,
         domain: createServerMessage('method'),
         server: describeServerPackage(),
       };
