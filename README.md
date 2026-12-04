@@ -175,4 +175,4 @@ When you’re ready to share your change, the contribution guide walks you throu
 
 <!-- #endregion release-collaboration -->
 
-[roadmap-priorities]: v3-docs/docs/about/roadmap.md#next-priorities
+[roadmap-priorities]: v3-docs/docs/about/roadmap.md#current-projects
