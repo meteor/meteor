@@ -182,15 +182,14 @@ export class OplogHandle {
         ns: nsRegex,
       });
     }
-    if(lastProcessedTS) {
-      oplogCriteria.push({
-        ts: { $gt: lastProcessedTS },
-      });
-    }
-
-    return {
+    const selector: any = {
       $and: oplogCriteria,
     };
+    if (lastProcessedTS) {
+      selector.ts = { $gt: lastProcessedTS };
+    }
+
+    return selector;
   }
 
   async stop(): Promise<void> {
