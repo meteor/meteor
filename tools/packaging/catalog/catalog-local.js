@@ -158,7 +158,10 @@ Object.assign(LocalCatalog.prototype, {
             pattern = files.convertToOSPath(pattern);
           }
 
-          glob(pattern).forEach(
+          glob(pattern, {
+            // Treat the backslashes from convertToOSPath as separators.
+            windowsPathsNoEscape: process.platform === "win32",
+          }).forEach(
             p => list.push(files.pathResolve(p))
           );
         });

@@ -591,10 +591,11 @@ Tinytest.addAsync(
     makeTestConnection(test, function (clientConn, serverConn) {
       let testsLength = 0;
 
-      onSubscriptions = function (subscription) {
-        clientConn.disconnect();
+      onSubscriptions = function () {
         testsLength++;
-        if (testsLength == 3) {
+        if (testsLength === 3) {
+          onSubscriptions = null;
+          clientConn.disconnect();
           onComplete();
         }
       };

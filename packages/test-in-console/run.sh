@@ -13,7 +13,33 @@ export METEOR_HOME=`pwd`
 # NODE_PATH is set to $(npm root -g) by the CI workflow).
 if ! node -e "require('./dev_bundle/lib/node_modules/puppeteer')" 2>/dev/null && \
    ! node -e "require('puppeteer')" 2>/dev/null; then
-  ./meteor npm install -g puppeteer@23.6.0
+  ./meteor npm install -g puppeteer@23.6.0 || exit 1
+fi
+
+# A restored dev bundle may contain Puppeteer without its browser cache.
+puppeteer_manifest=$(node -e '
+  try {
+    console.log(require.resolve("./dev_bundle/lib/node_modules/puppeteer/package.json"));
+  } catch {
+    console.log(require.resolve("puppeteer/package.json"));
+  }
+') || exit 1
+puppeteer_dir=$(dirname "$puppeteer_manifest")
+
+check_test_browser() {
+  node -e '
+    const fs = require("node:fs");
+    const puppeteer = require(process.argv[1]);
+    fs.accessSync(puppeteer.executablePath(), fs.constants.X_OK);
+  ' "$puppeteer_dir" 2>/dev/null
+}
+
+if ! check_test_browser; then
+  node "$puppeteer_dir/install.mjs" || exit 1
+  if ! check_test_browser; then
+    echo "Chrome for Puppeteer is unavailable after installation." >&2
+    exit 1
+  fi
 fi
 
 export PATH=$METEOR_HOME:$PATH
