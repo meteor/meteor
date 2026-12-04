@@ -1,12 +1,13 @@
 Package.describe({
   summary: "Meteor's latency-compensated distributed data server",
-  version: '3.2.3',
+  version: '3.2.4',
   documentation: null,
 });
 
 Npm.depends({
   "permessage-deflate2": "0.1.8",
   sockjs: "0.3.24",
+  "websocket-driver": "0.8.3",
   "lodash.once": "4.1.1",
   "lodash.isempty": "4.4.0",
   "lodash.isstring": "4.0.1",
@@ -77,4 +78,5 @@ Package.onTest(function (api) {
   api.addFiles("livedata_server_async_tests.js", "server");
   api.addFiles("session_view_tests.js", ["server"]);
   api.addFiles("crossbar_tests.js", ["server"]);
+  api.addFiles("stream_server_tests.js", "server");
 });

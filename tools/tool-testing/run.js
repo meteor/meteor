@@ -359,7 +359,20 @@ export default class Run {
     if (process.platform === "win32") {
       // looks like in Windows `this.proc.kill()` doesn't kill child
       // processes.
-      await execFileAsync("taskkill", ["/pid", this.proc.pid, '/f', '/t']);
+      try {
+        await execFileAsync("taskkill", ["/pid", this.proc.pid, "/f", "/t"]);
+      } catch (error) {
+        // A child can exit while taskkill is walking the process tree.
+        if (!error.stderr?.includes("There is no running instance of the task.")) {
+          throw error;
+        }
+        try {
+          process.kill(this.proc.pid, 0);
+        } catch (probeError) {
+          if (probeError.code === "ESRCH") return;
+        }
+        throw error;
+      }
     } else {
       this.proc.kill();
     }

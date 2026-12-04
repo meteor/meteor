@@ -34,7 +34,9 @@ var websocketExtensions = once(function () {
 
 var pathPrefix = __meteor_runtime_config__.ROOT_URL_PATH_PREFIX ||  "";
 
-StreamServer = function () {
+// Installs on WebApp.httpServer unless another HTTP server is passed, as the
+// tests do so that the app's other listeners cannot change the outcome.
+StreamServer = function (httpServer = WebApp.httpServer) {
   var self = this;
   self.registration_callbacks = [];
   self.open_sockets = [];
@@ -86,14 +88,14 @@ StreamServer = function () {
   // request handler that adjusts idle timeouts while we have an outstanding
   // request.  This compensates for the fact that sockjs removes all listeners
   // for "request" to add its own.
-  WebApp.httpServer.removeListener(
+  httpServer.removeListener(
     'request', WebApp._timeoutAdjustmentRequestCallback);
-  self.server.installHandlers(WebApp.httpServer);
-  WebApp.httpServer.addListener(
+  self.server.installHandlers(httpServer);
+  httpServer.addListener(
     'request', WebApp._timeoutAdjustmentRequestCallback);
 
   // Support the /websocket endpoint
-  self._redirectWebsocketEndpoint();
+  self._redirectWebsocketEndpoint(httpServer);
 
   self.server.on('connection', function (socket) {
     // sockjs sometimes passes us null instead of a socket object
@@ -165,15 +167,16 @@ Object.assign(StreamServer.prototype, {
 
   // Redirect /websocket to /sockjs/websocket in order to not expose
   // sockjs to clients that want to use raw websockets
-  _redirectWebsocketEndpoint: function() {
+  _redirectWebsocketEndpoint: function(httpServer = WebApp.httpServer) {
     var self = this;
     // Unfortunately we can't use a connect middleware here since
     // sockjs installs itself prior to all existing listeners
     // (meaning prior to any connect middlewares) so we need to take
     // an approach similar to overshadowListeners in
     // https://github.com/sockjs/sockjs-node/blob/cf820c55af6a9953e16558555a31decea554f70e/src/utils.coffee
+    var isSockjsHttpRoute = sockjsHttpRouteMatcher(self.prefix);
+
     ['request', 'upgrade'].forEach((event) => {
-      var httpServer = WebApp.httpServer;
       var oldHttpServerListeners = httpServer.listeners(event).slice(0);
       httpServer.removeAllListeners(event);
 
@@ -194,6 +197,23 @@ Object.assign(StreamServer.prototype, {
           parsedUrl.pathname = self.prefix + '/websocket';
           request.url = url.format(parsedUrl);
         }
+
+        if (event === 'upgrade') {
+          var socket = args[1];
+          // Node removes the socket's error handler before it emits `upgrade`,
+          // so without one a client reset ends the process.
+          socket.on('error', () => socket.destroy());
+          if (isSockjsHttpRoute(request.url)) {
+            socket.end(
+              'HTTP/1.1 400 Bad Request\r\n' +
+              'Connection: close\r\n' +
+              '\r\n',
+              () => socket.destroy()
+            );
+            return;
+          }
+        }
+
         oldHttpServerListeners.forEach(function(oldListener) {
           oldListener.apply(httpServer, args);
         });
@@ -202,3 +222,27 @@ Object.assign(StreamServer.prototype, {
     });
   }
 });
+
+/**
+ * Build a test for request URLs that sockjs sends to one of its HTTP routes
+ * (info, eventsource, xhr, ...) rather than to a WebSocket route.
+ *
+ * sockjs claims every upgrade request under its prefix and answers it on the
+ * raw socket, but only its WebSocket routes are written for a raw socket. On
+ * `/info` it throws `res.getHeader is not a function` and then writes after
+ * the end. On the streaming routes it holds the socket open with no error
+ * handler. Either way an unhandled socket error ends the process.
+ *
+ * The patterns are built the way sockjs builds its own, from the unescaped
+ * prefix, so they match the URLs that sockjs matches. sockjs picks a route
+ * from the path, which ends at the first `?` or `#`.
+ */
+function sockjsHttpRouteMatcher(sockjsPrefix) {
+  var claimedUrl = new RegExp('^' + sockjsPrefix + '([/].+|[/]?)$');
+  var websocketPath = new RegExp(
+    '^' + sockjsPrefix + '(/[^/.]+/[^/.]+)?/websocket[/]?$'
+  );
+  return function (url) {
+    return claimedUrl.test(url) && !websocketPath.test(url.split(/[?#]/, 1)[0]);
+  };
+}

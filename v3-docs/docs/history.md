@@ -9,6 +9,64 @@ This is a complete history of changes for Meteor releases.
 [//]: # (If you want to change something in this file)
 
 [//]: # (go to meteor/v3-docs/docs/generators/changelog/versions)
+## v3.4.5, 2026-12-04
+
+### Highlights
+
+- Prevent malformed WebSocket connection requests from taking down the SockJS server.
+- Protect access to server-only dynamic imports with a cryptographically generated key.
+- Keep the server running and log the error when an async callback passed to `Meteor.setTimeout`, `Meteor.setInterval`, or `Meteor.defer` throws. [PR#14834](https://github.com/meteor/meteor/pull/14834)
+- Fix a MongoDB oplog observer deadlock that could leave clients waiting indefinitely for a method to finish and stop later subscription updates. [PR#14899](https://github.com/meteor/meteor/pull/14899)
+- Update the WebSocket dependencies used by DDP servers, Node.js DDP clients, and the Meteor CLI’s hot module replacement server. [PR#15060](https://github.com/meteor/meteor/pull/15060) · [PR#15059](https://github.com/meteor/meteor/pull/15059)
+
+#### Breaking Changes
+
+N/A
+
+#### Internal API changes
+
+N/A
+
+#### Migration Steps
+
+```bash
+meteor update --release 3.4.5
+```
+
+#### Bumped Meteor Packages
+
+- ddp-server@3.2.4
+- dynamic-import@0.8.0_1
+- meteor@2.3.0_1
+- meteor-tool@3.4.5
+- mongo@2.3.3
+- socket-stream-client@0.6.2
+
+#### Bumped NPM Packages
+
+- websocket-driver@0.8.3
+- ws@7.5.14 (Meteor CLI)
+
+#### Special thanks to
+
+✨✨✨
+
+- [@Grubba27](https://github.com/Grubba27)
+- [@taekop](https://github.com/taekop)
+- [@morehek](https://github.com/morehek)
+- [@senad-zaimovic](https://github.com/senad-zaimovic)
+- [@perbergland](https://github.com/perbergland)
+- [@nachocodoner](https://github.com/nachocodoner)
+- [@dupontbertrand](https://github.com/dupontbertrand)
+- [@MaxTwentythree](https://github.com/MaxTwentythree)
+- [@TimHeckel](https://github.com/TimHeckel)
+- [@aarongainz](https://github.com/aarongainz)
+- [@niko-azumuta](https://github.com/niko-azumuta)
+- [@bmartin1134](https://github.com/bmartin1134)
+- [@TylerThompson](https://github.com/TylerThompson)
+- [@italojs](https://github.com/italojs)
+
+✨✨✨
 ## v3.4.4, 2026-11-12
 
 ### Highlights

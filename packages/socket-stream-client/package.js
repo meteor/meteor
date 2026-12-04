@@ -1,12 +1,13 @@
 Package.describe({
   name: "socket-stream-client",
-  version: '0.6.1',
+  version: '0.6.2',
   summary: "Provides the ClientStream abstraction used by ddp-client",
   documentation: "README.md"
 });
 
 Npm.depends({
   "faye-websocket": "0.11.4",
+  "websocket-driver": "0.8.3",
   "permessage-deflate2": "0.1.8",
   "lodash.isequal": "4.5.0",
   "lodash.once": "4.1.1"
