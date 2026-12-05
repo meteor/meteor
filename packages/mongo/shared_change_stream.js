@@ -42,6 +42,9 @@ export class SharedChangeStream {
     // Set when a restart is triggered by a non-resumable error so the reopened
     // stream reconciles its drivers with the collection (see _restart).
     this._historyLost = false;
+    // A cursor opened while _historyLost is set, whose pump has not started
+    // yet (see _open and _restart).
+    this._heldStream = null;
     // Op time the reopened stream's resync is guaranteed to cover (set in _open
     // on a non-resumable reopen); lets drivers release fences up to it.
     this._resyncFloorOperationTime = null;
@@ -148,7 +151,26 @@ export class SharedChangeStream {
     // Fresh cursor: its failure (if any) has not been counted yet.
     this._failureCounted = false;
 
-    this._pump(changeStream);
+    // _onChange drops every event while _historyLost is set, and a dropped
+    // event never advances its drivers: a fence waiting on that write would
+    // park until the next one. So a cursor opened to recover from history
+    // loss delivers nothing until _restart has cleared the flag and started
+    // its pump (see _pumpHeldStream).
+    if (this._historyLost) {
+      this._heldStream = changeStream;
+    } else {
+      this._pump(changeStream);
+    }
+  }
+
+  // Start the pump of a cursor that _open held back. A cursor that has been
+  // replaced or closed since is left alone.
+  _pumpHeldStream() {
+    const held = this._heldStream;
+    this._heldStream = null;
+    if (held && held === this._changeStream && !this._stopped) {
+      this._pump(held);
+    }
   }
 
   // Pulls events with next() instead of listening for 'change'. A listener
@@ -391,6 +413,10 @@ export class SharedChangeStream {
       // reschedules still reconciles on the retry.
       if (this._historyLost && !this._stopped) {
         this._historyLost = false;
+        // The replacement cursor has delivered nothing so far (see _open).
+        // Its events are no longer dropped and every driver's fence hold is
+        // in place, so it can start; the resync below copes with live events.
+        this._pumpHeldStream();
         await this._resyncDrivers(this._resyncFloorOperationTime);
       }
       // Note: _restartFailures is NOT reset here. A successful reopen does not
@@ -451,6 +477,7 @@ export class SharedChangeStream {
   async _closeStream() {
     const stream = this._changeStream;
     this._changeStream = null;
+    this._heldStream = null;
     if (stream) {
       try {
         await stream.close();
