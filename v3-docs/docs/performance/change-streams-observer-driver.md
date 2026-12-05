@@ -14,6 +14,7 @@ Before moving production traffic to Change Streams, validate that your MongoDB d
 - Cursors with `skip`, `limit` without `sort`, projections Minimongo cannot apply, or `$where`/`$near` selectors are handed to the next configured driver. Live change events are re-matched locally by Minimongo, which cannot evaluate `$where`/`$near` the way MongoDB does; oplog tailing declines those selectors for the same reason.
 - A cursor with `limit` and `sort` keeps its first `limit` documents and a buffer of the ones that come next, as oplog tailing does, and re-runs its query only when the buffer runs out.
   - The sort must be one MongoDB and Minimongo read the same way: `{a: 1, b: -1}`, `['a', 'b']` or `[['a', 'asc'], ['b', 'desc']]`. Other forms, a negative `limit`, and limited cursors with `disableOplog` are handed to the next configured driver.
+  - Each re-query increments the `changestream-window-requeries` server fact (`mongo-livedata`), so you can see how often a list re-queries.
   - If MongoDB rejects the cursor's first query, the `observe` call fails with that error, as it does with oplog tailing and polling.
 - If Change Streams are unavailable, Meteor automatically moves to the next driver in your configured order.
 
