@@ -3517,6 +3517,68 @@ Tinytest.addAsync(
 );
 
 Tinytest.addAsync(
+  'changestream - an event the replacement cursor returns before the resync starts still releases its fence',
+  async function (test) {
+    const c = makeCollection();
+    const added = [];
+    const handle = await c.find({}).observeChanges({ added: (id) => added.push(id) });
+    test.isTrue(isChangeStreamDriver(handle));
+    const shared = handle._multiplexer._observeDriver._sharedStream;
+
+    // Keep _restart between opening the replacement cursor and clearing
+    // _historyLost. A cursor that answers at once hands over its first event
+    // in that window; the driver's own needs a round trip, so the window is
+    // held open here instead.
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    let replacementOpen = false;
+    const ensureOpen = shared._ensureOpen.bind(shared);
+    shared._ensureOpen = async () => {
+      await ensureOpen();
+      if (shared._historyLost) {
+        replacementOpen = true;
+        await gate;
+      }
+    };
+    const dropped = [];
+    const onChange = shared._onChange.bind(shared);
+    shared._onChange = (change, ...rest) => {
+      if (shared._historyLost) dropped.push(change.documentKey?._id);
+      return onChange(change, ...rest);
+    };
+
+    try {
+      shared._onStreamError(
+        shared._changeStream,
+        Object.assign(new Error('test history lost'), { code: 286 })
+      );
+      test.isTrue(await waitFor(() => replacementOpen, 5000), 'the replacement cursor is open');
+
+      // A fenced write lands after the replacement's start time, so only its
+      // own event can release the fence: the resync's floor is older.
+      let fenceFired = false;
+      withFence(() => c.insertAsync({ _id: 'early' })).then(() => { fenceFired = true; });
+      // Long enough for the replacement to return that event.
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      test.equal(dropped, [], 'the replacement delivers nothing while its events would be dropped');
+      test.isFalse(fenceFired, 'the fence is held until the resync');
+
+      release();
+      test.isTrue(
+        await waitFor(() => fenceFired, 5000),
+        'the fence fires without waiting for another write'
+      );
+      test.isTrue(added.includes('early'), 'the write reached the observer');
+    } finally {
+      release();
+      delete shared._ensureOpen;
+      delete shared._onChange;
+      handle.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
   'changestream - a resync that throws does not keep holding write fences (#14763)',
   async function (test) {
     const c = makeCollection();
