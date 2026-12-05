@@ -3665,6 +3665,25 @@ Tinytest.addAsync(
   }
 );
 
+// Record the options of every collection.watch() opened for `c` from now on.
+const recordWatchOptions = (c) => {
+  const mongo = defaultMongo();
+  const rawCollection = mongo.rawCollection;
+  const opens = [];
+  mongo.rawCollection = function (name) {
+    const collection = rawCollection.call(this, name);
+    if (name === c._name) {
+      const watch = collection.watch;
+      collection.watch = function (pipeline, watchOptions) {
+        opens.push({ ...watchOptions });
+        return watch.call(this, pipeline, watchOptions);
+      };
+    }
+    return collection;
+  };
+  return { opens, restore: () => { mongo.rawCollection = rawCollection; } };
+};
+
 Tinytest.addAsync(
   'changestream - a quiet collection resumes from the driver\'s cached token, past its last event',
   async function (test) {
@@ -3674,6 +3693,7 @@ Tinytest.addAsync(
     test.isTrue(isChangeStreamDriver(handle));
     const shared = handle._multiplexer._observeDriver._sharedStream;
     const stream = shared._changeStream;
+    const watched = recordWatchOptions(c);
 
     try {
       await c.insertAsync({ name: 'last event on this collection' });
@@ -3695,17 +3715,27 @@ Tinytest.addAsync(
         stream,
         Object.assign(new Error('connection reset by peer'), { hasErrorLabel: () => false })
       );
-      test.equal(shared._resumeToken, stream.resumeToken, 'a restart resumes from the advanced token');
+      const saved = shared._resumeToken;
+      test.equal(saved, stream.resumeToken, 'the failure handler keeps the advanced token');
 
-      // The restarted stream still delivers new events.
+      // The replacement cursor is opened from that token, not from a fresh time.
+      test.isTrue(
+        await waitFor(() => !!shared._changeStream && shared._changeStream !== stream, 3000),
+        'the stream is replaced'
+      );
+      test.equal(watched.opens.length, 1, 'one replacement cursor is opened');
+      test.equal(watched.opens[0]?.startAfter, saved, 'it starts after the advanced token');
+      test.isUndefined(watched.opens[0]?.startAtOperationTime, 'and not from a fresh time');
+
+      // Only now, with the old cursor gone, can a delivery prove the new one works.
       const results = [];
       const handle2 = await c.find({}).observeChanges({ added: (id, fields) => results.push(fields.name) });
-      await waitFor(() => shared._changeStream && shared._changeStream !== stream, 3000);
       await c.insertAsync({ name: 'after restart' });
       await waitFor(() => results.includes('after restart'), 3000);
       test.isTrue(results.includes('after restart'), 'events flow after the restart');
       handle2.stop();
     } finally {
+      watched.restore();
       handle.stop();
     }
   }
@@ -3723,24 +3753,46 @@ Tinytest.addAsync(
     // Record, as each event is dispatched, the token a restart would resume
     // from: the driver's cached token, handed over with the event. Per the
     // change streams spec it is the event's own _id, except for the last event
-    // of a batch (which may carry the postBatchResumeToken). A token past an
-    // undelivered event would skip that event on restart.
+    // of a batch (which may carry the postBatchResumeToken). A token at or past
+    // an undelivered event would skip that event on restart.
     const seen = [];
     const dispatch = shared._onChange.bind(shared);
     shared._onChange = (change, resumeToken) => {
-      seen.push({ id: change._id?._data, cached: resumeToken?._data });
+      seen.push({
+        id: change._id?._data,
+        cached: resumeToken?._data,
+        // More of this event's getMore reply is still buffered behind it.
+        moreInBatch: (stream.cursor?.bufferedCount?.() ?? 0) > 0,
+      });
       test.equal(resumeToken, stream.resumeToken, 'the event carries the driver\'s cached token');
       return dispatch(change, resumeToken);
     };
 
     try {
-      // One insertMany is applied as one batch: its events share a clusterTime
-      // and arrive in one getMore batch.
+      // The events of one insertMany usually arrive in one getMore reply, but
+      // the server may cut a reply anywhere, so nothing below depends on it.
       await c.rawCollection().insertMany([1, 2, 3, 4, 5].map((i) => ({ _id: `batch-${i}`, i })));
       await waitFor(() => seen.length >= 5, 3000);
-      test.equal(seen.length, 5, 'every event of the batch is delivered');
-      seen.slice(0, -1).forEach((event, i) => {
-        test.equal(event.cached, event.id, `cached token is event ${i}'s own _id, not a later position`);
+      test.equal(seen.length, 5, 'every event is delivered');
+      // A token's _data is a hex string that sorts in stream order.
+      seen.forEach((event, i) => {
+        test.isTrue(
+          event.cached >= event.id,
+          `event ${i}: the cached token is not behind the event itself`
+        );
+        const next = seen[i + 1];
+        if (next) {
+          test.isTrue(
+            event.cached < next.id,
+            `event ${i}: the cached token is before the next, undelivered event`
+          );
+        }
+        if (event.moreInBatch) {
+          test.equal(
+            event.cached, event.id,
+            `event ${i}: with more of its reply buffered, the cached token is its own _id`
+          );
+        }
       });
     } finally {
       delete shared._onChange;
@@ -3804,11 +3856,33 @@ Tinytest.addAsync(
     const shared = handle._multiplexer._observeDriver._sharedStream;
     const stream = shared._changeStream;
 
+    // Distinct delays, so the one the failure handler picks can be told apart
+    // (both default to 100 ms).
+    const packages = Meteor.settings.packages;
+    Meteor.settings.packages = {
+      ...packages,
+      mongo: {
+        ...packages?.mongo,
+        changeStream: {
+          ...packages?.mongo?.changeStream,
+          delay: { close: 300, error: 900 },
+        },
+      },
+    };
+    const scheduled = [];
+    const scheduleRestart = shared._scheduleRestart.bind(shared);
+    shared._scheduleRestart = (delayMs) => {
+      scheduled.push(delayMs);
+      return scheduleRestart(delayMs);
+    };
     const errors = [];
+    const scheduledByHandler = [];
     const onStreamError = shared._onStreamError.bind(shared);
     shared._onStreamError = (changeStream, error) => {
       errors.push(error);
-      return onStreamError(changeStream, error);
+      const before = scheduled.length;
+      onStreamError(changeStream, error);
+      scheduledByHandler.push(...scheduled.slice(before));
     };
     try {
       // The drop invalidates the stream: the server ends the cursor and the
@@ -3817,7 +3891,11 @@ Tinytest.addAsync(
       test.isTrue(await waitFor(() => errors.length === 1, 5000), 'next() rejects once the cursor has ended');
       test.isTrue(
         shared._isStreamClosedError(errors[0]),
-        'the rejection is treated as a close, so changeStream.delay.close applies'
+        'the rejection is treated as a close'
+      );
+      test.equal(
+        scheduledByHandler, [300],
+        'so the restart is scheduled after changeStream.delay.close, not .error'
       );
       test.isFalse(shared._historyLost, 'a close keeps the token: no resync');
 
@@ -3828,6 +3906,12 @@ Tinytest.addAsync(
       await c.insertAsync({ _id: 'after-drop' });
       test.isTrue(await waitFor(() => added.includes('after-drop'), 5000), 'events flow after the restart');
     } finally {
+      if (packages === undefined) {
+        delete Meteor.settings.packages;
+      } else {
+        Meteor.settings.packages = packages;
+      }
+      delete shared._scheduleRestart;
       delete shared._onStreamError;
       handle.stop();
     }
