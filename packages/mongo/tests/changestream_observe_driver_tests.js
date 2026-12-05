@@ -3026,7 +3026,8 @@ const withLargeChangeStream = async (test, options, run) => {
     if (name === c._name) {
       collection.watch = function (pipeline, watchOptions) {
         opens.push({ ...watchOptions });
-        return watch.call(this, pipeline, { ...watchOptions, batchSize: 1 });
+        const stream = watch.call(this, pipeline, { ...watchOptions, batchSize: 1 });
+        return options.wrapStream ? options.wrapStream(stream) : stream;
       };
     }
     return collection;
@@ -3199,6 +3200,54 @@ Tinytest.addAsync(
       ], 'the reassembled event is applied once');
       await withFence(() => state.c.insertAsync({ _id: 'after-reconnect' }));
       test.isTrue(state.events.some(e => e.id === 'after-reconnect'));
+    });
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - a stream that caches no resume token resumes from each event\'s own _id',
+  async test => {
+    let interrupted = false;
+    let discardedStream;
+    await withLargeChangeStream(test, {
+      preImages: true,
+      // What a stream substituted for the driver's may look like: it hands out
+      // events but keeps no cached token of its own.
+      wrapStream: stream => ({
+        resumeToken: null,
+        next: () => stream.next(),
+        close: () => stream.close(),
+      }),
+      onChange(change, state) {
+        if (state.shared._changeStream === discardedStream) return;
+        state.dispatch(change);
+        if (change.splitEvent?.fragment === 1 && !interrupted) {
+          interrupted = true;
+          test.equal(state.shared._resumeToken, change._id, 'a fragment leaves its own _id as the position');
+          discardedStream = state.shared._changeStream;
+          state.shared._onStreamError(discardedStream, new Error('test connection reset between fragments'));
+        }
+      },
+    }, async state => {
+      let done = false;
+      const pending = withFence(() => state.c.updateAsync('big', {
+        $set: { big: 'b'.repeat(9 * 1024 * 1024), v: 1 },
+      })).then(() => { done = true; });
+      test.isTrue(await waitFor(() => done, 10000), 'the rest of the split event arrives after the restart');
+      if (!done) return;
+      await pending;
+      test.isTrue(interrupted, 'the stream failed between two fragments');
+      test.equal(state.opens.length, 2, 'the interruption reopened the cursor');
+      test.equal(state.opens[1].startAfter, state.fragments[0]._id, 'it resumes after the fragment it had');
+      test.equal(state.resyncs, 0, 'the position was kept: no resync');
+      test.equal(state.events.filter(e => e.type === 'changed'), [
+        { type: 'changed', id: 'big', fields: { v: 1 } },
+      ], 'the reassembled event is applied once');
+
+      await withFence(() => state.c.insertAsync({ _id: 'whole-event' }));
+      const insert = state.delivered.find(e => e.documentKey?._id === 'whole-event');
+      test.isTrue(!!insert, 'an ordinary event is delivered');
+      test.equal(state.shared._resumeToken, insert?._id, 'and leaves its own _id as the position');
     });
   }
 );
