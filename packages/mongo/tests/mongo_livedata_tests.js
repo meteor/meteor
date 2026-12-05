@@ -3561,6 +3561,76 @@ if (IS_OPLOG) {
       await observeWithoutOplog.stop();
     });
 
+  // APM agents (montiapm:agent) count an observer's work by wrapping these
+  // methods on OplogObserveDriver.prototype. The driver has to keep them as
+  // its own methods, called on the driver, including when one calls another.
+  Meteor.isServer &&
+    Tinytest.addAsync(
+      'mongo-livedata - oplog - result set methods can be wrapped on the driver prototype',
+      async function(test) {
+        if (!MongoInternals.defaultRemoteCollectionDriver().mongo._oplogHandle) return;
+        const proto = MongoInternals.OplogObserveDriver.prototype;
+        const names = ['_publishNewResults', '_addPublished', '_removePublished', '_changePublished'];
+        const calls = {};
+        const originals = {};
+        let driver = null;
+        names.forEach((name) => {
+          test.equal(typeof proto[name], 'function', `${name} is a method of the driver`);
+          originals[name] = proto[name];
+          calls[name] = 0;
+          proto[name] = function (...args) {
+            if (this === driver) calls[name]++;
+            return originals[name].apply(this, args);
+          };
+        });
+
+        const coll = new Mongo.Collection('wrapWindow' + Random.id());
+        let handle;
+        try {
+          await coll.insertAsync({ _id: 'a', rank: 1 });
+          await coll.insertAsync({ _id: 'b', rank: 2 });
+          await coll.insertAsync({ _id: 'c', rank: 3 });
+          await waitUntilOplogCaughtUp();
+
+          const published = new Set();
+          const o = coll.find({}, { sort: { rank: 1 }, limit: 2 });
+          // The driver exists before its initial query runs: find it then.
+          const created = MongoInternals.OplogObserveDriver.prototype._runInitialQuery;
+          proto._runInitialQuery = function (...args) {
+            if (this._cursorDescription.collectionName === coll._name) driver = this;
+            return created.apply(this, args);
+          };
+          try {
+            handle = await o.observeChanges({
+              added: (id) => published.add(id),
+              removed: (id) => published.delete(id),
+              changed: () => {},
+            });
+          } finally {
+            proto._runInitialQuery = created;
+          }
+          test.isTrue(handle._multiplexer._observeDriver._usesOplog);
+          test.equal(handle._multiplexer._observeDriver, driver);
+          test.equal([...published].sort(), ['a', 'b']);
+          test.equal(calls._publishNewResults, 1, 'the initial query publishes through the driver');
+          test.equal(calls._addPublished, 2, 'and adds each document through the driver');
+
+          // 'a' leaves, so 'c' moves up from the buffer: a removal and an add
+          // made by the shared code calling back through the driver.
+          await coll.removeAsync('a');
+          await coll.updateAsync('b', { $set: { label: 'x' } });
+          await waitUntilOplogCaughtUp();
+          test.equal([...published].sort(), ['b', 'c']);
+          test.equal(calls._removePublished, 1);
+          test.equal(calls._addPublished, 3);
+          test.equal(calls._changePublished, 1);
+        } finally {
+          names.forEach((name) => { proto[name] = originals[name]; });
+          handle && await handle.stop();
+        }
+      }
+    );
+
   Meteor.isServer && IS_OPLOG &&
     Tinytest.addAsync(
       'mongo-livedata - oplog - include selector fields',
