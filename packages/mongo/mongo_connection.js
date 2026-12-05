@@ -209,6 +209,38 @@ MongoConnection.prototype._maybeBeginWrite = function () {
 // It is also per-connection: see fenceWriteTsKey. A single fence can span
 // writes to several MongoConnections, and clusterTimes from different clusters
 // are not comparable, so the connection has to be part of the key.
+// The window of a sorted, limited cursor orders documents with
+// Minimongo.Sorter while MongoDB orders the query's result, and the two parse
+// a sort specifier differently outside the forms Meteor documents:
+//   - `{a: 'asc'}` is ascending for MongoDB and descending for Minimongo;
+//   - `[['a', -1]]` is descending for MongoDB and ascending for Minimongo;
+//   - `['a', 'desc']` is one descending key for MongoDB and two ascending keys
+//     for Minimongo.
+// Only a specifier both read the same way can keep a window that matches the
+// query: `{a: 1, b: -1}`, `['a', 'b']` or `[['a', 'asc'], ['b', 'desc']]`.
+const SORT_DIRECTION_WORDS = ['asc', 'desc', 'ascending', 'descending'];
+export function sortReadsTheSameInMinimongo(sort) {
+  if (Array.isArray(sort)) {
+    if (!sort.length) return false;
+    if (sort.every((key) => typeof key === 'string')) {
+      // The node driver takes ['a', 'desc'] for a single [key, direction] pair.
+      return !(
+        sort.length === 2 &&
+        SORT_DIRECTION_WORDS.includes(sort[1].toLowerCase())
+      );
+    }
+    return sort.every((pair) =>
+      Array.isArray(pair) && pair.length === 2 &&
+      typeof pair[0] === 'string' &&
+      (pair[1] === 'asc' || pair[1] === 'desc')
+    );
+  }
+  if (!sort || typeof sort !== 'object' || sort instanceof Map) return false;
+  const directions = Object.values(sort);
+  return directions.length > 0 &&
+    directions.every((direction) => direction === 1 || direction === -1);
+}
+
 function _annotateFenceWithWriteTs(fence, connection, collectionName, writeTs) {
   if (!fence || !writeTs || !collectionName || !connection) return;
   const map = fence._csTargetTsByCollection = fence._csTargetTsByCollection || {};
@@ -1106,18 +1138,26 @@ MongoConnection.prototype._observeChanges = async function (
             reasons.push('Change Streams cannot be used with _testOnlyPollCallback');
           }
 
-          // Cursors with `skip` or `limit` are not supported. Change streams
-          // emit one event per write across the entire collection, but the
-          // result set of a limit/skip cursor is a moving window — when a doc
-          // outside that window changes it can shift the window, and inferring
-          // that purely from change events would require re-running the
-          // query. Without this fall-back we'd emit added events for any
-          // matching insert anywhere in the collection (regardless of limit),
-          // breaking tests like `livedata server - publish cursor is properly
-          // awaited`. Mirrors OplogObserveDriver.cursorSupported's reasoning.
+          // A limited cursor's result set is a moving window: a change outside
+          // it can shift it. The driver keeps the first `limit` documents in
+          // sort order plus a buffer of the next ones (ObserveWindow, shared
+          // with the oplog driver), so like OplogObserveDriver.cursorSupported
+          // it needs a sort to define the window and can't support skip.
           const csOptions = cursorDescription.options || {};
-          if (csOptions.skip || csOptions.limit) {
-            reasons.push('Cursor with skip/limit not supported by Change Streams');
+          if (csOptions.skip || (csOptions.limit && !csOptions.sort)) {
+            reasons.push('Cursor with skip, or limit without sort, not supported by Change Streams');
+          } else if (csOptions.limit) {
+            if (!(csOptions.limit > 0)) {
+              // MongoDB reads a negative limit as "at most that many, in one
+              // batch"; the window only knows a count.
+              reasons.push('Cursor with a negative limit not supported by Change Streams');
+            } else if (!sortReadsTheSameInMinimongo(csOptions.sort)) {
+              reasons.push('Sort specifier that MongoDB and Minimongo may read differently not supported by Change Streams');
+            } else if (csOptions.disableOplog || csOptions._disableOplog) {
+              // Limited cursors used to be polled whatever the driver, and
+              // this option asks for polling: keep it for them.
+              reasons.push('Limited cursor with disableOplog is polled');
+            }
           }
 
           // Validate unsupported projections up front so Change Streams can
@@ -1183,9 +1223,22 @@ MongoConnection.prototype._observeChanges = async function (
             };
           }
 
+          let localSorter;
+          if (csOptions.limit) {
+            try {
+              localSorter = new Minimongo.Sorter(csOptions.sort, collator);
+            } catch (e) {
+              return {
+                available: false,
+                reason: `Sort not supported by Change Streams: ${e.message}`,
+              };
+            }
+          }
+
           return {
             available: true,
             matcher: localMatcher,
+            sorter: localSorter,
           };
         },
         oplog: () => {
