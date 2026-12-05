@@ -1,4 +1,5 @@
 import isEmpty from 'lodash.isempty';
+import LocalCollection from 'meteor/minimongo/local_collection';
 
 /**
  * The result set of an unordered observe, kept one document at a time.
@@ -374,3 +375,55 @@ export const ObserveWindowMethods = {
     });
   },
 };
+
+/**
+ * @class ObserveWindow
+ * The same result set as an object of its own, for a driver that does not mix
+ * the methods into its prototype. It reports added/changed/removed to the
+ * multiplexer; the driver tells it what it learns about a document through
+ * `_handleDoc(id, doc)` (doc is null when the document is gone) and hands it a
+ * fresh query result through `_publishNewResults`.
+ *
+ * Options:
+ * - multiplexer, matcher, cursorDescription
+ * - sorter and limit, for a sorted, limited cursor
+ * - projectionFn: the projection published to clients
+ * - sharedProjectionFn: the projection kept in memory (adds the selector's
+ *   and the sort's fields)
+ * - onNeedRequery(): the buffer ran out, re-run the query
+ * - isQuerying(): true while the driver is re-running the query
+ */
+export const ObserveWindow = function (options) {
+  const self = this;
+  self._multiplexer = options.multiplexer;
+  self._matcher = options.matcher;
+  self._cursorDescription = options.cursorDescription;
+  self._projectionFn = options.projectionFn;
+  self._sharedProjectionFn = options.sharedProjectionFn;
+  self._needToPollQuery = options.onNeedRequery;
+  self._isQuerying = options.isQuerying;
+
+  if (options.limit) {
+    // As in OplogObserveDriver: _published is a MaxHeap (which also has the
+    // IdMap methods) and _unpublishedBuffer a MinMaxHeap, ordered by the
+    // cursor's sort.
+    const comparator = options.sorter.getComparator();
+    const heapOptions = { IdMap: LocalCollection._IdMap };
+    self._limit = options.limit;
+    self._comparator = comparator;
+    self._unpublishedBuffer = new MinMaxHeap(comparator, heapOptions);
+    self._published = new MaxHeap(comparator, heapOptions);
+  } else {
+    self._limit = 0;
+    self._comparator = null;
+    self._unpublishedBuffer = null;
+    self._published = new LocalCollection._IdMap;
+  }
+
+  // Whether a document that sorts after everything in the buffer can be
+  // appended to it: true once it is known that no matching document exists
+  // outside the published set and the buffer.
+  self._safeAppendToBuffer = false;
+};
+
+Object.assign(ObserveWindow.prototype, ObserveWindowMethods);

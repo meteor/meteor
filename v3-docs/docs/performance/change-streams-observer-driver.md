@@ -11,7 +11,10 @@ Before moving production traffic to Change Streams, validate that your MongoDB d
 - MongoDB 6.0.9+ or 7+ on a replica set or sharded cluster (Change Streams are not available on standalone or some shared-tier deployments).
 - Works only for unordered observers. Publications that rely on ordered callbacks (`addedBefore`, `movedBefore`) will keep using another driver.
 - Selectors must compile with `Minimongo.Matcher`. Unsupported selectors fall back to the next configured driver.
-- Cursors with `skip` or `limit`, projections Minimongo cannot apply, or `$where`/`$near` selectors are handed to the next configured driver. Live change events are re-matched locally by Minimongo, which cannot evaluate `$where`/`$near` the way MongoDB does; oplog tailing declines those selectors for the same reason.
+- Cursors with `skip`, `limit` without `sort`, projections Minimongo cannot apply, or `$where`/`$near` selectors are handed to the next configured driver. Live change events are re-matched locally by Minimongo, which cannot evaluate `$where`/`$near` the way MongoDB does; oplog tailing declines those selectors for the same reason.
+- A cursor with `limit` and `sort` keeps its first `limit` documents and a buffer of the ones that come next, as oplog tailing does, and re-runs its query only when the buffer runs out.
+  - The sort must be one MongoDB and Minimongo read the same way: `{a: 1, b: -1}`, `['a', 'b']` or `[['a', 'asc'], ['b', 'desc']]`. Other forms, a negative `limit`, and limited cursors with `disableOplog` are handed to the next configured driver.
+  - If MongoDB rejects the cursor's first query, the `observe` call fails with that error, as it does with oplog tailing and polling.
 - If Change Streams are unavailable, Meteor automatically moves to the next driver in your configured order.
 
 ## Large Change Events

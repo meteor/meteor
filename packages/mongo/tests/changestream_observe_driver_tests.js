@@ -4026,6 +4026,445 @@ Tinytest.addAsync(
 );
 
 Tinytest.addAsync(
+  'changestream - a limited cursor retries a failed re-query until its window can be refilled',
+  async function (test) {
+    const c = makeCollection();
+    for (let i = 0; i < 6; i++) await c.insertAsync({ _id: `r${i}`, rank: i });
+
+    const published = new Set();
+    const handle = await c.find({}, { sort: { rank: 1 }, limit: 2 }).observeChanges({
+      added: (id) => published.add(id),
+      removed: (id) => published.delete(id),
+    });
+    test.isTrue(isChangeStreamDriver(handle), 'a sorted, limited cursor stays on change streams');
+    const driver = handle._multiplexer._observeDriver;
+
+    // The first re-query fails, as it would on a dropped connection.
+    let attempts = 0;
+    const runInitialSnapshot = driver._runInitialSnapshot.bind(driver);
+    driver._runInitialSnapshot = async (...args) => {
+      attempts++;
+      if (attempts === 1) throw new Error('connection reset by peer');
+      return runInitialSnapshot(...args);
+    };
+
+    try {
+      test.equal([...published].sort(), ['r0', 'r1']);
+      // limit 2 publishes r0-r1 and buffers r2-r3, so deleting r0 and r1 from
+      // another process empties the buffer and asks for a re-query.
+      await c.rawCollection().deleteOne({ _id: 'r0' });
+      await c.rawCollection().deleteOne({ _id: 'r1' });
+      test.isTrue(
+        await waitFor(() => attempts >= 2 && !driver._requeryPromise, 5000),
+        'the failed re-query is run again'
+      );
+      test.equal([...published].sort(), ['r2', 'r3']);
+
+      // Only a re-query that succeeded leaves a buffer to refill from: without
+      // it the window stays one document short from here on.
+      await c.rawCollection().deleteOne({ _id: 'r2' });
+      await c.rawCollection().deleteOne({ _id: 'r3' });
+      test.isTrue(
+        await waitFor(() => published.has('r4') && published.has('r5'), 5000),
+        'the window refills from the re-queried buffer'
+      );
+      test.equal([...published].sort(), ['r4', 'r5']);
+    } finally {
+      delete driver._runInitialSnapshot;
+      await handle.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - a limited cursor re-queries after history loss before the skipped write\'s fence fires',
+  async function (test) {
+    const c = makeCollection();
+    for (const rank of [1, 2, 3]) await c.insertAsync({ _id: `r${rank}`, rank });
+
+    const events = [];
+    const handle = await c.find({}, { sort: { rank: 1 }, limit: 2 }).observeChanges({
+      added: (id) => events.push(`added ${id}`),
+      removed: (id) => events.push(`removed ${id}`),
+    });
+    test.isTrue(isChangeStreamDriver(handle), 'a sorted, limited cursor stays on change streams');
+    const driver = handle._multiplexer._observeDriver;
+    const shared = driver._sharedStream;
+    test.equal(events.sort(), ['added r1', 'added r2']);
+    events.length = 0;
+
+    // The fenced write's own event is lost together with the stream's history,
+    // so only the resync can tell the window about it.
+    const onChange = shared._onChange.bind(shared);
+    let lost = false;
+    shared._onChange = (change, ...rest) => {
+      if (!lost && change.documentKey?._id === 'r0') {
+        lost = true;
+        shared._onStreamError(
+          shared._changeStream,
+          Object.assign(new Error('test history lost'), { code: 286 })
+        );
+        return;
+      }
+      onChange(change, ...rest);
+    };
+    let requeries = 0;
+    const requestRequery = driver._requestRequery.bind(driver);
+    driver._requestRequery = () => {
+      requeries++;
+      return requestRequery();
+    };
+
+    try {
+      // Taken as the fence fires, which is when `updated` would be sent.
+      let eventsAtFire = null;
+      const pending = withFence(() => c.insertAsync({ _id: 'r0', rank: 0 }))
+        .then(() => { eventsAtFire = [...events]; });
+      test.isTrue(await waitFor(() => eventsAtFire !== null, 5000), 'the resync releases the skipped write\'s fence');
+      if (eventsAtFire) await pending;
+      test.equal((eventsAtFire || []).sort(), ['added r0', 'removed r2'], 'the window was reconciled first');
+      test.isTrue(requeries >= 1, 'by re-running the query');
+      test.isFalse(driver._resyncPending, 'the resync hold is lifted');
+    } finally {
+      delete shared._onChange;
+      delete driver._requestRequery;
+      await handle.stop();
+    }
+  }
+);
+
+// The class is not exported; these tests patch its prototype to reach a
+// driver's first query, which runs before the observe call returns it.
+const changeStreamDriverProto = async () => {
+  const c = makeCollection();
+  const handle = await c.find({}).observeChanges({ added() {} });
+  const proto = Object.getPrototypeOf(handle._multiplexer._observeDriver);
+  await handle.stop();
+  return proto;
+};
+
+const observeTopTwo = async (c, options = { sort: { rank: 1 }, limit: 2 }) => {
+  const state = {};
+  const handle = await c.find({}, options).observeChanges({
+    added: (id, fields) => { state[id] = { ...fields }; },
+    changed: (id, fields) => { Object.assign(state[id], fields); },
+    removed: (id) => { delete state[id]; },
+  });
+  return { handle, state, driver: handle._multiplexer._observeDriver };
+};
+
+Tinytest.addAsync(
+  'changestream - a limited cursor\'s observe fails when MongoDB rejects its first query',
+  async function (test) {
+    const c = makeCollection();
+    for (let i = 0; i < 3; i++) await c.insertAsync({ _id: `r${i}`, rank: i });
+
+    // Minimongo has nothing to say about a hint; MongoDB refuses one that
+    // names no index, with an error document.
+    let error = null;
+    let handle = null;
+    try {
+      handle = await c.find({}, { sort: { rank: 1 }, limit: 2, hint: 'no_such_index' })
+        .observeChanges({ added() {} });
+    } catch (e) {
+      error = e;
+    }
+    try {
+      test.isTrue(!!error, 'the observe call is rejected');
+      test.equal(typeof error?.code, 'number', 'with MongoDB\'s error');
+      test.isFalse(!!handle, 'instead of returning an observer with an empty window');
+
+      // The failed driver left nothing behind: the same collection is observed
+      // and written to as usual.
+      const { handle: second, state } = await observeTopTwo(c);
+      try {
+        test.isTrue(isChangeStreamDriver(second));
+        test.equal(Object.keys(state).sort(), ['r0', 'r1']);
+        await withFence(() => c.insertAsync({ _id: 'top', rank: -1 }));
+        test.equal(Object.keys(state).sort(), ['r0', 'top']);
+      } finally {
+        await second.stop();
+      }
+    } finally {
+      if (handle) await handle.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - a limited cursor retries a first query that fails before MongoDB answers',
+  async function (test) {
+    const proto = await changeStreamDriverProto();
+    const c = makeCollection();
+    for (let i = 0; i < 6; i++) await c.insertAsync({ _id: `r${i}`, rank: i });
+
+    // A connection error, as during a failover: no error document, no code.
+    let attempts = 0;
+    const queryWindow = proto._queryWindow;
+    proto._queryWindow = async function (...args) {
+      if (this._cursorDescription.collectionName === c._name && ++attempts === 1) {
+        throw Object.assign(new Error('connection reset by peer'), { name: 'MongoNetworkError' });
+      }
+      return queryWindow.apply(this, args);
+    };
+
+    let observed;
+    try {
+      observed = await observeTopTwo(c);
+      test.isTrue(isChangeStreamDriver(observed.handle));
+      test.equal(attempts, 2, 'the query is run again');
+      test.equal(Object.keys(observed.state).sort(), ['r0', 'r1'], 'and the observe starts with the real window');
+
+      // The window knows what comes next: a document leaving it is replaced.
+      await c.rawCollection().deleteOne({ _id: 'r0' });
+      test.isTrue(
+        await waitFor(() => !observed.state.r0 && !!observed.state.r2, 5000),
+        'the window is maintained from there'
+      );
+      test.equal(Object.keys(observed.state).sort(), ['r1', 'r2']);
+    } finally {
+      proto._queryWindow = queryWindow;
+      if (observed) await observed.handle.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - a re-query asked for while one is running also holds events for its second run',
+  async function (test) {
+    const c = makeCollection();
+    for (let i = 0; i < 8; i++) await c.insertAsync({ _id: `r${i}`, rank: i, label: 'old' });
+    const { handle, state, driver } = await observeTopTwo(c);
+    test.isTrue(isChangeStreamDriver(handle));
+    const shared = driver._sharedStream;
+
+    let queries = 0;
+    const holdingAtStart = [];
+    let appliedBeforePublish = null;
+    const queryWindow = driver._queryWindow.bind(driver);
+    const publishNewResults = driver._window._publishNewResults.bind(driver._window);
+    driver._queryWindow = async (...args) => {
+      const n = ++queries;
+      holdingAtStart.push(driver._requerying);
+      if (n === 1) {
+        // The stream loses its history while this query runs: the resync asks
+        // for another one.
+        shared._onStreamError(
+          shared._changeStream,
+          Object.assign(new Error('test history lost'), { code: 286 })
+        );
+        await waitFor(() => driver._requeryAgain === true, 5000, 10);
+        return queryWindow(...args);
+      }
+      if (n === 2) {
+        // MongoDB has read the result, and a write lands before it is
+        // published. Its event must wait for the result, not be applied to the
+        // old window and then overwritten by what was read before it.
+        let read;
+        driver._window._publishNewResults = (...results) => { read = results; };
+        try {
+          await queryWindow(...args);
+        } finally {
+          delete driver._window._publishNewResults;
+        }
+        await c.rawCollection().updateOne({ _id: 'r2' }, { $set: { label: 'new' } });
+        await waitFor(() => driver._pendingWrites.length > 0, 3000, 10);
+        appliedBeforePublish = state.r2?.label === 'new';
+        if (read) publishNewResults(...read);
+        return;
+      }
+      return queryWindow(...args);
+    };
+
+    try {
+      // r0 and r1 leave, the buffer (r2, r3) moves up and runs dry: re-query.
+      await c.rawCollection().deleteOne({ _id: 'r0' });
+      await c.rawCollection().deleteOne({ _id: 'r1' });
+      test.isTrue(
+        await waitFor(() => queries >= 2 && !driver._requeryPromise && !shared._restarting, 15000),
+        'both queries ran'
+      );
+      test.equal(holdingAtStart.slice(0, 2), [true, true], 'events are held during both');
+      test.isFalse(appliedBeforePublish, 'the write was not applied ahead of the result');
+      test.isTrue(
+        await waitFor(() => state.r2?.label === 'new', 5000),
+        'it is replayed against the result, so the window shows the current document'
+      );
+      test.equal(Object.keys(state).sort(), ['r2', 'r3']);
+      test.isFalse(driver._requerying, 'nothing is left held');
+      test.isFalse(driver._resyncPending, 'the resync hold is lifted');
+    } finally {
+      delete driver._queryWindow;
+      await handle.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - a limited cursor re-queries when history is lost during its first query',
+  async function (test) {
+    const proto = await changeStreamDriverProto();
+    const c = makeCollection();
+    for (let i = 0; i < 6; i++) await c.insertAsync({ _id: `r${i}`, rank: i });
+
+    let lostDuringFirstQuery = false;
+    const queryWindow = proto._queryWindow;
+    proto._queryWindow = async function (...args) {
+      if (this._cursorDescription.collectionName !== c._name || this._isReady) {
+        return queryWindow.apply(this, args);
+      }
+      // MongoDB has read the first result; before it is published the stream
+      // loses its history, and a write lands that the reopened stream (which
+      // starts after it) will never deliver.
+      let read;
+      const publishNewResults = this._window._publishNewResults.bind(this._window);
+      this._window._publishNewResults = (...results) => { read = results; };
+      try {
+        await queryWindow.apply(this, args);
+      } finally {
+        delete this._window._publishNewResults;
+      }
+      const shared = this._sharedStream;
+      const before = shared._changeStream;
+      shared._onStreamError(before, Object.assign(new Error('test history lost'), { code: 286 }));
+      await c.rawCollection().insertOne({ _id: 'top', rank: -1 });
+      lostDuringFirstQuery = await waitFor(
+        () => shared._changeStream && shared._changeStream !== before
+          && !shared._restarting && !shared._historyLost,
+        8000, 10
+      );
+      if (read) publishNewResults(...read);
+    };
+
+    let observed;
+    try {
+      observed = await observeTopTwo(c);
+      test.isTrue(isChangeStreamDriver(observed.handle));
+      test.isTrue(lostDuringFirstQuery, 'the stream reopened while the first query was running');
+      // The observe call returns once the window is reconciled.
+      test.equal(Object.keys(observed.state).sort(), ['r0', 'top'], 'the window shows the write the stream lost');
+    } finally {
+      proto._queryWindow = queryWindow;
+      if (observed) await observed.handle.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - stopping a limited cursor whose re-query keeps failing releases a waiting fence at once',
+  async function (test) {
+    const c = makeCollection();
+    for (let i = 0; i < 6; i++) await c.insertAsync({ _id: `r${i}`, rank: i });
+    const { handle, driver } = await observeTopTwo(c);
+    test.isTrue(isChangeStreamDriver(handle));
+
+    let attempts = 0;
+    driver._runInitialSnapshot = async () => {
+      attempts++;
+      throw new Error('the query keeps failing');
+    };
+
+    try {
+      await c.rawCollection().deleteOne({ _id: 'r0' });
+      await c.rawCollection().deleteOne({ _id: 'r1' });
+      // Let the backoff grow past a second: attempts at 0, 100, 300, 700 and
+      // 1500 ms, so after the fifth the retry sleeps for 1.6 s.
+      test.isTrue(await waitFor(() => attempts >= 5, 10000), 'the re-query is retried');
+
+      let fired = false;
+      const fenced = withFence(() => c.insertAsync({ _id: 'm', rank: 50 })).then(() => { fired = true; });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      test.isFalse(fired, 'a method waits while the window cannot be re-read');
+
+      const stoppedAt = Date.now();
+      await handle.stop();
+      test.isTrue(await waitFor(() => fired, 1000, 10), 'stop() releases the fence');
+      const waited = Date.now() - stoppedAt;
+      test.isTrue(waited < 500, `without sitting out the retry's backoff (took ${waited} ms)`);
+      if (fired) await fenced;
+    } finally {
+      delete driver._runInitialSnapshot;
+      await handle.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - a dropped collection empties a limited cursor\'s window',
+  async function (test) {
+    const c = makeCollection();
+    for (let i = 0; i < 6; i++) await c.insertAsync({ _id: `r${i}`, rank: i });
+    const { handle, state } = await observeTopTwo(c);
+    test.isTrue(isChangeStreamDriver(handle));
+    try {
+      test.equal(Object.keys(state).sort(), ['r0', 'r1']);
+      await c.rawCollection().drop();
+      test.isTrue(
+        await waitFor(() => Object.keys(state).length === 0, 5000),
+        'the dropped documents leave the window'
+      );
+      // Ranked after everything the window used to show: it only appears if
+      // those documents are really gone from the window.
+      await c.rawCollection().insertOne({ _id: 'n9', rank: 9 });
+      test.isTrue(await waitFor(() => !!state.n9, 5000), 'a document inserted afterwards is listed');
+      test.equal(Object.keys(state), ['n9']);
+    } finally {
+      await handle.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - limited cursors that MongoDB and Minimongo could order differently are polled',
+  async function (test) {
+    const c = makeCollection();
+    for (let i = 0; i < 4; i++) await c.insertAsync({ _id: `r${i}`, rank: i });
+
+    const drivenByChangeStreams = async (options) => {
+      const handle = await c.find({}, options).observeChanges({ added() {} });
+      const result = isChangeStreamDriver(handle);
+      await handle.stop();
+      return result;
+    };
+
+    // The node driver and Minimongo.Sorter read each of these differently, so
+    // a window ordered by Minimongo would not be the query's first documents.
+    test.isFalse(await drivenByChangeStreams({ limit: 2, sort: [['rank', -1]] }), "[['rank', -1]]");
+    test.isFalse(await drivenByChangeStreams({ limit: 2, sort: { rank: 'asc' } }), "{rank: 'asc'}");
+    test.isFalse(await drivenByChangeStreams({ limit: 2, sort: ['rank', 'desc'] }), "['rank', 'desc']");
+    test.isFalse(await drivenByChangeStreams({ limit: 2, sort: [['rank', 'DESC']] }), "[['rank', 'DESC']]");
+    // No sort at all for MongoDB.
+    test.isFalse(await drivenByChangeStreams({ limit: 2, sort: {} }), 'an empty sort object');
+    test.isFalse(await drivenByChangeStreams({ limit: 2, sort: [] }), 'an empty sort array');
+    // "At most two, in one batch" for MongoDB.
+    test.isFalse(await drivenByChangeStreams({ limit: -2, sort: { rank: 1 } }), 'a negative limit');
+    // Limited cursors were polled before; the option keeps that.
+    test.isFalse(await drivenByChangeStreams({ limit: 2, sort: { rank: 1 }, disableOplog: true }), 'disableOplog');
+    test.isFalse(await drivenByChangeStreams({ limit: 2, sort: { rank: 1 }, _disableOplog: true }), '_disableOplog');
+
+    // The forms Meteor documents are read the same way by both.
+    for (const sort of [{ rank: -1 }, [['rank', 'desc']], { rank: -1, _id: 1 }]) {
+      const { handle, state } = await observeTopTwo(c, { limit: 2, sort });
+      try {
+        test.isTrue(isChangeStreamDriver(handle), JSON.stringify(sort));
+        test.equal(Object.keys(state).sort(), ['r2', 'r3'], JSON.stringify(sort));
+      } finally {
+        await handle.stop();
+      }
+    }
+    for (const sort of [['rank'], ['rank', '_id'], [['rank', 'asc']]]) {
+      const { handle, state } = await observeTopTwo(c, { limit: 2, sort });
+      try {
+        test.isTrue(isChangeStreamDriver(handle), JSON.stringify(sort));
+        test.equal(Object.keys(state).sort(), ['r0', 'r1'], JSON.stringify(sort));
+      } finally {
+        await handle.stop();
+      }
+    }
+  }
+);
+
+Tinytest.addAsync(
   'changestream - a live event applied during a resync is recorded so the resync leaves that id alone (#14604)',
   async function (test) {
     const c = makeCollection();
