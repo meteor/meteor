@@ -257,12 +257,17 @@ export class SharedChangeStream {
   // resumeToken is where a restart resumes once this event is handled: the
   // driver's cached token (see _pump), which for the last event of a batch can
   // already be past the event's own _id.
-  _onChange(change, resumeToken = change?._id) {
+  _onChange(change, resumeToken) {
     // Once a cursor needs resync, none of its remaining events can release a
     // fence or repopulate the discarded token while the restart is scheduled.
     // _restart clears _historyLost only after opening the replacement cursor,
     // with every driver's fence hold already in place.
     if (this._stopped || this._historyLost) return;
+
+    // A stream that caches no token (one substituted for the driver's) hands
+    // over null. The event's own _id is then the position to resume from, for
+    // a fragment of a split event as much as for a whole one.
+    resumeToken = resumeToken ?? change?._id;
 
     if (change?.splitEvent) {
       const { fragment, of } = change.splitEvent;
