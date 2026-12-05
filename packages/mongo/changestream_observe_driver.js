@@ -655,6 +655,8 @@ export class ChangeStreamObserveDriver {
         }
         failures = 0;
         if (this._stopped) return;
+        Package['facts-base'] && Package['facts-base'].Facts.incrementServerFact(
+          "mongo-livedata", "changestream-window-requeries", 1);
         this._requerying = false;
         // Replay the events held during the query. One of them may ask for
         // another re-query, which sets _requeryAgain and loops.
