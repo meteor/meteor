@@ -4651,13 +4651,18 @@ Tinytest.addAsync(
     });
 
     // MongoDB applies the delete as one batch, so its events share the
-    // clusterTime the fence waits for. Count how many had been delivered when
-    // the wait was released.
+    // clusterTime the fence waits for (checked below: with a time of its own
+    // per event, this test could not tell the old check from the new one).
+    // Count how many had been delivered when the wait was released.
     let deletesSeen = 0;
     let deletesAtRelease = null;
+    const deleteTimes = [];
     const onChange = driver._onChange.bind(driver);
     driver._onChange = (change) => {
-      if (change.operationType === 'delete') deletesSeen++;
+      if (change.operationType === 'delete') {
+        deletesSeen++;
+        deleteTimes.push(change.clusterTime);
+      }
       return onChange(change);
     };
     const setLastProcessed = driver._setLastProcessedOperationTime.bind(driver);
@@ -4678,7 +4683,11 @@ Tinytest.addAsync(
     try {
       // The fence firing is when a method's `updated` message is sent.
       let fired = false;
-      const fenced = withFence(() => c.removeAsync({})).then(() => { fired = true; });
+      let target;
+      const fenced = withFence(async (fence) => {
+        await c.removeAsync({});
+        target = fence._csTargetTsByCollection?.[fenceKey(c._name)];
+      }).then(() => { fired = true; });
 
       test.isTrue(
         await waitFor(() => deletesFetched === 2 && removed.length === 1, 5000),
@@ -4693,6 +4702,12 @@ Tinytest.addAsync(
       if (fired) await fenced;
       test.equal(removed.length, total, 'every removal reached the observer before the fence fired');
       test.equal(deletesAtRelease, total, 'the wait was released by the last event of the batch, not the first');
+      test.isTrue(isBsonTimestamp(target), 'the fence waited for the write\'s operationTime');
+      test.equal(deleteTimes.length, total);
+      test.equal(
+        deleteTimes.filter((ts) => !ts?.equals?.(target)).length, 0,
+        'every delete event carries the clusterTime the fence waited for'
+      );
     } finally {
       fenceIsWaiting();
       releaseRest();
@@ -4769,37 +4784,47 @@ Tinytest.addAsync(
     const total = 6;
     for (let i = 0; i < total; i++) await c.insertAsync({ _id: `doc-${i}` });
 
-    const removed = [];
-    const handle = await c.find({}).observeChanges({
-      added: () => {},
-      removed: (id) => removed.push(id),
+    // What a driver that moved or renamed this internal would look like to
+    // Meteor: a stream with no `cursor` to read the count from. The driver's
+    // own cursor is left intact, since it calls bufferedCount() itself on
+    // every event; removing the method there would fail the pull and restart
+    // the stream instead of exercising the fallback.
+    let driverStream;
+    const watched = recordWatchOptions(c, (stream) => {
+      driverStream = stream;
+      return {
+        get resumeToken() { return stream.resumeToken; },
+        next: () => stream.next(),
+        close: () => stream.close(),
+      };
     });
-    test.isTrue(isChangeStreamDriver(handle));
-    const shared = handle._multiplexer._observeDriver._sharedStream;
-    const cursor = shared._changeStream.cursor;
-    test.equal(typeof cursor?.bufferedCount, 'function', 'the node driver still exposes cursor.bufferedCount()');
 
-    // What a driver that moved or renamed this internal would look like.
-    let seenByPump = 0;
-    const onChange = shared._onChange.bind(shared);
-    shared._onChange = (...args) => {
-      seenByPump++;
-      return onChange(...args);
-    };
-    cursor.bufferedCount = undefined;
-
+    const removed = [];
+    let handle;
     try {
+      handle = await c.find({}).observeChanges({
+        added: () => {},
+        removed: (id) => removed.push(id),
+      });
+      test.isTrue(isChangeStreamDriver(handle));
+      const shared = handle._multiplexer._observeDriver._sharedStream;
+      test.equal(watched.opens.length, 1, 'the stream was opened through the wrapper');
+      test.equal(
+        typeof driverStream?.cursor?.bufferedCount, 'function',
+        'the node driver still exposes cursor.bufferedCount()'
+      );
+      test.isUndefined(shared._changeStream.cursor, 'Meteor cannot reach it');
+
       let fired = false;
       const fenced = withFence(() => c.removeAsync({})).then(() => { fired = true; });
       test.isTrue(await waitFor(() => fired, 5000), 'the fence fires: nothing waits on a count that is not there');
       if (fired) await fenced;
       test.isTrue(await waitFor(() => removed.length === total, 3000), 'every removal is delivered');
-      test.isTrue(seenByPump >= total, 'the pump kept dispatching');
-      test.isFalse(shared.hasUndeliveredChanges(), 'and reports nothing buffered');
+      test.isFalse(shared.hasUndeliveredChanges(), 'and nothing is reported as buffered');
+      test.equal(watched.opens.length, 1, 'by the same cursor: the stream did not restart');
     } finally {
-      delete cursor.bufferedCount;
-      delete shared._onChange;
-      handle.stop();
+      watched.restore();
+      if (handle) handle.stop();
     }
   }
 );
