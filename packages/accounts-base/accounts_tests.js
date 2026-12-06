@@ -347,6 +347,81 @@ Tinytest.addAsync('accounts - remove other tokens', async (test) => {
   }
 );
 
+// Delays the write that clears every login token of a user, so tests can
+// assert that callers wait for it instead of racing with it.
+const delayLoginTokensClear = (users, delayMs = 100) => {
+  const hadOwnUpdate = Object.hasOwn(users, 'updateAsync');
+  const originalUpdate = users.updateAsync;
+  const writes = [];
+  users.updateAsync = function (selector, modifier, ...rest) {
+    const loginTokens = modifier?.$set?.['services.resume.loginTokens'];
+    if (Array.isArray(loginTokens) && loginTokens.length === 0) {
+      const write = new Promise(resolve => setTimeout(resolve, delayMs))
+        .then(() => originalUpdate.call(this, selector, modifier, ...rest));
+      writes.push(write);
+      return write;
+    }
+    return originalUpdate.call(this, selector, modifier, ...rest);
+  };
+  return {
+    writes,
+    async restore() {
+      if (hadOwnUpdate) {
+        users.updateAsync = originalUpdate;
+      } else {
+        delete users.updateAsync;
+      }
+      await Promise.allSettled(writes);
+    },
+  };
+};
+
+Tinytest.addAsync(
+  'accounts - _clearAllLoginTokens resolves after the tokens are cleared',
+  async test => {
+    const userId = await Accounts.insertUserDoc({}, { username: Random.id() });
+    await Accounts._insertLoginToken(userId, Accounts._generateStampedLoginToken());
+    const delayed = delayLoginTokensClear(Accounts.users);
+    try {
+      await Accounts._clearAllLoginTokens(userId);
+      test.equal(delayed.writes.length, 1);
+      const user = await Accounts.users.findOneAsync(userId);
+      test.equal(user.services.resume.loginTokens, []);
+    } finally {
+      await delayed.restore();
+      await Accounts.users.removeAsync(userId);
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'accounts - logoutAllClients clears tokens before returning',
+  async test => {
+    const userId = await Accounts.insertUserDoc({}, { username: Random.id() });
+    const stampedTokens = [
+      Accounts._generateStampedLoginToken(),
+      Accounts._generateStampedLoginToken(),
+    ];
+    for (const stampedToken of stampedTokens) {
+      await Accounts._insertLoginToken(userId, stampedToken);
+    }
+    const conn = DDP.connect(Meteor.absoluteUrl());
+    let delayed;
+    try {
+      await conn.callAsync('login', { resume: stampedTokens[0].token });
+      delayed = delayLoginTokensClear(Accounts.users);
+      await conn.callAsync('logoutAllClients');
+      test.equal(delayed.writes.length, 1);
+      const user = await Accounts.users.findOneAsync(userId);
+      test.equal(user.services.resume.loginTokens, []);
+    } finally {
+      await delayed?.restore();
+      conn.disconnect();
+      await Accounts.users.removeAsync(userId);
+    }
+  }
+);
+
 Tinytest.addAsync(
   'accounts - hook callbacks can access Meteor.userId()',
   async test => {

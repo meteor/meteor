@@ -1501,6 +1501,76 @@ if (Meteor.isServer) (() => {
     });
 
   Tinytest.addAsync(
+    'passwords - reset password keeps the login token it returns',
+    async (test) => {
+      const username = Random.id() + 'reset-password-keeps-login-token';
+      const email = `${ username }-intercept-reset@example.com`;
+
+      const userId = await Accounts.createUser({
+        username: username,
+        email: email,
+        password: hashPasswordWithSha("old-password")
+      });
+
+      await Accounts.sendResetPasswordEmail(userId, email);
+      const [resetPasswordEmailOptions] =
+        await Meteor.callAsync("getInterceptedEmails", email);
+
+      const re = new RegExp(`${Meteor.absoluteUrl()}#/reset-password/(\\S*)`);
+      const match = resetPasswordEmailOptions.text.match(re);
+      test.isTrue(match);
+      const resetPasswordToken = match[1];
+
+      // Delay the write that clears the old sessions, so a caller that does
+      // not wait for it lets the clear land after the new token is stored.
+      const originalUpdate = Meteor.users.updateAsync;
+      const hadOwnUpdate = Object.hasOwn(Meteor.users, 'updateAsync');
+      const clearWrites = [];
+      Meteor.users.updateAsync = function (selector, modifier, ...rest) {
+        const loginTokens = modifier?.$set?.['services.resume.loginTokens'];
+        if (Array.isArray(loginTokens) && loginTokens.length === 0) {
+          const write = new Promise(resolve => setTimeout(resolve, 100))
+            .then(() => originalUpdate.call(this, selector, modifier, ...rest));
+          clearWrites.push(write);
+          return write;
+        }
+        return originalUpdate.call(this, selector, modifier, ...rest);
+      };
+
+      const { clientConn } = await makeTestConnAsync(test);
+      let result;
+      try {
+        result = await clientConn.callAsync(
+          "resetPassword",
+          resetPasswordToken,
+          hashPasswordWithSha("new-password")
+        );
+        await Promise.all(clearWrites);
+      } finally {
+        if (hadOwnUpdate) {
+          Meteor.users.updateAsync = originalUpdate;
+        } else {
+          delete Meteor.users.updateAsync;
+        }
+        await Promise.allSettled(clearWrites);
+      }
+
+      test.equal(clearWrites.length, 1);
+      test.equal(result.id, userId);
+      const user = await Meteor.users.findOneAsync(userId);
+      test.equal(
+        user.services.resume.loginTokens.map(({ hashedToken }) => hashedToken),
+        [Accounts._hashLoginToken(result.token)]
+      );
+
+      // The token returned by resetPassword must still log the user in.
+      const { clientConn: resumeConn } = await makeTestConnAsync(test);
+      const resumed = await resumeConn.callAsync("login", { resume: result.token });
+      test.equal(resumed.id, userId);
+      await Meteor.users.removeAsync(userId);
+    });
+
+  Tinytest.addAsync(
     'passwords - reset password should not work when token is expired',
     async test => {
       const username = Random.id();
