@@ -242,11 +242,18 @@ const moduleWrapperParams = [
   "__dirname",
 ];
 
-// Cheap check for declarations like `const __dirname`, `import module from`
-// or `import * as require from`, used to avoid parsing most modules.
-const moduleWrapperParamDeclarationPattern = new RegExp(
-  "\\b(?:const|let|class|import|as)\\s+(?:" +
-    moduleWrapperParams.join("|") + ")\\b"
+// Cheap checks used to avoid parsing most modules. A module can declare a
+// binding named like a module wrapper parameter only if it contains a
+// lexical declaration or an import, and that name as an identifier (not
+// as a property, like `x.module`, but `...module` is a rest element).
+// Bindings can appear after other ones (`const a = 1, __dirname = ...`),
+// in patterns (`const { __dirname } = x`) or in named imports
+// (`import { require } from ...`), so the declarations themselves are
+// checked on the AST.
+const lexicalDeclarationPattern = /\b(?:const|let|class|import)\b/;
+const moduleWrapperParamPattern = new RegExp(
+  "(?<![\\w$])(?<!(?<!\\.)\\.)(?:" + moduleWrapperParams.join("|") +
+    ")(?![\\w$])"
 );
 
 const moduleOnlySyntaxCache = new LRUCache({
@@ -269,7 +276,8 @@ export function usesModuleOnlySyntax(source, hash) {
   const result = Profile.time("jsAnalyze.usesModuleOnlySyntax", () => {
     const importMetaIndexes = findPossibleIndexes(source, ["meta"]);
     const mayDeclareModuleWrapperParam =
-      moduleWrapperParamDeclarationPattern.test(source);
+      lexicalDeclarationPattern.test(source) &&
+      moduleWrapperParamPattern.test(source);
 
     if (importMetaIndexes.length === 0 && ! mayDeclareModuleWrapperParam) {
       return false;
@@ -317,7 +325,7 @@ function declaresModuleWrapperParam(node) {
     );
   case "VariableDeclaration":
     return node.kind !== "var" && node.declarations.some(
-      declarator => isModuleWrapperParam(declarator.id)
+      declarator => bindsModuleWrapperParam(declarator.id)
     );
   case "ClassDeclaration":
     return isModuleWrapperParam(node.id);
@@ -329,6 +337,34 @@ function declaresModuleWrapperParam(node) {
 function isModuleWrapperParam(node) {
   return !! node && node.type === "Identifier" &&
     moduleWrapperParams.includes(node.name);
+}
+
+// Like isModuleWrapperParam, but also checks the identifiers bound by
+// destructuring patterns, such as `const { __dirname, x: [require] } = y`.
+// Property keys are not bindings, so only property values are checked.
+function bindsModuleWrapperParam(node) {
+  if (! node) {
+    return false;
+  }
+
+  switch (node.type) {
+  case "Identifier":
+    return isModuleWrapperParam(node);
+  case "ObjectPattern":
+    return node.properties.some(property =>
+      bindsModuleWrapperParam(
+        property.type === "RestElement" ? property.argument : property.value
+      )
+    );
+  case "ArrayPattern":
+    return node.elements.some(bindsModuleWrapperParam);
+  case "AssignmentPattern":
+    return bindsModuleWrapperParam(node.left);
+  case "RestElement":
+    return bindsModuleWrapperParam(node.argument);
+  default:
+    return false;
+  }
 }
 
 const importMetaVisitor = new (class extends Visitor {

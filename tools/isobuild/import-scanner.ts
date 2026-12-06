@@ -532,6 +532,7 @@ export default class ImportScanner {
         // The compiled version of this module would throw a SyntaxError
         // when the server bundle is evaluated, so replace it with a stub
         // that lets Node evaluate the original module.
+        const compiledFile = file;
         file = {
           ...useNodeStub,
           type: "js",
@@ -542,6 +543,11 @@ export default class ImportScanner {
           absModuleId: file.absModuleId,
           lazy: file.lazy,
           imported: file.imported,
+          // Keep any errors the compiler deferred for this file (for
+          // example, lazy files that failed to compile), so scanFile still
+          // reports them if the file is imported.
+          reportPendingErrors: compiledFile.reportPendingErrors &&
+            (() => compiledFile.reportPendingErrors!()),
         };
       }
 
