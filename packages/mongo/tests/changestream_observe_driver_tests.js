@@ -3589,12 +3589,18 @@ Tinytest.addAsync(
         await gate;
       }
     };
-    const dropped = [];
-    const onChange = shared._onChange.bind(shared);
-    shared._onChange = (change, ...rest) => {
-      if (shared._historyLost) dropped.push(change.documentKey?._id);
-      return onChange(change, ...rest);
-    };
+    // Count the pulls on the replacement cursor. A pump started too early has
+    // called next() by the time _ensureOpen returns, however long the server
+    // then takes to answer, so no wait is needed to catch it.
+    let replacementPulls = 0;
+    const watched = recordWatchOptions(c, (stream) => {
+      const next = stream.next.bind(stream);
+      stream.next = (...args) => {
+        replacementPulls++;
+        return next(...args);
+      };
+      return stream;
+    });
 
     try {
       shared._onStreamError(
@@ -3602,14 +3608,19 @@ Tinytest.addAsync(
         Object.assign(new Error('test history lost'), { code: 286 })
       );
       test.isTrue(await waitFor(() => replacementOpen, 5000), 'the replacement cursor is open');
+      test.equal(watched.opens.length, 1, 'one replacement cursor is opened');
+      test.equal(replacementPulls, 0, 'it is not pulled while its events would be dropped');
 
       // A fenced write lands after the replacement's start time, so only its
       // own event can release the fence: the resync's floor is older.
+      let written = false;
       let fenceFired = false;
-      withFence(() => c.insertAsync({ _id: 'early' })).then(() => { fenceFired = true; });
-      // Long enough for the replacement to return that event.
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      test.equal(dropped, [], 'the replacement delivers nothing while its events would be dropped');
+      withFence(async () => {
+        await c.insertAsync({ _id: 'early' });
+        written = true;
+      }).then(() => { fenceFired = true; });
+      test.isTrue(await waitFor(() => written, 5000), 'the write has landed');
+      test.equal(replacementPulls, 0, 'the replacement is still not pulled');
       test.isFalse(fenceFired, 'the fence is held until the resync');
 
       release();
@@ -3617,11 +3628,12 @@ Tinytest.addAsync(
         await waitFor(() => fenceFired, 5000),
         'the fence fires without waiting for another write'
       );
+      test.isTrue(replacementPulls > 0, 'the replacement is pulled once the resync has started');
       test.isTrue(added.includes('early'), 'the write reached the observer');
     } finally {
       release();
+      watched.restore();
       delete shared._ensureOpen;
-      delete shared._onChange;
       handle.stop();
     }
   }
@@ -3666,7 +3678,8 @@ Tinytest.addAsync(
 );
 
 // Record the options of every collection.watch() opened for `c` from now on.
-const recordWatchOptions = (c) => {
+// wrapStream, if given, returns the stream Meteor gets in place of each one.
+const recordWatchOptions = (c, wrapStream = (stream) => stream) => {
   const mongo = defaultMongo();
   const rawCollection = mongo.rawCollection;
   const opens = [];
@@ -3676,7 +3689,7 @@ const recordWatchOptions = (c) => {
       const watch = collection.watch;
       collection.watch = function (pipeline, watchOptions) {
         opens.push({ ...watchOptions });
-        return watch.call(this, pipeline, watchOptions);
+        return wrapStream(watch.call(this, pipeline, watchOptions));
       };
     }
     return collection;
@@ -3697,7 +3710,10 @@ Tinytest.addAsync(
 
     try {
       await c.insertAsync({ name: 'last event on this collection' });
-      await waitFor(() => !!shared._resumeToken, 3000);
+      test.isTrue(
+        await waitFor(() => !!shared._resumeToken, 3000),
+        'the last event on this collection leaves a token'
+      );
       const afterLastEvent = shared._resumeToken;
 
       // Writes elsewhere advance the oplog. The driver caches each empty
