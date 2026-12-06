@@ -659,6 +659,28 @@ describe("ESM npm modules that cannot be compiled into the bundle", () => {
     // compiled as application source files.
     checkEvaluatedNatively(await import("esm-only-syntax"));
   });
+
+  // Node cannot require() these modules, because they use top-level await,
+  // directly or through a dependency, so they are imported asynchronously.
+  it("should be imported natively when they use top-level await", async () => {
+    const { esmOnlySyntaxTLA } = await require("meteor/modules-test-package");
+    assert.strictEqual(
+      path.basename(require("url").fileURLToPath(esmOnlySyntaxTLA.url)),
+      "index.js"
+    );
+    // Evaluation finished before the importing package was evaluated.
+    assert.strictEqual(esmOnlySyntaxTLA.value, "evaluated");
+    assert.strictEqual(esmOnlySyntaxTLA.default(), "evaluated");
+  });
+
+  it("should be imported natively when a dependency uses top-level await", async () => {
+    const { esmOnlySyntaxAsyncDep } = await require("meteor/modules-test-package");
+    assert.strictEqual(
+      path.basename(require("url").fileURLToPath(esmOnlySyntaxAsyncDep.url)),
+      "async-dependency.js"
+    );
+    assert.strictEqual(esmOnlySyntaxAsyncDep.value, "evaluated dependency");
+  });
 });
 
 describe("issue #10233", () => {
