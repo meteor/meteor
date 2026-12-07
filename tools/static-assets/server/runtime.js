@@ -81,49 +81,45 @@ module.exports = function enable ({ cachePath, createLoader = true } = {}) {
     return { content, identical };
   }
 
-  const _compile = Mp._compile;
-  Mp._compile = function (content, filename, options) {
-    // When cache is enabled, the file has already been compiled
-    if (!options || !options.compiledWithReify) {
-      content = compileContent(content).content;
+  // Let Node determine the module format before applying any CommonJS transforms.
+  const cacheableModules = new WeakSet();
+  if (cacheEnabled) {
+    const loadJs = Module._extensions['.js'];
+    Module._extensions['.js'] = function (mod, filename) {
+      cacheableModules.add(mod);
+      return loadJs(mod, filename);
+    };
+  }
+
+  const originalCompile = Mp._compile;
+  Mp._compile = function (content, filename, format) {
+    if (format === 'module' || format === 'module-typescript') {
+      return originalCompile.call(this, content, filename, format);
     }
 
-    return _compile.call(this, content, filename);
+    const compiled = cacheableModules.delete(this)
+      ? compileWithCache(content, filename)
+      : compileContent(content).content;
+    return originalCompile.call(this, compiled, filename, format);
   };
 
-  if (cacheEnabled) {
-    const jsExt = Module._extensions.js;
-    Module._extensions['.js'] = function (module, filename) {
-      let stat = fs.statSync(filename);
-      let baseKey = createHash("sha1")
-        .update(`${reifyVersion}\0${filename}\0${stat.mtimeMs}\0${stat.ino}\0${stat.size}\0`)
-        .digest('hex');
+  function compileWithCache(source, filename) {
+    const stat = fs.statSync(filename);
+    const baseKey = createHash("sha1")
+      .update(`${reifyVersion}\0${filename}\0${stat.mtimeMs}\0${stat.ino}\0${stat.size}\0`)
+      .digest('hex');
+    const identicalKey = baseKey + '-identical.json';
+    const key = baseKey + '.json';
+    if (cacheEntries[identicalKey]) return source;
+    if (cacheEntries[key]) return fs.readFileSync(path.join(cachePath, key), 'utf8');
 
-      // When files don't use import/export, there is no reason to store
-      // an identical copy of the file in the cache. Instead, it stores an empty
-      // file with a different suffix to indicate the original file should be used
-      let identicalKey = baseKey + '-identical.json';
-      let key = baseKey + '.json';
-
-      let content;
-      if (cacheEntries[key]) {
-        content = fs.readFileSync(path.join(cachePath, key), 'utf8');
-      } else if (cacheEntries[identicalKey]) {
-        content = fs.readFileSync(filename, 'utf8');
-      } else {
-        let origContent = fs.readFileSync(filename, 'utf8');
-        let result = compileContent(origContent);
-        content = result.content;
-
-        if (result.identical) {
-          writeFileLater(identicalKey, '');
-        } else {
-          writeFileLater(key, content);
-        }
-      }
-
-      return module._compile(content, filename, { compiledWithReify: true });
+    const result = compileContent(source);
+    if (result.identical) {
+      writeFileLater(identicalKey, '');
+    } else {
+      writeFileLater(key, result.content);
     }
+    return result.content;
   }
 
   let immediateTimer = null;
