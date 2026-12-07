@@ -1,6 +1,7 @@
 name: Test DDP Transports
 
 on:
+  workflow_call:
   pull_request:
 
 permissions:
@@ -52,9 +53,9 @@ jobs:
 
       - name: Use job-local npm and test directories
         run: |
-          mkdir -p "$RUNNER_TEMP/meteor-tests"
           echo "npm_config_cache=$RUNNER_TEMP/meteor-npm" >> "$GITHUB_ENV"
-          echo "TMPDIR=$RUNNER_TEMP/meteor-tests" >> "$GITHUB_ENV"
+          # Chromium creates a Unix socket under TMPDIR with a limited path length.
+          echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - name: Restore caches
         id: cache
@@ -69,10 +70,24 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-node-26-
 
-      - name: Install system dependencies
+      - name: Check system dependencies
         run: |
+          arch=$(dpkg --print-architecture)
+          missing=()
+          for package in g++-12 libnss3 unzip; do
+            if [[ "$(dpkg-query -W -f='${db:Status-Status}' "$package:$arch" 2>/dev/null)" != installed ]]; then
+              missing+=("$package")
+            fi
+          done
+          if (( ${#missing[@]} == 0 )); then
+            exit 0
+          fi
+          if [[ "$RUNNER_ENVIRONMENT" != github-hosted ]]; then
+            echo "::error::Install the missing DDP dependencies on this runner: ${missing[*]}"
+            exit 1
+          fi
           sudo apt-get update
-          sudo apt-get install -y g++-12 libnss3 unzip
+          sudo apt-get install -y "${missing[@]}"
 
       - name: Install npm dependencies
         run: npm install
