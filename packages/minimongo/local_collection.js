@@ -1586,6 +1586,13 @@ LocalCollection._modify = (doc, modifier, options = {}) => {
       Object.keys(operand).forEach(keypath => {
         const arg = operand[keypath];
 
+        // The server connects to MongoDB with `ignoreUndefined: true`, so a
+        // field whose value is undefined is never sent and the stored document
+        // keeps its value. Skip it here too, so Minimongo gives the same result.
+        if (arg === undefined) {
+          return;
+        }
+
         if (keypath === '') {
           throw MinimongoError('An empty update path is not valid.');
         }
