@@ -3844,8 +3844,7 @@ Tinytest.addAsync(
       test.equal(shared._resumeToken, stream.resumeToken, 'it is the driver\'s cached position');
       test.isFalse(shared._historyLost, 'no resync is needed');
 
-      // Without a token the reopen would start at "now" and, with no resync,
-      // lose this write for good.
+      // The replacement cursor should replay this write from the cached token.
       await c.rawCollection().insertOne({ _id: 'written-while-down' });
 
       delete shared._scheduleRestart;
@@ -3857,6 +3856,43 @@ Tinytest.addAsync(
     } finally {
       delete shared._scheduleRestart;
       handle.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - a failed first read replays writes made before the first resume token',
+  async function (test) {
+    const c = makeCollection();
+    const added = [];
+    const [failFirstRead, firstRead] = getPromiseAndResolver();
+    const watched = recordWatchOptions(c, (stream) => {
+      if (watched.opens.length === 1) {
+        // The first aggregate never returned a batch or a resume token.
+        stream.next = async () => {
+          await firstRead;
+          throw new Error('first change stream read interrupted');
+        };
+      }
+      return stream;
+    });
+
+    let handle;
+    try {
+      handle = await c.find({}).observeChanges({ added: (id) => added.push(id) });
+      const raw = c.rawCollection();
+      await raw.insertOne({ _id: 'first' });
+      await raw.insertOne({ _id: 'second' });
+      failFirstRead();
+
+      test.isTrue(await waitFor(() => watched.opens.length >= 2, 5000), 'the stream reopened');
+      await raw.insertOne({ _id: 'after-reopen' });
+      test.isTrue(await waitFor(() => added.includes('after-reopen'), 5000), 'delivery resumed');
+      test.equal(added, ['first', 'second', 'after-reopen']);
+    } finally {
+      failFirstRead();
+      watched.restore();
+      if (handle) await handle.stop();
     }
   }
 );
