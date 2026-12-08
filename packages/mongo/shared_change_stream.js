@@ -29,6 +29,8 @@ export class SharedChangeStream {
     this._stopped = false;
     // Last seen resume token; a restart replays from here (startAfter).
     this._resumeToken = null;
+    // Replay from the original watch position if it closes before the first event.
+    this._startAtOperationTime = null;
     // In-flight open, so concurrent callers share one watch() instead of
     // racing a second cursor.
     this._startPromise = null;
@@ -98,9 +100,9 @@ export class SharedChangeStream {
     // Pin the start time before opening: otherwise the stream begins whenever
     // mongo processes the $changeStream command, and writes landing in that gap
     // are dropped. Skipped on resume (the token already pins the start).
-    let startAtOperationTime;
+    let startAtOperationTime = this._historyLost ? null : this._startAtOperationTime;
     this._resyncFloorOperationTime = null;
-    if (!this._resumeToken) {
+    if (!this._resumeToken && !startAtOperationTime) {
       try {
         const pingRes = await this._mongoHandle.db.command({ ping: 1 });
         startAtOperationTime = pingRes?.operationTime;
@@ -116,6 +118,7 @@ export class SharedChangeStream {
         this._resyncFloorOperationTime = startAtOperationTime;
         startAtOperationTime = new MongoDB.Timestamp(startAtOperationTime.add(1));
       }
+      this._startAtOperationTime = startAtOperationTime;
     }
 
     if (this._stopped) return;
@@ -252,6 +255,8 @@ export class SharedChangeStream {
   // _open. (A failed REOPEN is counted directly in _restart's catch — no cursor
   // was created there, so this flag doesn't apply.)
   _noteFailure() {
+    // Without either position a reopen must reconcile what it could have missed.
+    if (!this._resumeToken && !this._startAtOperationTime) this._historyLost = true;
     if (!this._failureCounted) {
       this._failureCounted = true;
       this._restartFailures += 1;
