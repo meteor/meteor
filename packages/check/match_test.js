@@ -686,6 +686,11 @@ Tinytest.addAsync('check - argument checker - async functions', async test => {
     return 'checked';
   }, 'a'), 'checked');
 
+  test.equal(await audit(x => {
+    check(x, String);
+    return { then(resolve) { resolve(x); } };
+  }, 'thenable result'), 'thenable result');
+
   await test.throwsAsync(
     () => audit(async () => 'unchecked', 'a'),
     'Did not check() all arguments during test'
@@ -705,6 +710,13 @@ Tinytest.addAsync('check - argument checker - async functions', async test => {
   test.equal(caught, rejection);
 
   if (Meteor.isServer) {
+    test.equal(await audit(x => ({
+      then(resolve) {
+        check(x, String);
+        resolve(x);
+      },
+    }), 'lazy result'), 'lazy result');
+
     test.equal(await audit(async x => {
       await null;
       check(x, String);
