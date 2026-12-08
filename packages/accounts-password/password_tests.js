@@ -1656,6 +1656,97 @@ if (Meteor.isServer) (() => {
     });
 
   Tinytest.addAsync(
+    'passwords - reset password keeps caller token observer when clearing another user rejects',
+    async (test) => {
+      const callerName = Random.id() + 'reset-other-caller';
+      const targetName = Random.id() + 'reset-other-target';
+      const targetEmail = `${ targetName }-intercept-reset@example.com`;
+
+      const callerId = await Accounts.createUser({
+        username: callerName,
+        email: `${ callerName }@example.com`,
+        password: hashPasswordWithSha("caller-password")
+      });
+      const targetId = await Accounts.createUser({
+        username: targetName,
+        email: targetEmail,
+        password: hashPasswordWithSha("old-password")
+      });
+
+      let clientConn;
+      let serverConn;
+      try {
+        await Accounts.sendResetPasswordEmail(targetId, targetEmail);
+        const [resetPasswordEmailOptions] =
+          await Meteor.callAsync("getInterceptedEmails", targetEmail);
+
+        const re = new RegExp(`${Meteor.absoluteUrl()}#/reset-password/(\\S*)`);
+        const match = resetPasswordEmailOptions.text.match(re);
+        test.isTrue(match);
+        const resetPasswordToken = match[1];
+
+        ({ clientConn, serverConn } = await makeTestConnAsync(test));
+        let closed = false;
+        serverConn.onClose(() => {
+          closed = true;
+        });
+
+        await clientConn.callAsync("login", {
+          user: { username: callerName },
+          password: hashPasswordWithSha("caller-password")
+        });
+        const oldHashedToken = Accounts._getLoginToken(serverConn.id);
+        test.isTrue(oldHashedToken);
+
+        const originalUpdate = Meteor.users.updateAsync;
+        const hadOwnUpdate = Object.hasOwn(Meteor.users, 'updateAsync');
+        Meteor.users.updateAsync = function (selector, modifier, ...rest) {
+          const loginTokens = modifier?.$set?.['services.resume.loginTokens'];
+          if (Array.isArray(loginTokens) && loginTokens.length === 0) {
+            return Promise.reject(new Meteor.Error('clear-failed', 'Failed to clear tokens'));
+          }
+          return originalUpdate.call(this, selector, modifier, ...rest);
+        };
+
+        try {
+          await test.throwsAsync(
+            async () => await clientConn.callAsync(
+              "resetPassword",
+              resetPasswordToken,
+              hashPasswordWithSha("new-password")
+            ),
+            /Failed to clear tokens/
+          );
+        } finally {
+          if (hadOwnUpdate) {
+            Meteor.users.updateAsync = originalUpdate;
+          } else {
+            delete Meteor.users.updateAsync;
+          }
+        }
+
+        // The observer is installed in a defer. Wait until it is a real handle,
+        // or until a mismatched user id has already closed the connection.
+        await simplePollAsync(() => {
+          const observe = Accounts._getUserObserve(serverConn.id);
+          return closed || (!!observe && typeof observe !== 'number');
+        });
+        test.isFalse(closed);
+        test.equal(Accounts._getLoginToken(serverConn.id), oldHashedToken);
+
+        // Only an observer bound to the caller closes when the caller's tokens go.
+        await Accounts._clearAllLoginTokens(callerId);
+        await simplePollAsync(() => closed);
+        test.isTrue(closed);
+      } finally {
+        clientConn?.disconnect();
+        serverConn?.close();
+        await Meteor.users.removeAsync(callerId);
+        await Meteor.users.removeAsync(targetId);
+      }
+    });
+
+  Tinytest.addAsync(
     'passwords - reset password should not work when token is expired',
     async test => {
       const username = Random.id();

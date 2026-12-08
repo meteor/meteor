@@ -803,9 +803,12 @@ Meteor.methods(
             // happens. But also make sure not to leave the connection in a state
             // of having a bad token set if things fail.
             const oldToken = Accounts._getLoginToken(this.connection.id);
+            // The token belongs to whoever is on this connection. That can be
+            // a different user than the account whose password is being reset.
+            const connectionUserId = this.userId;
             Accounts._setLoginToken(user._id, this.connection, null);
             const resetToOldToken = () =>
-              Accounts._setLoginToken(user._id, this.connection, oldToken);
+              Accounts._setLoginToken(connectionUserId, this.connection, oldToken);
 
             const updator = await getUpdatorForUserPassword(newPassword);
 
