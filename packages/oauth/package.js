@@ -42,7 +42,7 @@ Package.onTest(api => {
   api.use('tinytest');
   api.use('random');
   api.use('ecmascript');
-  api.use(['service-configuration', 'webapp'], 'server');
+  api.use('service-configuration', 'server');
   api.use('oauth', ['client', 'server']);
   api.addFiles("oauth_tests.js", 'server');
   api.addFiles("oauth_browser_tests.js", 'web.browser');

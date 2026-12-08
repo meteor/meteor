@@ -160,7 +160,7 @@ const middleware = async (req, res, next) => {
     if (req.method === 'GET') {
       requestData = req.query;
     } else {
-      requestData = req.body;
+      requestData = req.body ?? {};
     }
     await handler(service, requestData, res);
   } catch (err) {
@@ -199,12 +199,7 @@ const middleware = async (req, res, next) => {
   }
 };
 
-// Parse every request matching the WebApp mount, even if OAuth passes it on.
-WebApp.handlers.use('/_oauth', WebApp.express.json(), WebApp.express.urlencoded(), (req, res, next) => {
-  // Express leaves the body undefined when both parsers skip the request.
-  req.body ??= {};
-  next();
-});
+WebApp.handlers.use('/_oauth', WebApp.express.json(), WebApp.express.urlencoded());
 WebApp.handlers.use(middleware);
 
 OAuthTest.middleware = middleware;

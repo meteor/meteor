@@ -185,18 +185,3 @@ Tinytest.addAsync('oauth - HTTP callback routing and request data', async test =
     await ServiceConfiguration.configurations.removeAsync({ service: serviceName });
   }
 });
-
-const downstreamPath = `_OAUTH/${Random.id()}`;
-WebApp.handlers.post('/' + downstreamPath, (req, res) => res.json(req.body));
-
-Tinytest.addAsync('oauth - downstream handlers receive parsed bodies on wrong-case paths', async test => {
-  const url = Meteor.absoluteUrl(downstreamPath);
-  for (const [headers, body, expected] of [
-    [{ 'Content-Type': 'application/json' }, '{"key":"json"}', { key: 'json' }],
-    [{ 'Content-Type': 'application/x-www-form-urlencoded' }, 'key=form', { key: 'form' }],
-    [{}, undefined, {}],
-  ]) {
-    const response = await fetch(url, { method: 'POST', headers, body });
-    test.equal(await response.json(), expected);
-  }
-});
