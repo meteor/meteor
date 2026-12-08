@@ -288,6 +288,8 @@ export namespace Accounts {
   ): { digest: string; algorithm: string };
 
   interface IValidateLoginAttemptCbOpts {
+    /** Reject the attempt and revoke its verified resume token, if present. */
+    rejectAndRevokeResumeToken(): false;
     type: string;
     allowed: boolean;
     error: Meteor.Error;

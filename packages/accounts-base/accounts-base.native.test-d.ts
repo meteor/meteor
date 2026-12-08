@@ -181,6 +181,10 @@ expectTypeOf<Accounts.ValidateNewUserCallback>().returns.toEqualTypeOf<
 >();
 expectTypeOf(Accounts.validateNewUser).returns.toBeVoid();
 expectTypeOf(Accounts.validateLoginAttempt).toBeFunction();
+Accounts.validateLoginAttempt(attempt => {
+  expectTypeOf(attempt.rejectAndRevokeResumeToken).returns.toEqualTypeOf<false>();
+  return attempt.rejectAndRevokeResumeToken();
+});
 expectTypeOf<Accounts.IValidateLoginAttemptCbOpts>().toBeObject();
 expectTypeOf<Accounts.LogoutHookOptions>().toBeObject();
 expectTypeOf(Accounts.onLogout).toBeFunction();
