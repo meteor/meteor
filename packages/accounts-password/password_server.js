@@ -861,14 +861,14 @@ Meteor.methods(
                   userId: user._id,
                   error: new Meteor.Error(403, "Invalid email")
                 };
+
+              // Replace all valid login tokens with new ones (changing
+              // password should invalidate existing sessions).
+              await Accounts._clearAllLoginTokens(user._id);
             } catch (err) {
               resetToOldToken();
               throw err;
             }
-
-            // Replace all valid login tokens with new ones (changing
-            // password should invalidate existing sessions).
-            await Accounts._clearAllLoginTokens(user._id);
 
             if (Accounts._check2faEnabled?.(user)) {
               return {

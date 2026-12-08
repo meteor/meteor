@@ -736,9 +736,12 @@ export class AccountsServer extends AccountsCommon {
     methods.logoutAllClients = async function() {
       const logoutUserId = this.userId;
       accounts._setLoginToken(logoutUserId, this.connection, null);
-      await accounts._clearAllLoginTokens(logoutUserId);
-      await accounts._successfulLogout(this.connection, logoutUserId);
-      await this.setUserId(null);
+      try {
+        await accounts._clearAllLoginTokens(logoutUserId);
+      } finally {
+        await accounts._successfulLogout(this.connection, logoutUserId);
+        await this.setUserId(null);
+      }
     };
 
     // Generates a new login token with the same expiration as the
