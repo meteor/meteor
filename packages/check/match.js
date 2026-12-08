@@ -133,24 +133,19 @@ export const Match = {
   // promise rejects with that error instead, once f's promise resolves.
   _failIfArgumentsAreNotAllChecked(f, context, args, description) {
     const argChecker = new ArgumentChecker(args, description);
-    const result = currentArgumentChecker.withValue(
-      argChecker,
-      () => f.apply(context, args)
-    );
+    return currentArgumentChecker.withValue(argChecker, () => {
+      const result = f.apply(context, args);
+      if (result && typeof result.then === 'function') {
+        // A thenable can do its checks when awaited and return nothing from then().
+        return Promise.resolve(result).then(value => {
+          argChecker.throwUnlessAllArgumentsHaveBeenChecked();
+          return value;
+        });
+      }
 
-    // An async f can still call check() after an await. Auditing before its
-    // promise settles would also drop that promise, and an unhandled rejection
-    // ends the server process.
-    if (result && typeof result.then === 'function') {
-      return result.then(value => {
-        argChecker.throwUnlessAllArgumentsHaveBeenChecked();
-        return value;
-      });
-    }
-
-    // If f didn't itself throw, make sure it checked all of its arguments.
-    argChecker.throwUnlessAllArgumentsHaveBeenChecked();
-    return result;
+      argChecker.throwUnlessAllArgumentsHaveBeenChecked();
+      return result;
+    });
   }
 };
 
