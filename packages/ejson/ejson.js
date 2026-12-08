@@ -322,8 +322,8 @@ const toJSONValueDeep = (value) => {
     return value;
   }
 
-  // Arrays can't be EJSON atoms, so process them directly.
-  if (Array.isArray(value)) {
+  // Legacy binary values are arrays and use the binary converter below.
+  if (Array.isArray(value) && !isPolyfillBinary(value)) {
     let result = null;
     for (let i = 0; i < value.length; i++) {
       const child = value[i];
@@ -609,7 +609,7 @@ EJSON.equals = (a, b, options) => {
   }
 
   if (aIsArray && bIsArray) {
-    if (a.length !== b.length) {
+    if (a.length !== b.length || isPolyfillBinary(a) !== isPolyfillBinary(b)) {
       return false;
     }
     for (i = 0; i < a.length; i++) {

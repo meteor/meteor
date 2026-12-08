@@ -744,8 +744,13 @@ Tinytest.add("ejson - polyfill binaries from newBinary still clone, compare and 
   test.isTrue(EJSON.equals(copy, binary));
   test.isTrue(EJSON.equals(binary, new Uint8Array([1, 2, 3])));
   test.isFalse(EJSON.equals(binary, newPolyfillBinary([1, 2, 4])));
+  test.isFalse(EJSON.equals(binary, [1, 2, 3]));
 
   const encoded = EJSON._adjustTypesToJSONValue(newPolyfillBinary([1, 2, 3]));
   test.equal(encoded, { $binary: "AQID" });
   test.isTrue(EJSON.equals(EJSON.fromJSONValue(encoded), binary));
+  test.equal(
+    EJSON.stringify({ binary, array: [1, 2, 3] }),
+    '{"binary":{"$binary":"AQID"},"array":[1,2,3]}',
+  );
 });
