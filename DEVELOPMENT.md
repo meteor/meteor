@@ -142,6 +142,26 @@ It's important to note that while `dev_bundle` pull requests are accepted/review
 
 Pull requests that contain `dev_bundle` changes will be noted by repo collaborators, and a request to have a new `dev_bundle` built/published will be forwarded to Meteor Software.
 
+### Testing an unpublished @meteorjs/babel
+
+A pull request that changes `npm-packages/meteor-babel` runs the existing E2E, CLI self-test and package suites with the compiler from the PR. The setup installs its npm archive in the job's dev bundle and points the Atmosphere `babel-compiler` package at the same archive. If the PR changes the preset source, the packed compiler also uses the local `babel-preset-meteor`. A preset lockfile change alone runs its lockfile check and preserves the compiler's declared npm dependency in these suites. A dedicated job also builds a complete Linux dev bundle with both local packages and tests a legacy client against an older app runtime.
+
+To run the same suites locally on Linux or macOS, prepare a disposable checkout from the repository root. The preview includes uncommitted changes in both npm package directories. Its other files come from the current commit. Add `--registry-preset` to both Node commands when testing a compiler change against its declared npm preset.
+
+```sh
+workspace=$(mktemp -d)
+node npm-packages/meteor-babel/test/prepare-checkout.mjs "$workspace/preview"
+node npm-packages/meteor-babel/test/check-checkout.mjs "$workspace/preview"
+
+cd "$workspace/preview/meteor"
+npm run install:e2e
+npm run test:e2e:group -- regressions
+```
+
+You can also run `./meteor self-test` or `./packages/test-in-console/run.sh` from that checkout. Create a fresh preview after editing either npm package.
+
+For a release, publish the changed npm packages and pin the published compiler version in both `scripts/dev-bundle-tool-package.js` and `packages/babel-compiler/package.js`. Bump the Atmosphere compiler and its dependent build packages according to the release versioning rules. Build the official dev bundles, update the bundle and `meteor-tool` versions, and run release qualification using those artifacts.
+
 ## Additional documentation
 
 The Meteor core is best documented within the code itself, however, many components also have a `README.md` in their respective directories.

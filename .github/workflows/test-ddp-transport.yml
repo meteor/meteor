@@ -44,6 +44,7 @@ jobs:
         with:
           # Other jobs may leave files in the shared root that checkout cannot remove.
           path: .ci-ddp
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Set up Node.js
@@ -57,8 +58,15 @@ jobs:
           # Chromium creates a Unix socket under TMPDIR with a limited path length.
           echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
 
+      - name: Prepare checkout Babel packages
+        id: checkout-babel
+        uses: ./.ci-ddp/.github/actions/prepare-checkout-babel
+        with:
+          working-directory: .ci-ddp
+
       - name: Restore caches
         id: cache
+        if: steps.checkout-babel.outputs.active != 'true'
         uses: actions/cache/restore@v4
         with:
           path: &cache-paths |
@@ -105,7 +113,7 @@ jobs:
         run: bash scripts/ci/run-ddp-transport-tests.sh "ddp-client"
 
       - name: Save caches
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.checkout-babel.outputs.active != 'true' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: *cache-paths

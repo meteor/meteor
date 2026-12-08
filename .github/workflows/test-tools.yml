@@ -4,6 +4,9 @@ on:
   workflow_call:
   pull_request:
     paths:
+      - "npm-packages/meteor-babel/**"
+      - "npm-packages/babel-preset-meteor/**"
+      - ".github/actions/prepare-checkout-babel/**"
       - "tools/**"
       - "packages/**"
       - "meteor"
@@ -76,11 +79,19 @@ jobs:
         uses: actions/checkout@v4
         with:
           path: ci-tools
+          fetch-depth: 2
           submodules: recursive
           persist-credentials: false
 
+      - name: Prepare checkout Babel packages
+        id: checkout-babel
+        uses: ./ci-tools/.github/actions/prepare-checkout-babel
+        with:
+          working-directory: ci-tools
+
       - name: Restore dev bundle cache
         id: dev-bundle-cache
+        if: steps.checkout-babel.outputs.active != 'true'
         uses: actions/cache/restore@v4
         with:
           path: &dev-bundle-paths |
@@ -95,6 +106,7 @@ jobs:
 
       - name: Restore package npm cache
         id: package-npm-cache
+        if: steps.checkout-babel.outputs.active != 'true'
         uses: actions/cache/restore@v4
         with:
           path: &package-npm-paths |
@@ -130,23 +142,30 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Save dev bundle cache
-        if: steps.dev-bundle-cache.outputs.cache-hit != 'true'
+        if: steps.checkout-babel.outputs.active != 'true' && steps.dev-bundle-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: *dev-bundle-paths
           key: ${{ steps.dev-bundle-cache.outputs.cache-primary-key }}
 
       - name: Save package npm cache
-        if: steps.package-npm-cache.outputs.cache-hit != 'true'
+        if: steps.checkout-babel.outputs.active != 'true' && steps.package-npm-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: *package-npm-paths
           key: ${{ steps.package-npm-cache.outputs.cache-primary-key }}
 
-      - name: Remove Test Tools checkout
+      - &remove-test-tools
+        name: Remove Test Tools checkout
         if: always()
         working-directory: .
-        run: rm -rf -- ci-tools
+        # A late write to node_modules can leave a directory nonempty during removal.
+        run: |
+          for delay in 1 2; do
+            rm -rf -- ci-tools && exit 0
+            sleep "$delay"
+          done
+          rm -rf -- ci-tools
 
   # ─── Isolated Tests ───────────────────────────────────────────────────────────
   # Tests that must run in isolation: the debugOnly/prodOnly package test
@@ -167,10 +186,18 @@ jobs:
         uses: actions/checkout@v4
         with:
           path: ci-tools
+          fetch-depth: 2
           submodules: recursive
           persist-credentials: false
 
+      - name: Prepare checkout Babel packages
+        id: checkout-babel
+        uses: ./ci-tools/.github/actions/prepare-checkout-babel
+        with:
+          working-directory: ci-tools
+
       - name: Restore dev bundle cache
+        if: steps.checkout-babel.outputs.active != 'true'
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -184,6 +211,7 @@ jobs:
             ${{ runner.os }}-${{ runner.arch }}-node-26-meteor-
 
       - name: Restore package npm cache
+        if: steps.checkout-babel.outputs.active != 'true'
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -226,10 +254,7 @@ jobs:
           path: ci-tools/tmp/results
           if-no-files-found: ignore
 
-      - name: Remove Test Tools checkout
-        if: always()
-        working-directory: .
-        run: rm -rf -- ci-tools
+      - *remove-test-tools
 
   # ─── Per-file matrix ──────────────────────────────────────────────────────────
   # All tests from one source file run in the same process. This retains their
@@ -254,14 +279,22 @@ jobs:
         uses: actions/checkout@v4
         with:
           path: ci-tools
+          fetch-depth: 2
           submodules: recursive
           persist-credentials: false
+
+      - name: Prepare checkout Babel packages
+        id: checkout-babel
+        uses: ./ci-tools/.github/actions/prepare-checkout-babel
+        with:
+          working-directory: ci-tools
 
       - name: Add Gradle to PATH
         # Gradle is pre-installed in the container and required by Cordova tests.
         run: echo "/home/circleci/.sdkman/candidates/gradle/8.7/bin" >> "$GITHUB_PATH"
 
       - name: Restore dev bundle cache
+        if: steps.checkout-babel.outputs.active != 'true'
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -275,6 +308,7 @@ jobs:
             ${{ runner.os }}-${{ runner.arch }}-node-26-meteor-
 
       - name: Restore package npm cache
+        if: steps.checkout-babel.outputs.active != 'true'
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -322,7 +356,4 @@ jobs:
           path: ci-tools/tmp/results
           if-no-files-found: ignore
 
-      - name: Remove Test Tools checkout
-        if: always()
-        working-directory: .
-        run: rm -rf -- ci-tools
+      - *remove-test-tools

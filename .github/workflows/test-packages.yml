@@ -4,6 +4,9 @@ on:
   workflow_call:
   pull_request:
     paths:
+      - "npm-packages/meteor-babel/**"
+      - "npm-packages/babel-preset-meteor/**"
+      - ".github/actions/prepare-checkout-babel/**"
       - "packages/**"
       - ".github/workflows/test-packages.yml"
 
@@ -51,6 +54,7 @@ jobs:
         with:
           # Container jobs can leave root-owned files in the shared workspace.
           path: .ci-packages
+          fetch-depth: 2
           submodules: recursive
           persist-credentials: false
 
@@ -65,8 +69,15 @@ jobs:
           # Chromium creates a Unix socket under TMPDIR with a limited path length.
           echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
 
+      - name: Prepare checkout Babel packages
+        id: checkout-babel
+        uses: ./.ci-packages/.github/actions/prepare-checkout-babel
+        with:
+          working-directory: .ci-packages
+
       - name: Restore caches
         id: cache
+        if: steps.checkout-babel.outputs.active != 'true'
         uses: actions/cache/restore@v4
         with:
           path: &cache-paths |
@@ -97,7 +108,7 @@ jobs:
           ./packages/test-in-console/run.sh
 
       - name: Save caches
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.checkout-babel.outputs.active != 'true' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: *cache-paths

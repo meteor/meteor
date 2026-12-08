@@ -12,10 +12,14 @@ on:
       - 'meteor.bat'
       - 'tools/**'
       - '!tools/e2e-tests/**'
+      - 'npm-packages/meteor-babel/**'
+      - 'npm-packages/babel-preset-meteor/**'
       - 'packages/babel-compiler/**'
       - 'packages/dynamic-import/**'
       - 'packages/meteor/**'
       - 'packages/meteor-tool/**'
+      - 'scripts/windows/ci/install.ps1'
+      - '.github/actions/prepare-checkout-babel/**'
       - '.github/workflows/windows-selftest.yml'
 
   push:
@@ -53,13 +57,29 @@ jobs:
 
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 26.x
 
+      - name: Prepare checkout and submodules
+        shell: pwsh
+        run: |
+          Add-Content -Path $env:GITHUB_PATH -Value 'C:\Program Files\7-Zip'
+          git submodule deinit -f --all
+          if (Test-Path ".git/modules") { Remove-Item -Recurse -Force ".git/modules" }
+          .\scripts\windows\ci\install.ps1 -Step Checkout
+          if ($env:PLATFORM) { Add-Content -Path $env:GITHUB_ENV -Value "PLATFORM=$env:PLATFORM" }
+
+      - name: Prepare checkout Babel packages
+        id: checkout-babel
+        uses: ./.github/actions/prepare-checkout-babel
+
       - name: Cache dependencies
+        if: steps.checkout-babel.outputs.active != 'true'
         id: meteor-cache
         uses: actions/cache@v4
         with:
@@ -74,24 +94,15 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-node-26-meteor-
 
-      - name: Reset submodules (force refetch)
-        shell: pwsh
-        run: |
-          git submodule deinit -f --all
-          if (Test-Path ".git/modules") { Remove-Item -Recurse -Force ".git/modules" }
-
       - name: Install dependencies
         shell: pwsh
-        run: |
-          $env:PATH = "C:\Program Files\7-Zip;$env:PATH"
-          .\scripts\windows\ci\install.ps1
+        run: .\scripts\windows\ci\install.ps1 -Step Dependencies
 
       # Run ONLY when the cache was NOT restored
       - name: Prepare Meteor (cache miss)
         if: steps.meteor-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
-          $env:PATH = "C:\Program Files\7-Zip;$env:PATH"
           $maxAttempts = 3
           for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
             Write-Host "Running meteor --get-ready (attempt $attempt of $maxAttempts)..."
@@ -110,6 +121,4 @@ jobs:
 
       - name: Run tests
         shell: pwsh
-        run: |
-          $env:PATH = "C:\Program Files\7-Zip;$env:PATH"
-          .\scripts\windows\ci\test.ps1
+        run: .\scripts\windows\ci\test.ps1
