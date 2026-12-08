@@ -316,18 +316,15 @@ var tryRevokeOldTokens = async function (options) {
       warned = true;
     }
   };
-  for (const domain in domainsWithRevokedTokens) {
+  for (const domain of domainsWithRevokedTokens) {
     var data = readSessionData();
-    var session = data.sessions[domain] || {};
+    var session = data.sessions?.[domain] || {};
     var tokenIds = session.pendingRevoke || [];
     if (! tokenIds.length) {
-      return;
+      continue;
     }
 
-    var url;
-
-
-    if (session.type === "meteor-account") {
+    if (session.type === "meteor-account" && domain === config.getAccountsDomain()) {
       try {
         await sessionMethodCaller('revoke', {
           timeout: options.timeout,
@@ -337,7 +334,6 @@ var tryRevokeOldTokens = async function (options) {
       } catch (err) {
         logoutFailWarning(domain);
       }
-      return;
     } else if (session.type === "galaxy") {
       // These are tokens from a legacy Galaxy prototype, which cannot be
       // revoked (because the prototype no longer exists), but we can at least
@@ -346,7 +342,6 @@ var tryRevokeOldTokens = async function (options) {
     } else {
       // don't know how to revoke tokens of this type
       logoutFailWarning(domain);
-      return;
     }
   }
 };
