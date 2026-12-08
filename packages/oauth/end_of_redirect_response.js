@@ -1,7 +1,7 @@
 // NOTE: This file is added to the client as asset and hence ecmascript package has no effect here.
 (function() {
 
-  var config = JSON.parse(document.getElementById("config").innerHTML);
+  var config = JSON.parse(document.getElementById("config").textContent);
 
   if (config.setCredentialToken) {
     try {
@@ -12,9 +12,6 @@
     }
   }
 
-  window.location =
-    config.redirectUrl
-      ? config.redirectUrl.replace(/&amp;/g, "&")
-      : config.redirectUrl;
+  window.location = config.redirectUrl;
 
 })();

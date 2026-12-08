@@ -151,6 +151,51 @@ Tinytest.addAsync("oauth - _endOfLoginResponse with redirect loginStyle supports
   }
 );
 
+async function renderTestRedirect(redirectUrl) {
+  let html;
+  await OAuth._endOfLoginResponse({
+    writeHead() {},
+    end(content) { html = content; },
+  }, {
+    loginStyle: 'redirect',
+    query: { state: OAuth._generateState('redirect', 'test-token', redirectUrl) },
+    credentials: { token: 'test-token', secret: 'test-secret' },
+  });
+  return html;
+}
+
+Meteor.methods({
+  async oauthTestRenderRedirect() {
+    const redirectUrl = Meteor.absoluteUrl('search?title="A&B"&price=$&format=paper');
+    return { html: await renderTestRedirect(redirectUrl), redirectUrl };
+  },
+  async oauthTestRenderCordovaPopup() {
+    const state = Buffer.from(JSON.stringify({
+      loginStyle: 'popup', isCordova: true, credentialToken: 'test-token',
+    })).toString('base64');
+    let html;
+    await OAuth._renderOauthResults({
+      writeHead() {},
+      end(content) { html = content; },
+    }, { state }, 'test-secret');
+    return html;
+  },
+});
+
+Tinytest.addAsync('oauth - custom origins can return to an external web app', async test => {
+  const checkOrigin = OAuth._checkRedirectUrlOrigin;
+  const webUrl = 'https://other.example/profile';
+  const fileUrl = 'ftp://other.example/report';
+  OAuth._checkRedirectUrlOrigin = url =>
+    url !== webUrl && url !== fileUrl && checkOrigin(url);
+  try {
+    test.include(await renderTestRedirect(webUrl), 'test-secret');
+    test.notInclude(await renderTestRedirect(fileUrl), 'test-secret');
+  } finally {
+    OAuth._checkRedirectUrlOrigin = checkOrigin;
+  }
+});
+
 Tinytest.add('oauth - redirect origin respects the app root and localhost alias', test => {
   const options = Meteor.absoluteUrl.defaultOptions;
   const rootUrl = options.rootUrl;
