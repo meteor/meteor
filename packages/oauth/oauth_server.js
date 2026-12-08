@@ -136,7 +136,7 @@ OAuth._checkRedirectUrlOrigin = redirectUrl => {
 
 const middleware = async (req, res, next) => {
   // A registered service name can contain literal percent escapes.
-  const serviceName = req.path.split('/')[1];
+  const serviceName = /^\/_oauth\/([^/?]+)/.exec(req.url)?.[1];
   if (!serviceName) return next();
 
   let requestData;
@@ -160,7 +160,7 @@ const middleware = async (req, res, next) => {
     if (req.method === 'GET') {
       requestData = req.query;
     } else {
-      requestData = req.body ?? {};
+      requestData = req.body;
     }
     await handler(service, requestData, res);
   } catch (err) {
@@ -199,14 +199,13 @@ const middleware = async (req, res, next) => {
   }
 };
 
-// Match the original, case-sensitive callback prefix, including provider suffixes.
-const router = WebApp.express.Router({ caseSensitive: true });
-router.use('/_oauth',
-  WebApp.express.json(),
-  WebApp.express.urlencoded(),
-  middleware
-);
-WebApp.handlers.use(router);
+// Parse every request matching the WebApp mount, even if OAuth passes it on.
+WebApp.handlers.use('/_oauth', WebApp.express.json(), WebApp.express.urlencoded(), (req, res, next) => {
+  // Express leaves the body undefined when both parsers skip the request.
+  req.body ??= {};
+  next();
+});
+WebApp.handlers.use(middleware);
 
 OAuthTest.middleware = middleware;
 OAuthTest.registeredServices = registeredServices;

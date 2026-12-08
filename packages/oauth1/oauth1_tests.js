@@ -44,7 +44,7 @@ const testPendingCredential = async (test, method) => {
 
     const req = {
       method,
-      path: `/${serviceName}`
+      url: `/_oauth/${serviceName}`
     };
 
     const payload = {
