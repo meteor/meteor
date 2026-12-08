@@ -162,16 +162,22 @@ Tinytest.addAsync('oauth - HTTP callback routing and request data', async test =
       res.end(JSON.stringify(data));
     };
 
-    const queryResponse = await fetch(url + '?value=query');
+    const queryResponse = await fetch(url + '/?value=query');
     test.equal(await queryResponse.json(), { value: 'query' });
 
     for (const [headers, body, expected] of [
       [{ 'Content-Type': 'application/json' }, '{"value":"json"}', { value: 'json' }],
-      [{ 'Content-Type': 'application/x-www-form-urlencoded' }, 'value=form', { value: 'form' }],
+      [{ 'Content-Type': 'application/x-www-form-urlencoded' }, 'value[key]=form', { 'value[key]': 'form' }],
       [{}, undefined, {}],
     ]) {
       const response = await fetch(url + '/return', { method: 'POST', headers, body });
       test.equal(await response.json(), expected);
+    }
+
+    // WebApp returns 404 for missing JS resources when OAuth falls through.
+    for (const path of [`_OAUTH/${serviceName}`, '_oauth', '_oauth/']) {
+      const response = await fetch(Meteor.absoluteUrl(path + '?meteor_js_resource=true'));
+      test.equal(response.status, 404, path);
     }
   } finally {
     delete OAuth._requestHandlers[version];
