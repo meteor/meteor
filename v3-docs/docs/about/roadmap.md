@@ -43,17 +43,17 @@ Our immediate focus is stabilizing recent releases and addressing security repor
 
 > Resolve regressions reported against Meteor 3.6 and earlier affected releases, and turn application feedback into validated patch releases.
 
-**Status:** Working through reported issues and release follow-ups for Meteor 3.6.2.
+**Status:** Meteor 3.6.2 is available. We are preparing the next patch for ready regression fixes, with a regression-focused 3.6.4 to follow.
 
 **Goal:** Prioritize production-impacting regressions, reproduce failures, add meaningful regression coverage, and validate fixes on the affected release lines. This includes reviewing community fixes and preparing backports where needed.
 
-🔗 [Meteor 3.6.2 stabilization milestone](https://github.com/meteor/meteor/milestone/135)
+🔗 [Meteor 3.6.3 milestone](https://github.com/meteor/meteor/milestone/136) · [Meteor 3.6.4 milestone](https://github.com/meteor/meteor/milestone/137)
 
 #### Security follow-up
 
 > Investigate current security reports and dependency advisories, validate fixes, and coordinate updates for affected releases.
 
-**Status:** We are reviewing security fixes for Meteor 3.6.2 and backports for affected releases, following the security releases [3.6.1](/history#v3-6-1-2026-11-12), [3.5.5](/history#v3-5-5-2026-11-12), and [3.4.4](/history#v3-4-4-2026-11-12).
+**Status:** Security fixes have shipped in [3.6.2](/history#v3-6-2-2026-12-04), [3.5.6](/history#v3-5-6-2026-12-04), and [3.4.5](/history#v3-4-5-2026-12-04). The next planned security patches will update Node.js across the 3.6, 3.5, and 3.4 lines.
 
 **Goal:** Address newly reported vulnerabilities and remaining hardening work, verify compatibility and upgrade behavior, and prepare the necessary security backports for affected earlier release lines. Security fixes may ship alongside the stabilization work above or in separate security releases, depending on urgency and readiness. Published fixes are recorded in the delivered security project below.
 
