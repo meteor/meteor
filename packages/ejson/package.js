@@ -1,6 +1,6 @@
 Package.describe({
   summary: "Extended and Extensible JSON library",
-  version: "1.2.1-beta360.3",
+  version: "1.4.1",
 });
 
 Package.onUse(function onUse(api) {

@@ -1,6 +1,6 @@
 Package.describe({
   summary: 'Login service for Meteor developer accounts',
-  version: '1.5.2-beta360.3',
+  version: '1.5.2',
 });
 
 Package.onUse(api => {

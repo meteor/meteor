@@ -673,6 +673,7 @@ WebAppInternals.generateBoilerplateInstance = function(
 // - type: the type of file to be served
 // - cacheable: optionally, whether the file should be cached or not
 // - sourceMapUrl: optionally, the url of the source map
+// - onNotFound: optionally, a response handler for a missing file or directory
 //
 // Info also contains one of the following:
 // - content: the stringified content that should be served at this path
@@ -684,7 +685,8 @@ WebAppInternals.staticFilesMiddleware = async function(
   staticFilesByArch,
   req,
   res,
-  next
+  next,
+  resolveStaticFile = getStaticFileInfo
 ) {
   var pathname = parseRequest(req).pathname;
   try {
@@ -748,9 +750,11 @@ WebAppInternals.staticFilesMiddleware = async function(
     return;
   }
 
-  const info = getStaticFileInfo(staticFilesByArch, pathname, path, arch);
+  // Resolve only after the client resumes: rebuilding replaces its manifest.
+  // Integrations can supply request-local metadata without changing that map.
+  const info = resolveStaticFile(staticFilesByArch, pathname, path, arch);
   if (!info) {
-    next();
+    if (!res.writableEnded) next();
     return;
   }
   // "send" will handle HEAD & GET requests
@@ -827,11 +831,19 @@ WebAppInternals.staticFilesMiddleware = async function(
       lastModified: false, // don't set last-modified based on the file date
     })
       .on('error', function(err) {
+        if (err.status === 404 && info.onNotFound && !res.headersSent) {
+          info.onNotFound(res);
+          return;
+        }
         Log.error('Error serving static file ' + err);
         res.writeHead(500);
         res.end();
       })
       .on('directory', function() {
+        if (info.onNotFound && !res.headersSent) {
+          info.onNotFound(res);
+          return;
+        }
         Log.error('Unexpected directory ' + info.absolutePath);
         res.writeHead(500);
         res.end();
@@ -882,6 +894,8 @@ function getStaticFileInfo(staticFilesByArch, originalPath, path, arch) {
 
   return info;
 }
+
+WebAppInternals.getStaticFileInfo = getStaticFileInfo;
 
 // Parse the passed in port value. Return the port as-is if it's a String
 // (e.g. a Windows Server style named pipe), otherwise return the port as an
@@ -1427,28 +1441,6 @@ async function runWebAppServer() {
   // stream_server.js kills all the current request handlers when installing its
   // own.
   httpServer.on('request', WebApp._timeoutAdjustmentRequestCallback);
-
-  // If the client gave us a bad request, tell it instead of just closing the
-  // socket. This lets load balancers in front of us differentiate between "a
-  // server is randomly closing sockets for no reason" and "client sent a bad
-  // request".
-  //
-  // This will only work on Node 6; Node 4 destroys the socket before calling
-  // this event. See https://github.com/nodejs/node/pull/4557/ for details.
-  httpServer.on('clientError', (err, socket) => {
-    // Pre-Node-6, do nothing.
-    if (socket.destroyed) {
-      return;
-    }
-
-    if (err.message === 'Parse Error') {
-      socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
-    } else {
-      // For other errors, use the default behavior as if we had no clientError
-      // handler.
-      socket.destroy(err);
-    }
-  });
 
   const suppressErrors = function() {
     suppressExpressErrors = true;

@@ -1,6 +1,6 @@
 Package.describe({
   summary: "Login service for Google accounts",
-  version: '1.4.2-beta360.3',
+  version: '1.4.2',
 });
 
 Package.onUse(api => {
