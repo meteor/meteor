@@ -8,7 +8,10 @@ import { waitForCollectionIndexes } from './accounts_collection_test_helpers.js'
 Meteor.methods({
   getCurrentLoginToken: async function () {
     return Accounts._getLoginToken(this.connection.id);
-  }
+  },
+  getCurrentUserId: function () {
+    return this.userId;
+  },
 });
 
 Tinytest.addAsync('accounts - config - token lifetime', async test => {
@@ -416,6 +419,54 @@ Tinytest.addAsync(
       test.equal(user.services.resume.loginTokens, []);
     } finally {
       await delayed?.restore();
+      conn.disconnect();
+      await Accounts.users.removeAsync(userId);
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'accounts - logoutAllClients completes local logout when token clear rejects',
+  async test => {
+    const userId = await Accounts.insertUserDoc({}, { username: Random.id() });
+    const stampedToken = Accounts._generateStampedLoginToken();
+    await Accounts._insertLoginToken(userId, stampedToken);
+    const conn = DDP.connect(Meteor.absoluteUrl());
+    const hadOwnUpdate = Object.hasOwn(Accounts.users, 'updateAsync');
+    const originalUpdate = Accounts.users.updateAsync;
+    let loggedOutUserId = null;
+    const onLogoutStopper = Accounts.onLogout(({ user }) => {
+      if (user?._id === userId) {
+        loggedOutUserId = user._id;
+      }
+    });
+    try {
+      await conn.callAsync('login', { resume: stampedToken.token });
+      test.equal(await conn.callAsync('getCurrentUserId'), userId);
+
+      Accounts.users.updateAsync = function (selector, modifier, ...rest) {
+        const loginTokens = modifier?.$set?.['services.resume.loginTokens'];
+        if (Array.isArray(loginTokens) && loginTokens.length === 0) {
+          return Promise.reject(new Meteor.Error('clear-failed', 'Failed to clear tokens'));
+        }
+        return originalUpdate.call(this, selector, modifier, ...rest);
+      };
+
+      await test.throwsAsync(
+        async () => await conn.callAsync('logoutAllClients'),
+        /Failed to clear tokens/
+      );
+
+      test.equal(await conn.callAsync('getCurrentUserId'), null);
+      test.equal(await conn.callAsync('getCurrentLoginToken'), null);
+      test.equal(loggedOutUserId, userId);
+    } finally {
+      if (hadOwnUpdate) {
+        Accounts.users.updateAsync = originalUpdate;
+      } else {
+        delete Accounts.users.updateAsync;
+      }
+      onLogoutStopper.stop();
       conn.disconnect();
       await Accounts.users.removeAsync(userId);
     }
