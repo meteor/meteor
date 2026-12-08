@@ -511,7 +511,7 @@ EJSON.equals = (a, b, options) => {
   }
 
   if (aIsArray && bIsArray) {
-    if (a.length !== b.length) {
+    if (a.length !== b.length || isPolyfillBinary(a) !== isPolyfillBinary(b)) {
       return false;
     }
     for (i = 0; i < a.length; i++) {
