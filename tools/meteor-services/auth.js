@@ -119,14 +119,12 @@ var sessionMethodCaller = function (methodName, options) {
         }, options.timeout);
       }
 
-    }).then(function (result) {
+    }).then(async function (result) {
       cleanUp();
 
       if (result) {
         if (result.session) {
-          // The bindEnvironment call above ensures the file IO operations
-          // that happen in auth.setSessionId take place in a Fiber.
-          auth.setSessionId(config.getAccountsDomain(), result.session);
+          await auth.setSessionId(config.getAccountsDomain(), result.session);
         }
         result = result.result;
       }
@@ -518,14 +516,13 @@ var doInteractivePasswordLogin = async function (options) {
     }
   }
 
-  if (result.session) {
-    auth.setSessionId(config.getAccountsDomain(), result.session);
-  }
-
   var data = readSessionData();
   logOutAllSessions(data);
   var session = getSession(data, config.getAccountsDomain());
   ensureSessionType(session, "meteor-account");
+  if (result.session) {
+    session.session = result.session;
+  }
   session.username = result.username;
   session.userId = result.id;
   session.token = result.token;
@@ -876,7 +873,7 @@ exports.getSessionId = function (domain, sessionData) {
 exports.setSessionId = function (domain, sessionId) {
   var data = readSessionData();
   getSession(data, domain).session = sessionId;
-  writeSessionData(data);
+  return writeSessionData(data);
 };
 
 exports.getSessionToken = function (domain) {
