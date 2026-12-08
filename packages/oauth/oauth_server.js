@@ -134,13 +134,16 @@ OAuth._checkRedirectUrlOrigin = redirectUrl => {
   );
 };
 
-const middleware = async (req, res) => {
+const middleware = async (req, res, next) => {
+  // A registered service name can contain literal percent escapes.
+  const serviceName = req.path.split('/')[1];
+  if (!serviceName) return next();
+
   let requestData;
 
   // Make sure to catch any exceptions because otherwise we'd crash
   // the runner
   try {
-    const { service: serviceName } = req.params;
     const service = registeredServices[serviceName];
 
     // Skip everything if there's no service set by the oauth middleware
@@ -198,7 +201,7 @@ const middleware = async (req, res) => {
 
 // Match the original, case-sensitive callback prefix, including provider suffixes.
 const router = WebApp.express.Router({ caseSensitive: true });
-router.use('/_oauth/:service',
+router.use('/_oauth',
   WebApp.express.json(),
   WebApp.express.urlencoded(),
   middleware

@@ -23,7 +23,7 @@ const testPendingCredential = async function (test, method) {
     // simulate logging in using foobook
     const req = {
       method,
-      params: { service: serviceName }
+      path: `/${serviceName}`
     };
 
     const payload = {

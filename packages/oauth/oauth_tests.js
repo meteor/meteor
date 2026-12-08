@@ -152,7 +152,7 @@ Tinytest.addAsync("oauth - _endOfLoginResponse with redirect loginStyle supports
 );
 
 Tinytest.addAsync('oauth - HTTP callback routing and request data', async test => {
-  const serviceName = Random.id();
+  const serviceName = `${Random.id()}%20sso`;
   const version = Random.id();
   const url = Meteor.absoluteUrl(`_oauth/${serviceName}`);
   await ServiceConfiguration.configurations.insertAsync({ service: serviceName });

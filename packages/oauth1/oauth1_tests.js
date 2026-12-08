@@ -44,7 +44,7 @@ const testPendingCredential = async (test, method) => {
 
     const req = {
       method,
-      params: { service: serviceName }
+      path: `/${serviceName}`
     };
 
     const payload = {
