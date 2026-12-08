@@ -24,6 +24,29 @@ import TestFailure from './test-failure.js';
 import { execFileAsync } from '../utils/processes';
 
 let runningTest = null;
+let runningTestSandboxRoots = [];
+
+const CLEANUP_EXIT_WAIT_MS = 10 * 1000;
+
+export function trackSandbox(root) {
+  if (runningTest) {
+    runningTestSandboxRoots.push(root);
+  }
+}
+
+// Without this a test group keeps every test's sandbox until self-test exits, or for
+// good under METEOR_SAVE_TMPDIRS, and fills a CI runner's disk. METEOR_SAVE_TMPDIRS
+// still keeps a failed test's sandboxes to inspect.
+async function deleteSandboxes(roots, failure) {
+  if (failure && process.env.METEOR_SAVE_TMPDIRS) {
+    return;
+  }
+  await Promise.all(roots.map((root) =>
+    files.rm_recursive_async(root).then(
+      () => files.changeTempDirStatus(root, false),
+      () => {},
+    )));
+}
 
 export default class Run {
   constructor(execPath, options) {
@@ -55,9 +78,7 @@ export default class Run {
       this.env.METEOR_TEST_FAKE_MONGOD_CONTROL_PORT = this.fakeMongoPort;
     }
 
-    runningTest.onCleanup(() => {
-      this._stopWithoutWaiting();
-    });
+    runningTest.onCleanup(() => this._stopForCleanup());
   }
 
   // Set command-line arguments. This may be called multiple times as
@@ -340,13 +361,18 @@ export default class Run {
     }
   }
 
-  // Like stop, but doesn't wait for it to exit.
-  _stopWithoutWaiting() {
+  // Like stop, but gives up waiting after CLEANUP_EXIT_WAIT_MS instead of failing,
+  // so the test's sandbox is deleted after its processes exit.
+  async _stopForCleanup() {
     if (this.exitStatus === undefined && this.proc) {
       if (this.client) {
         this.client.stop();
       }
       this._killProcess();
+      await new Promise((resolve) => {
+        this.exitPromiseResolvers.push(resolve);
+        setTimeout(resolve, CLEANUP_EXIT_WAIT_MS).unref();
+      });
     }
   }
 
@@ -470,6 +496,10 @@ export default class Run {
     }
 
     test.durationMs = +(new Date) - startTime;
+
+    const sandboxRoots = runningTestSandboxRoots;
+    runningTestSandboxRoots = [];
+    await deleteSandboxes(sandboxRoots, failure);
 
     if (failure) {
       let checkmark;
