@@ -1,0 +1,50 @@
+name: GitHub OAuth sandbox
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  github:
+    if: github.repository == 'meteor/meteor' && github.ref == 'refs/heads/devel'
+    runs-on: ubuntu-latest
+    environment: oauth-sandbox
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install browser and app dependencies
+        run: |
+          cd tools/e2e-tests
+          npm ci
+          npx playwright install --with-deps chromium
+          cd ../native-tests/apps/github-oauth
+          "$GITHUB_WORKSPACE/meteor" npm install
+      - name: Configure sandbox and start Meteor
+        working-directory: tools/native-tests/apps/github-oauth
+        env:
+          CLIENT_ID: ${{ vars.OAUTH_TEST_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.OAUTH_TEST_CLIENT_SECRET }}
+        run: |
+          umask 077
+          settings="$RUNNER_TEMP/github-settings.json"
+          node -e 'const {CLIENT_ID:clientId,CLIENT_SECRET:secret}=process.env; if (!clientId || !secret) process.exit(1); process.stdout.write(JSON.stringify({packages:{"service-configuration":{github:{clientId,secret,loginStyle:"popup"}}}}))' > "$settings"
+          unset CLIENT_SECRET
+          "$GITHUB_WORKSPACE/meteor" run --settings "$settings" > /dev/null 2>&1 &
+          server=$!
+          for attempt in {1..120}; do
+            kill -0 "$server" || exit 1
+            if curl -fsS -o /dev/null http://localhost:3000 2>/dev/null; then exit 0; fi
+            sleep 5
+          done
+          exit 1
+      - name: Check login, session resume, logout and returning login
+        env:
+          OAUTH_TEST_GITHUB_SESSION: ${{ secrets.OAUTH_TEST_GITHUB_SESSION }}
+          OAUTH_TEST_LOGIN: ${{ vars.OAUTH_TEST_LOGIN }}
+        run: node tools/e2e-tests/scripts/live-github-oauth.js

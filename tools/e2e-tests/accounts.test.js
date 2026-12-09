@@ -1129,6 +1129,86 @@ function defineAccountsScenarios(storageMode, getCtx) {
     });
   });
 
+  describe('GitHub OAuth browser flows', () => {
+    const authorize = 'https://github.com/login/oauth/authorize?**';
+    let provider;
+    beforeEach(async () => {
+      const { page } = getCtx();
+      const origin = new URL(page.url()).origin;
+      await page.waitForFunction(() =>
+        window.ServiceConfiguration.configurations.findOne({ service: 'github' })?.clientId,
+      );
+      provider = async route => {
+        const params = new URL(route.request().url()).searchParams;
+        const callback = new URL(params.get('redirect_uri'));
+        if (callback.origin !== origin || callback.pathname !== '/_oauth/github' ||
+            params.get('client_id') !== 'fake-github-client' || !params.get('state')) {
+          return route.abort();
+        }
+        callback.searchParams.set('state', params.get('state'));
+        function link(label, key, value) {
+          const url = new URL(callback);
+          url.searchParams.set(key, value);
+          return `<a href="${url.href.replace(/&/g, '&amp;')}">${label}</a>`;
+        }
+        await route.fulfill({
+          contentType: 'text/html',
+          body: [
+            link('Approve', 'code', 'test-authorization-code'),
+            link('Deny', 'error', 'access_denied'),
+            link('Expired code', 'code', 'expired'),
+          ].join(' '),
+        });
+      };
+      await page.context().route(authorize, provider);
+    });
+
+    afterEach(async () => {
+      if (provider) await getCtx().page.context().unroute(authorize, provider);
+    });
+
+    async function signIn(page, decision) {
+      const popupReady = page.waitForEvent('popup');
+      const result = page.evaluate(() => new Promise(resolve => {
+        window.Meteor.loginWithGithub(error => resolve(!error));
+      }));
+      const popup = await popupReady;
+      await popup.getByRole('link', { name: 'Approve' }).waitFor();
+      if (decision === 'Close') await popup.close();
+      else await popup.getByRole('link', { name: decision }).click({ noWaitAfter: true });
+      return result;
+    }
+
+    it('authenticates, logs out and returns to the same account', async () => {
+      const { page } = getCtx();
+      expect(await signIn(page, 'Approve')).toBe(true);
+      const first = await expectLoggedIn(page);
+      const user = await getUser(page, first.userId);
+      expect(user.services.github.username).toBe('oauth-fixture');
+      await logout(page);
+      await expectLoggedOut(page);
+      expect(await signIn(page, 'Approve')).toBe(true);
+      await expectLoggedIn(page, first.userId);
+    });
+
+    it('returns to the app after a full-page redirect', async () => {
+      const { page } = getCtx();
+      const appUrl = page.url();
+      await page.evaluate(() => { window.Meteor.loginWithGithub({ loginStyle: 'redirect' }); });
+      await page.getByRole('link', { name: 'Approve' }).click();
+      await page.waitForURL(appUrl);
+      await page.waitForFunction(() => window.Meteor?.userId());
+      const state = await expectLoggedIn(page);
+      expect((await getUser(page, state.userId)).services.github.username).toBe('oauth-fixture');
+    });
+
+    it.each(['Deny', 'Close', 'Expired code'])('stays signed out after %s', async decision => {
+      const { page } = getCtx();
+      expect(await signIn(page, decision)).toBe(false);
+      await expectLoggedOut(page);
+    });
+  });
+
   describe('accounts-* OAuth provider wrappers', () => {
     const providers = [
       {

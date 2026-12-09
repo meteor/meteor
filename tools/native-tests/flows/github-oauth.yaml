@@ -6,17 +6,20 @@ appId: com.meteor.githuboauth
     visible: "Sign in with GitHub"
     timeout: 120000
 - assertVisible: "signed out"
-- tapOn: "Sign in with GitHub"
-# Complete any GitHub sign-in, MFA, and consent in the popup while Maestro waits.
-- extendedWaitUntil:
-    visible: "Verify GitHub session"
-    timeout: 180000
-- tapOn: "Verify GitHub session"
-- extendedWaitUntil:
-    visible: "^Verified GitHub user ${EXPECTED_LOGIN}$"
-    timeout: 30000
-- tapOn: "Log out"
-- extendedWaitUntil:
-    visible: "Sign in with GitHub"
-    timeout: 30000
-- assertVisible: "signed out"
+- repeat:
+    times: 2
+    commands:
+      - tapOn: "Sign in with GitHub"
+      # Complete any GitHub sign-in, MFA, and consent in the popup while Maestro waits.
+      - extendedWaitUntil:
+          visible: "Verify GitHub session"
+          timeout: 180000
+      - tapOn: "Verify GitHub session"
+      - extendedWaitUntil:
+          visible: "^Verified GitHub user ${EXPECTED_LOGIN}$"
+          timeout: 30000
+      - tapOn: "Log out"
+      - extendedWaitUntil:
+          visible: "Sign in with GitHub"
+          timeout: 30000
+      - assertVisible: "signed out"
