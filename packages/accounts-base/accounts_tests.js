@@ -7,7 +7,10 @@ import { Random } from 'meteor/random';
 Meteor.methods({
   getCurrentLoginToken: async function () {
     return Accounts._getLoginToken(this.connection.id);
-  }
+  },
+  getCurrentUserId: function () {
+    return this.userId;
+  },
 });
 
 Tinytest.addAsync('accounts - config - token lifetime', async test => {
@@ -269,7 +272,15 @@ Tinytest.addAsync(
         // close callback in accounts.
         serverConn.onClose(() => {
           test.isFalse(Accounts._getAccountData(serverConn.id, 'connection'));
-          onComplete();
+          try {
+            // A method finishing after onClose must not recreate its observer.
+            Accounts._setLoginToken(Random.id(), serverConn, Random.id());
+            test.isUndefined(Accounts._getUserObserve(serverConn.id));
+          } finally {
+            Accounts._removeTokenFromConnection(serverConn.id);
+            clientConn.close();
+            onComplete();
+          }
         });
 
         test.isTrue(Accounts._getAccountData(serverConn.id, 'connection'));
@@ -343,6 +354,130 @@ Tinytest.addAsync('accounts - remove other tokens', async (test) => {
         throw new Error("accounts - remove other tokens timed out");
       }
     );
+  }
+);
+
+// Delays the write that clears every login token of a user, so tests can
+// assert that callers wait for it instead of racing with it.
+const delayLoginTokensClear = (users, userId, delayMs = 100) => {
+  const hadOwnUpdate = Object.hasOwn(users, 'updateAsync');
+  const originalUpdate = users.updateAsync;
+  const writes = [];
+  users.updateAsync = function (selector, modifier, ...rest) {
+    const loginTokens = modifier?.$set?.['services.resume.loginTokens'];
+    if (selector === userId && Array.isArray(loginTokens) && loginTokens.length === 0) {
+      const write = new Promise(resolve => setTimeout(resolve, delayMs))
+        .then(() => originalUpdate.call(this, selector, modifier, ...rest));
+      writes.push(write);
+      return write;
+    }
+    return originalUpdate.call(this, selector, modifier, ...rest);
+  };
+  return {
+    writes,
+    async restore() {
+      if (hadOwnUpdate) {
+        users.updateAsync = originalUpdate;
+      } else {
+        delete users.updateAsync;
+      }
+      await Promise.allSettled(writes);
+    },
+  };
+};
+
+Tinytest.addAsync(
+  'accounts - _clearAllLoginTokens resolves after the tokens are cleared',
+  async test => {
+    const userId = await Accounts.insertUserDoc({}, { username: Random.id() });
+    let delayed;
+    try {
+      await Accounts._insertLoginToken(userId, Accounts._generateStampedLoginToken());
+      delayed = delayLoginTokensClear(Accounts.users, userId);
+      await Accounts._clearAllLoginTokens(userId);
+      test.equal(delayed.writes.length, 1);
+      const user = await Accounts.users.findOneAsync(userId);
+      test.equal(user.services.resume.loginTokens, []);
+    } finally {
+      await delayed?.restore();
+      await Accounts.users.removeAsync(userId);
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'accounts - logoutAllClients clears tokens before returning',
+  async test => {
+    const userId = await Accounts.insertUserDoc({}, { username: Random.id() });
+    const stampedTokens = [
+      Accounts._generateStampedLoginToken(),
+      Accounts._generateStampedLoginToken(),
+    ];
+    const conn = DDP.connect(Meteor.absoluteUrl());
+    let delayed;
+    try {
+      for (const stampedToken of stampedTokens) {
+        await Accounts._insertLoginToken(userId, stampedToken);
+      }
+      await conn.callAsync('login', { resume: stampedTokens[0].token });
+      delayed = delayLoginTokensClear(Accounts.users, userId);
+      await conn.callAsync('logoutAllClients');
+      test.equal(delayed.writes.length, 1);
+      const user = await Accounts.users.findOneAsync(userId);
+      test.equal(user.services.resume.loginTokens, []);
+    } finally {
+      await delayed?.restore();
+      conn.close();
+      await Accounts.users.removeAsync(userId);
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'accounts - logoutAllClients completes local logout when token clear rejects',
+  async test => {
+    const userId = await Accounts.insertUserDoc({}, { username: Random.id() });
+    const stampedToken = Accounts._generateStampedLoginToken();
+    const conn = DDP.connect(Meteor.absoluteUrl());
+    const hadOwnUpdate = Object.hasOwn(Accounts.users, 'updateAsync');
+    const originalUpdate = Accounts.users.updateAsync;
+    let loggedOutUserId = null;
+    const onLogoutStopper = Accounts.onLogout(({ user }) => {
+      if (user?._id === userId) {
+        loggedOutUserId = user._id;
+      }
+    });
+    try {
+      await Accounts._insertLoginToken(userId, stampedToken);
+      await conn.callAsync('login', { resume: stampedToken.token });
+      test.equal(await conn.callAsync('getCurrentUserId'), userId);
+
+      Accounts.users.updateAsync = function (selector, modifier, ...rest) {
+        const loginTokens = modifier?.$set?.['services.resume.loginTokens'];
+        if (selector === userId && Array.isArray(loginTokens) && loginTokens.length === 0) {
+          return Promise.reject(new Meteor.Error('clear-failed', 'Failed to clear tokens'));
+        }
+        return originalUpdate.call(this, selector, modifier, ...rest);
+      };
+
+      await test.throwsAsync(
+        async () => await conn.callAsync('logoutAllClients'),
+        error => error.error === 'logout-all-clients-failed'
+      );
+
+      test.equal(await conn.callAsync('getCurrentUserId'), null);
+      test.equal(await conn.callAsync('getCurrentLoginToken'), null);
+      test.equal(loggedOutUserId, userId);
+    } finally {
+      if (hadOwnUpdate) {
+        Accounts.users.updateAsync = originalUpdate;
+      } else {
+        delete Accounts.users.updateAsync;
+      }
+      onLogoutStopper.stop();
+      conn.close();
+      await Accounts.users.removeAsync(userId);
+    }
   }
 );
 

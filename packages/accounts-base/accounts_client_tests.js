@@ -542,6 +542,36 @@ Tinytest.addAsync('accounts - logoutAllClients', function (test, done) {
   });
 });
 
+Tinytest.addAsync('accounts - logoutAllClients clears local credentials on partial failure', async test => {
+  const conn = DDP.connect(Meteor.absoluteUrl());
+  const accounts = new AccountsClient({
+    connection: conn,
+    collection: 'logout-all-clients-test-users',
+    clientStorage: 'none',
+  });
+  const userId = Random.id();
+  const token = Random.id();
+  const logoutError = new Meteor.Error('logout-all-clients-failed');
+
+  try {
+    await accounts.makeClientLoggedIn(userId, token);
+    test.equal(accounts._storedLoginToken(), token);
+
+    conn.applyAsync = async () => { throw logoutError; };
+    await test.throwsAsync(
+      () => accounts.logoutAllClientsAsync(),
+      error => error === logoutError
+    );
+
+    test.isFalse(accounts._storedLoginToken());
+    test.equal(conn.userId(), null);
+    test.isFalse(accounts.loggingOut());
+  } finally {
+    clearInterval(accounts._pollIntervalTimer);
+    conn.close();
+  }
+});
+
 Tinytest.addAsync('accounts - storage', async function (test) {
   const expectWhenSessionStorage = () => {
     test.isNotUndefined(sessionStorage.getItem('Meteor.loginToken'));

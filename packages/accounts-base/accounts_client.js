@@ -1,4 +1,4 @@
-import {AccountsCommon} from "./accounts_common.js";
+import { AccountsCommon, LOGOUT_ALL_CLIENTS_FAILED } from "./accounts_common.js";
 
 // Five total attempts span the default ten-second cookie endpoint quota
 // window, while keeping startup recovery bounded.
@@ -196,10 +196,19 @@ export class AccountsClient extends AccountsCommon {
       // TODO[FIBERS]: Look this { wait: true } later.
       wait: true
     })
-      .then(async (result) => {
+      .then(
+        () => undefined,
+        error => {
+          // The server signed out this connection before returning this error.
+          if (error?.error !== LOGOUT_ALL_CLIENTS_FAILED) throw error;
+          return error;
+        }
+      )
+      .then(async logoutError => {
         this._loggingOut.set(false);
         this._loginCallbacksCalled = false;
         await this.makeClientLoggedOut();
+        if (logoutError) throw logoutError;
         callback?.();
       })
       .catch((e) => {
