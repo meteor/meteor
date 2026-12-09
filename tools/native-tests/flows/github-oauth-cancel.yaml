@@ -1,0 +1,14 @@
+appId: com.meteor.githuboauth
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Sign in with GitHub"
+    timeout: 120000
+- tapOn: "Sign in with GitHub"
+# The operator closes the provider popup or declines consent in GitHub.
+- extendedWaitUntil:
+    visible: "GitHub sign-in did not complete"
+    timeout: 180000
+- assertVisible: "signed out"
+- assertNotVisible: "Verify GitHub session"

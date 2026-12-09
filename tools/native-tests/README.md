@@ -107,3 +107,19 @@ Complete provider sign-in, MFA, and consent interactively. Let the popup
 close itself. Repeat on the other platform. Record the candidate SHA, device
 and OS, Maestro version, and outcome separately. Keep Maestro debug output,
 screenshots, and OAuth callback URLs private.
+
+For the manual GitHub Actions browser run, register a separate loopback OAuth
+App with callback `http://localhost:3000/_oauth/github`. Protect the
+`oauth-sandbox` environment with reviewer approval and restrict deployments to
+`devel`. Set environment variables `OAUTH_TEST_CLIENT_ID` and `OAUTH_TEST_LOGIN`,
+and environment secrets `OAUTH_TEST_CLIENT_SECRET` and `OAUTH_TEST_GITHUB_SESSION`.
+The session is the current GitHub `user_session` cookie of a dedicated test
+identity that has already granted the app consent. Use an account with no
+repository or organization access. Renew the session interactively when GitHub
+expires it or requires reauthentication. Dispatch **GitHub OAuth sandbox** on
+`devel`. The hosted runner discards the local test database and settings.
+
+The native success flow signs in twice with a logout in between. To check a
+failed return, run `github-oauth-cancel.yaml` on each device and close the
+popup. Repeat with consent revoked for the test identity and decline the
+provider prompt. Both runs require a visible cancellation and a signed-out app.

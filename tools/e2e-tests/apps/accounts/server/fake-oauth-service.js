@@ -61,3 +61,30 @@ export async function primeOAuthCredential({ serviceName, serviceData, options }
 
   return { credentialToken, credentialSecret };
 }
+
+// Exercise the GitHub adapter with the ordinary Meteor callback and account
+// lookup. Only the provider's outbound HTTP responses are simulated.
+const originalFetch = OAuth._fetch;
+OAuth._fetch = async function (url, method, options) {
+  const request = new URL(url);
+  if (request.origin === 'https://github.com' &&
+      request.pathname === '/login/oauth/access_token') {
+    const valid = method === 'POST' &&
+      request.searchParams.get('code') === 'test-authorization-code' &&
+      request.searchParams.get('client_secret') === 'fake-github-secret';
+    return Response.json(valid
+      ? { access_token: 'test-github-access-token' }
+      : { error: 'bad_verification_code' });
+  }
+  if (request.origin === 'https://api.github.com') {
+    if (options.headers.Authorization !== 'token test-github-access-token') {
+      throw new Error('Missing fixture access token');
+    }
+    if (request.pathname === '/user') {
+      return Response.json({ id: 901, login: 'oauth-fixture' });
+    }
+    if (request.pathname === '/user/emails') return Response.json([]);
+    throw new Error('Unexpected GitHub API path');
+  }
+  return originalFetch.call(this, url, method, options);
+};
