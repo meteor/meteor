@@ -1,6 +1,7 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
+    "skipLibCheck": false,
     "types": ["node"],
     "paths": {
       "meteor/meteor": ["./packages/meteor/meteor.native.d.ts"],
