@@ -16,6 +16,13 @@ if (Meteor.isCordova) {
   Meteor.startup(() => {
     const root = document.getElementById('native-oauth');
     const status = document.createElement('p');
+    status.setAttribute('role', 'status');
+    status.tabIndex = -1;
+    function report(message) {
+      status.textContent = message;
+      status.focus();
+    }
+
     function button(label, action) {
       const el = document.createElement('button');
       el.textContent = label;
@@ -29,11 +36,11 @@ if (Meteor.isCordova) {
         status.textContent = '';
         Meteor[login](async error => {
           if (error) {
-            status.textContent = Meteor.userId() ? 'Unexpected session' : 'Login cancelled';
+            report(Meteor.userId() ? 'Unexpected session' : 'Login cancelled');
             return;
           }
           const id = await Meteor.callAsync('_e2e.oauthIdentity', service);
-          status.textContent = 'Verified ' + service + ' ' + id;
+          report('Verified ' + service + ' ' + id);
         });
       });
       Tracker.autorun(() => {
@@ -42,7 +49,7 @@ if (Meteor.isCordova) {
       });
     }
     button('Log out', () => Meteor.logout(error => {
-      status.textContent = error || Meteor.userId() ? 'Logout failed' : 'Signed out';
+      report(error || Meteor.userId() ? 'Logout failed' : 'Signed out');
     }));
   });
 }
