@@ -44,6 +44,11 @@
     }
   }
 
+  if (config.isCordova && !config.setCredentialToken) {
+    // Let the InAppBrowser finish a declined login without a credential.
+    window.location.hash = "cancelled";
+  }
+
   if (! config.isCordova) {
     document.getElementById("completedText").style.display = "block";
     document.getElementById("loginCompleted").onclick = function() { window.close() };
