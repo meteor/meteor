@@ -265,6 +265,16 @@ export namespace Accounts {
 
   function validateNewUser(func: Function): boolean;
 
+  interface LoginValidationAttempt extends Omit<IValidateLoginAttemptCbOpts, "user" | "error"> {
+    user?: Meteor.User;
+    error?: Error | Meteor.Error;
+    /** Reject this attempt and revoke its verified resume token, if present. */
+    rejectAndRevokeResumeToken(): false;
+  }
+
+  function validateLoginAttempt(
+    func: (attempt: LoginValidationAttempt) => boolean | Promise<boolean>
+  ): { stop: () => void };
   function validateLoginAttempt(
     func: Function
   ): {

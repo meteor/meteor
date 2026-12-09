@@ -482,6 +482,157 @@ Tinytest.addAsync(
 );
 
 Tinytest.addAsync(
+  'accounts - resume validation - revoke only the idle session',
+  async test => {
+    const username = Random.id();
+    const password = Random.secret();
+    const userId = await Accounts.createUserAsync({ username, password });
+    const active = DDP.connect(Meteor.absoluteUrl());
+    const idle = DDP.connect(Meteor.absoluteUrl());
+    const reconnecting = DDP.connect(Meteor.absoluteUrl());
+    let idleConnectionClosed = false;
+    const observeIdle = Accounts.onLogin(attempt => {
+      if (attempt.user?._id === userId && attempt.type === 'resume') {
+        attempt.connection.onClose(() => { idleConnectionClosed = true; });
+      }
+    });
+    let policy;
+    try {
+      const credentials = { user: { username }, password };
+      const activeLogin = await active.callAsync('login', credentials);
+      const idleLogin = await reconnecting.callAsync('login', credentials);
+      await idle.callAsync('login', { resume: idleLogin.token });
+      observeIdle.stop();
+
+      policy = Accounts.validateLoginAttempt(async attempt => {
+        if (attempt.type === 'resume' && attempt.user?._id === userId) {
+          return attempt.rejectAndRevokeResumeToken();
+        }
+        return true;
+      });
+      // The requesting connection already has a different session. Revocation
+      // must target the token presented for resume, even on this connection.
+      await test.throwsAsync(
+        () => active.callAsync('login', { resume: idleLogin.token }), 'Login forbidden');
+      policy.stop();
+
+      const user = await Accounts.users.findOneAsync(userId);
+      test.equal(user.services.resume.loginTokens.map(entry => entry.hashedToken),
+        [Accounts._hashLoginToken(activeLogin.token)]);
+      await waitUntil(() => idleConnectionClosed, { description: 'idle session closed' });
+      test.equal(await active.callAsync('getConnectionUserId'), userId);
+      await test.throwsAsync(
+        () => active.callAsync('login', { resume: idleLogin.token }), 'logged out by the server');
+      const freshLogin = await reconnecting.callAsync('login', credentials);
+      test.equal(freshLogin.id, userId);
+      test.notEqual(freshLogin.token, idleLogin.token);
+    } finally {
+      policy?.stop();
+      observeIdle.stop();
+      active.disconnect();
+      idle.disconnect();
+      reconnecting.disconnect();
+      await Accounts.users.removeAsync(userId);
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'accounts - resume validation - ordinary denials preserve the session',
+  async test => {
+    const userId = await Accounts.insertUserDoc({}, { username: Random.id() });
+    const session = Accounts._generateStampedLoginToken();
+    await Accounts._insertLoginToken(userId, session);
+    const connection = DDP.connect(Meteor.absoluteUrl());
+    let temporaryFailure = false;
+    const policy = Accounts.validateLoginAttempt(attempt => {
+      if (attempt.user?._id !== userId) return true;
+      if (temporaryFailure) throw new Meteor.Error(503, 'Validator unavailable');
+      return false;
+    });
+    const resume = () => connection.callAsync('login', { resume: session.token });
+    try {
+      await test.throwsAsync(resume, 'Login forbidden');
+      temporaryFailure = true;
+      await test.throwsAsync(resume, 'Validator unavailable');
+      policy.stop();
+      test.equal((await resume()).id, userId);
+    } finally {
+      policy.stop();
+      connection.disconnect();
+      await Accounts.users.removeAsync(userId);
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'accounts - resume validation - rejection without a verified token',
+  async test => {
+    const username = Random.id();
+    const credentials = { user: { username }, password: Random.secret() };
+    const userId = await Accounts.createUserAsync({ username, password: credentials.password });
+    const connection = DDP.connect(Meteor.absoluteUrl());
+    let policy;
+    try {
+      const current = await connection.callAsync('login', credentials);
+      const expired = { token: Random.secret(), when: new Date(0) };
+      await Accounts._insertLoginToken(userId, expired);
+      policy = Accounts.validateLoginAttempt(attempt => {
+        if (attempt.user?._id === userId) return attempt.rejectAndRevokeResumeToken();
+        return true;
+      });
+
+      await test.throwsAsync(() => connection.callAsync('login', credentials), 'Login forbidden');
+      await test.throwsAsync(
+        () => connection.callAsync('login', { resume: expired.token }), 'session has expired');
+      test.equal(await connection.callAsync('getCurrentLoginToken'), Accounts._hashLoginToken(current.token));
+      const user = await Accounts.users.findOneAsync(userId);
+      test.equal(user.services.resume.loginTokens.map(entry => entry.hashedToken),
+        [Accounts._hashLoginToken(current.token), Accounts._hashLoginToken(expired.token)]);
+    } finally {
+      policy?.stop();
+      connection.disconnect();
+      await Accounts.users.removeAsync(userId);
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'accounts - resume validation - reports a revocation write failure',
+  async test => {
+    const userId = await Accounts.insertUserDoc({}, { username: Random.id() });
+    const session = Accounts._generateStampedLoginToken();
+    await Accounts._insertLoginToken(userId, session);
+    const connection = DDP.connect(Meteor.absoluteUrl());
+    const policy = Accounts.validateLoginAttempt(attempt =>
+      attempt.user?._id === userId ? attempt.rejectAndRevokeResumeToken() : true);
+    let failureReason;
+    const failureHook = Accounts.onLoginFailure(attempt => {
+      if (attempt.user?._id === userId) failureReason = attempt.error.reason;
+    });
+    const destroyToken = Accounts.destroyToken;
+    Accounts.destroyToken = async function (id, token) {
+      if (id === userId) throw new Meteor.Error(503, 'Session store unavailable');
+      return destroyToken.call(this, id, token);
+    };
+    try {
+      await test.throwsAsync(
+        () => connection.callAsync('login', { resume: session.token }), 'Session store unavailable');
+      test.equal(failureReason, 'Session store unavailable');
+      test.isNull(await connection.callAsync('getConnectionUserId'));
+      const user = await Accounts.users.findOneAsync(userId);
+      test.equal(user.services.resume.loginTokens.length, 1);
+    } finally {
+      delete Accounts.destroyToken;
+      failureHook.stop();
+      policy.stop();
+      connection.disconnect();
+      await Accounts.users.removeAsync(userId);
+    }
+  }
+);
+
+Tinytest.addAsync(
   'accounts - hook callbacks can access Meteor.userId()',
   async test => {
     const userId = await Accounts.insertUserDoc({}, { username: Random.id() });

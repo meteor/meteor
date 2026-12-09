@@ -7,6 +7,7 @@ import {
   LOGOUT_ALL_CLIENTS_FAILED,
 } from './accounts_common.js';
 import { URL } from 'meteor/url';
+const revokeVerifiedResumeToken = Symbol('revokeVerifiedResumeToken');
 
 const hasOwn = Object.prototype.hasOwnProperty;
 
@@ -251,11 +252,18 @@ export class AccountsServer extends AccountsCommon {
     this._additionalFindUserOnExternalLogin = func;
   }
 
-  async _validateLogin(connection, attempt) {
+  async _validateLogin(connection, attempt, revokeResumeToken) {
+    let revocationRequested = false;
+    const rejectAndRevokeResumeToken = () => {
+      revocationRequested = true;
+      return false;
+    };
     await this._validateLoginHook.forEachAsync(async (callback) => {
       let ret;
       try {
-        ret = await callback(cloneAttemptWithConnection(connection, attempt));
+        const validationAttempt = cloneAttemptWithConnection(connection, attempt);
+        validationAttempt.rejectAndRevokeResumeToken = rejectAndRevokeResumeToken;
+        ret = await callback(validationAttempt);
       }
       catch (e) {
         attempt.allowed = false;
@@ -266,7 +274,7 @@ export class AccountsServer extends AccountsCommon {
         attempt.error = e;
         return true;
       }
-      if (! ret) {
+      if (!ret || revocationRequested) {
         attempt.allowed = false;
         // don't override a specific error provided by a previous
         // validator or the initial attempt (eg "incorrect password").
@@ -275,6 +283,14 @@ export class AccountsServer extends AccountsCommon {
       }
       return true;
     });
+    if (!attempt.allowed && revocationRequested && revokeResumeToken) {
+      try {
+        await revokeResumeToken();
+      } catch (error) {
+        // Report a failed database write through the usual login failure hooks.
+        attempt.error = error;
+      }
+    }
   };
 
   async _successfulLogin(connection, attempt) {
@@ -525,10 +541,7 @@ export class AccountsServer extends AccountsCommon {
       attempt.user = user;
     }
 
-    // _validateLogin may mutate `attempt` by adding an error and changing allowed
-    // to false, but that's the only change it can make (and the user's callbacks
-    // only get a clone of `attempt`).
-    await this._validateLogin(methodInvocation.connection, attempt);
+    await this._validateLogin(methodInvocation.connection, attempt, result[revokeVerifiedResumeToken]);
 
     if (attempt.allowed) {
       const o = await this._loginUser(
@@ -1789,6 +1802,8 @@ const defaultResumeLoginHandler = async (accounts, options) => {
 
   return {
     userId: user._id,
+    // Capture only the token authenticated by the built-in resume handler.
+    [revokeVerifiedResumeToken]: () => accounts.destroyToken(user._id, hashedToken),
     stampedLoginToken: {
       token: options.resume,
       when: token.when
