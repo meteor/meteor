@@ -514,7 +514,7 @@ Meteor.methods({forgotPassword: async options => {
   const user = await Accounts.findUserByEmail(options.email, { fields: { emails: 1 } });
 
   if (!user) {
-    if (Accounts._options.ambiguousErrorMessages) return;
+    if (Accounts._options.ambiguousErrorMessages ?? true) return;
     Accounts._handleError("User not found");
   }
 
