@@ -4,6 +4,7 @@ $jUnit = Join-Path $env:TEMP 'self-test-junit-0.xml'
 $tests = @(
   '^assets'
   '^autoupdate'
+  '^modules - scan relative imports of an external npm dependency$'
   '^dynamic import.*development'
   'client refresh for application code'
   '^self-test catalog scan tolerates cold official catalog$'

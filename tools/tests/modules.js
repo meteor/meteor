@@ -6,6 +6,28 @@ var MONGO_LISTENING = {
   stdout: ' [initandlisten] waiting for connections on port',
 };
 
+selftest.define('modules - scan relative imports of an external npm dependency', async function () {
+  const assert = require('node:assert/strict');
+  const files = require('../fs/files');
+  const { sha1 } = require('../fs/watch');
+  const ImportScanner = require('../isobuild/import-scanner').default;
+  const scanner = new ImportScanner({
+    sourceRoot: files.mkdtemp('module-imports'),
+    bundleArch: 'web.browser',
+    nodeModulesPaths: [files.pathJoin(files.getDevBundle(), 'lib', 'node_modules')],
+    extensions: ['.js', '.json'],
+  });
+  const data = Buffer.from('require("@meteorjs/reify/lib/runtime");');
+  await scanner.addInputFiles([{ type: 'js', sourcePath: 'main.js', data, hash: sha1(data) }]);
+  await scanner.scanImports();
+
+  const ids = scanner.getOutputFiles().map(file => file.absModuleId);
+  for (const name of ['index.js', 'utils.js']) {
+    const id = `/node_modules/@meteorjs/reify/lib/runtime/${name}`;
+    assert.ok(ids.includes(id), `Missing browser module ${id}`);
+  }
+});
+
 async function startRun(sandbox) {
   var run = sandbox.run();
   await run.match('myapp');
