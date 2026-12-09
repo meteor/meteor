@@ -119,14 +119,12 @@ var sessionMethodCaller = function (methodName, options) {
         }, options.timeout);
       }
 
-    }).then(function (result) {
+    }).then(async function (result) {
       cleanUp();
 
       if (result) {
         if (result.session) {
-          // The bindEnvironment call above ensures the file IO operations
-          // that happen in auth.setSessionId take place in a Fiber.
-          auth.setSessionId(config.getAccountsDomain(), result.session);
+          await auth.setSessionId(config.getAccountsDomain(), result.session);
         }
         result = result.result;
       }
@@ -316,18 +314,15 @@ var tryRevokeOldTokens = async function (options) {
       warned = true;
     }
   };
-  for (const domain in domainsWithRevokedTokens) {
+  for (const domain of domainsWithRevokedTokens) {
     var data = readSessionData();
-    var session = data.sessions[domain] || {};
+    var session = data.sessions?.[domain] || {};
     var tokenIds = session.pendingRevoke || [];
     if (! tokenIds.length) {
-      return;
+      continue;
     }
 
-    var url;
-
-
-    if (session.type === "meteor-account") {
+    if (session.type === "meteor-account" && domain === config.getAccountsDomain()) {
       try {
         await sessionMethodCaller('revoke', {
           timeout: options.timeout,
@@ -337,7 +332,6 @@ var tryRevokeOldTokens = async function (options) {
       } catch (err) {
         logoutFailWarning(domain);
       }
-      return;
     } else if (session.type === "galaxy") {
       // These are tokens from a legacy Galaxy prototype, which cannot be
       // revoked (because the prototype no longer exists), but we can at least
@@ -346,7 +340,6 @@ var tryRevokeOldTokens = async function (options) {
     } else {
       // don't know how to revoke tokens of this type
       logoutFailWarning(domain);
-      return;
     }
   }
 };
@@ -523,14 +516,13 @@ var doInteractivePasswordLogin = async function (options) {
     }
   }
 
-  if (result.session) {
-    auth.setSessionId(config.getAccountsDomain(), result.session);
-  }
-
   var data = readSessionData();
   logOutAllSessions(data);
   var session = getSession(data, config.getAccountsDomain());
   ensureSessionType(session, "meteor-account");
+  if (result.session) {
+    session.session = result.session;
+  }
   session.username = result.username;
   session.userId = result.id;
   session.token = result.token;
@@ -881,7 +873,7 @@ exports.getSessionId = function (domain, sessionData) {
 exports.setSessionId = function (domain, sessionId) {
   var data = readSessionData();
   getSession(data, domain).session = sessionId;
-  writeSessionData(data);
+  return writeSessionData(data);
 };
 
 exports.getSessionToken = function (domain) {
