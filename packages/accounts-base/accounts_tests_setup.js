@@ -14,6 +14,9 @@ const getTokenFromSecret = async ({ selector, secret: secretParam }) => {
   return token;
 };
 
+// Login flow tests reuse a connection. The rate-limit tests install their own rule.
+Accounts.removeDefaultRateLimit();
+
 Accounts.config({ ambiguousErrorMessages: false, useHttpOnlyCookies: true });
 
 Meteor.methods({

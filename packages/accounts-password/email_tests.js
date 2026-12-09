@@ -11,14 +11,18 @@ if (Meteor.isServer) {
 testAsyncMulti("accounts emails - reset password flow", [
   function (test, expect) {
     this.randomSuffix = Random.id();
-    this.email = `Ada-intercept@example.com${this.randomSuffix}`;
+    this.email = `Ada-${this.randomSuffix}-intercept@example.com`;
     // Create the user with another email and add the tested for email later,
     // so we can test whether forgotPassword respects the passed in email
-    Accounts.createUser({email: `another@example.com${this.randomSuffix}`, password: 'foobar'},
+    Accounts.createUser({email: `another-${this.randomSuffix}-intercept@example.com`, password: 'foobar'},
       expect((error) => {
         test.equal(error, undefined);
-        Meteor.call("addEmailForTestAndVerify", this.email);
       }));
+  },
+  function (test, expect) {
+    Meteor.call("addEmailForTestAndVerify", this.email, expect(error => {
+      test.equal(error, undefined);
+    }));
   },
   function (test, expect) {
     Accounts.forgotPassword({email: this.email}, expect((error) => {
@@ -73,17 +77,21 @@ testAsyncMulti(`accounts emails - \
 reset password flow with case insensitive email`, [
   function (test, expect) {
     this.randomSuffix = Random.id();
-    this.email = `Ada-intercept@example.com${this.randomSuffix}`;
+    this.email = `Ada-${this.randomSuffix}-intercept@example.com`;
     // Create the user with another email and add the tested for email later,
     // so we can test whether forgotPassword respects the passed in email
-    Accounts.createUser({email: `another@example.com${this.randomSuffix}`, password: 'foobar'},
+    Accounts.createUser({email: `another-${this.randomSuffix}-intercept@example.com`, password: 'foobar'},
       expect((error) => {
         test.equal(error, undefined);
-        Meteor.call("addEmailForTestAndVerify", this.email);
       }));
   },
   function (test, expect) {
-    Accounts.forgotPassword({email: `ada-intercept@example.com${this.randomSuffix}`}, expect(error => {
+    Meteor.call("addEmailForTestAndVerify", this.email, expect(error => {
+      test.equal(error, undefined);
+    }));
+  },
+  function (test, expect) {
+    Accounts.forgotPassword({email: `ada-${this.randomSuffix}-intercept@example.com`}, expect(error => {
       test.equal(error, undefined);
     }));
   },
