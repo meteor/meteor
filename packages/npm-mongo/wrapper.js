@@ -24,8 +24,6 @@ NpmMongoTest = { redactMongoUrl };
 const useLegacyMongo = !!Package['npm-mongo-legacy']
 const oldNoDeprecationValue = process.noDeprecation;
 
-useLegacyMongo && console.log('WARN: npm-mongo-legacy package detected, using package for mongo <= 3.6');
-
 try {
   // Silence deprecation warnings introduced in a patch update to mongodb:
   // https://github.com/meteor/meteor/pull/9942#discussion_r218564879
@@ -40,3 +38,7 @@ try {
 NpmModuleMongodbVersion = useLegacyMongo
   ? Package['npm-mongo-legacy'].NpmModuleMongodbVersion
   : Npm.require('mongodb/package.json').version;
+
+if (useLegacyMongo) {
+  console.log(`WARN: using MongoDB Node.js driver ${NpmModuleMongodbVersion} from npm-mongo-legacy`);
+}

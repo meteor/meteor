@@ -3,12 +3,12 @@
 
 Package.describe({
   summary: "Wrapper around the mongo npm package",
-  version: "6.18.1",
+  version: "7.0.0",
   documentation: null,
 });
 
 Npm.depends({
-  mongodb: "6.16.0"
+  mongodb: "7.10.0"
 });
 
 Package.onUse(function (api) {
