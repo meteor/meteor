@@ -212,6 +212,9 @@ expectTypeOf(Meteor.server.method_handlers).toEqualTypeOf<Record<string, Meteor.
 expectTypeOf(Meteor.server.publish_handlers).toEqualTypeOf<Record<string, Meteor.PublishHandler>>();
 expectTypeOf(Meteor.server.universal_publish_handlers).toEqualTypeOf<Meteor.PublishHandler[]>();
 expectTypeOf<ThisParameterType<Meteor.PublishHandler>>().toEqualTypeOf<Subscription>();
+// Publish functions with typed parameters can be stored as handlers.
+const typedPublish = function (this: Subscription, _id: string) {};
+expectTypeOf(typedPublish).toMatchTypeOf<Meteor.PublishHandler>();
 
 // --- Async context ---
 expectTypeOf(Meteor._runFresh(() => 1)).toEqualTypeOf<number>();

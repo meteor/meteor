@@ -130,7 +130,7 @@ export namespace Mongo {
 
     // Internal options (from normalizeOptions function)
     /** @internal */
-    _driver?: Record<string, unknown>;
+    _driver?: MongoInternals.RemoteCollectionDriver | Record<string, unknown>;
     /** @internal */
     _preventAutopublish?: boolean;
 

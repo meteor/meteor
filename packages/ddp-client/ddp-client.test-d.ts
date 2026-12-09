@@ -98,9 +98,22 @@ connection.onReconnect = (_reconnected: DDP.DDPStatic) => {};
 const applied = connection.applyAsync<string>("method", [1], {
   returnServerResultPromise: true,
 });
+expectTypeOf(applied).toEqualTypeOf<DDP.ApplyAsyncPromise<string>>();
 expectTypeOf(applied).toMatchTypeOf<Promise<string>>();
-expectTypeOf(applied.stubPromise).toEqualTypeOf<Promise<string> | undefined>();
+expectTypeOf(applied.stubPromise).toEqualTypeOf<Promise<string | undefined> | undefined>();
 expectTypeOf(applied.serverPromise).toEqualTypeOf<Promise<string> | undefined>();
+// Without returnServerResultPromise, or with a callback, the client resolves to undefined.
+expectTypeOf(connection.applyAsync<string>("method", [1])).toMatchTypeOf<Promise<string | undefined>>();
+expectTypeOf(
+  connection.applyAsync<string>("method", [1], { returnServerResultPromise: true, returnStubValue: true })
+).toMatchTypeOf<Promise<string | undefined>>();
+expectTypeOf(
+  connection.applyAsync<string>("method", [1], (_error, result) => {
+    expectTypeOf(result).toEqualTypeOf<string | undefined>();
+  })
+).toMatchTypeOf<Promise<string | undefined>>();
+// @ts-expect-error the server-result overload resolves to the result, never undefined
+const _notUndefined: Promise<string> = connection.applyAsync<string>("method", [1]);
 expectTypeOf(connection.disconnect).toBeCallableWith({ _permanent: true });
 
 // --- Current invocations ---

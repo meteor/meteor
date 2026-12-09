@@ -676,14 +676,16 @@ export namespace Meteor {
   function _debug(...args: unknown[]): void;
 
   /** A publish function as registered by `Meteor.publish`. */
-  type PublishHandler = (
-    this: Subscription,
-    ...args: unknown[]
-  ) =>
-    | void
-    | Mongo.Cursor<unknown>
-    | Mongo.Cursor<unknown>[]
-    | Promise<void | Mongo.Cursor<unknown> | Mongo.Cursor<unknown>[]>;
+  type PublishHandler = {
+    bivarianceHack(
+      this: Subscription,
+      ...args: unknown[]
+    ):
+      | void
+      | Mongo.Cursor<unknown>
+      | Mongo.Cursor<unknown>[]
+      | Promise<void | Mongo.Cursor<unknown> | Mongo.Cursor<unknown>[]>;
+  }["bivarianceHack"];
 
   /**
    * The DDP server that `Meteor.methods` and `Meteor.publish` register with.

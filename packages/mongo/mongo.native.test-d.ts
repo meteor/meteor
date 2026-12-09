@@ -198,3 +198,10 @@ expectTypeOf(remoteDriver.open("things")).toEqualTypeOf<
 >();
 expectTypeOf(MongoInternals.defaultRemoteCollectionDriver())
   .toEqualTypeOf<MongoInternals.RemoteCollectionDriver>();
+// A driver can be passed as the `_driver` collection option.
+new Mongo.Collection<Doc>("other-db-things", {
+  _driver: MongoInternals.defaultRemoteCollectionDriver(),
+});
+new Mongo.Collection<Doc>("other-db-things", {
+  _driver: new MongoInternals.RemoteCollectionDriver("mongodb://localhost/other"),
+});

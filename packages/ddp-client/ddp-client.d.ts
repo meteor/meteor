@@ -21,6 +21,16 @@ export namespace DDP {
     bivarianceHack(this: DDPCommon.MethodInvocation, ...args: unknown[]): unknown;
   }["bivarianceHack"];
 
+  /**
+   * The promise returned by `applyAsync`. On the client it also carries
+   * `stubPromise` (the stub's return value) and `serverPromise` (which settles
+   * like the returned promise).
+   */
+  type ApplyAsyncPromise<T> = Promise<T> & {
+    stubPromise?: Promise<T | undefined> | undefined;
+    serverPromise?: Promise<T> | undefined;
+  };
+
   interface DDPStatic {
     subscribe(name: string, ...args: Argument[]): Meteor.SubscriptionHandleWithId;
     subscribe(name: string, ...args: [...Argument[], SubscriptionCallback]): Meteor.SubscriptionHandleWithId;
@@ -34,19 +44,34 @@ export namespace DDP {
       callback?: MethodCallback<Result>
     ): Result;
     /**
-     * Invoke a method passing an array of arguments.
-     * On the client, the returned promise also carries `stubPromise` (the stub's
-     * return value) and `serverPromise` (the server's result).
+     * Invoke a method passing an array of arguments. Resolves to the server's
+     * result when `returnServerResultPromise` is set and no callback is given.
      */
+    applyAsync<Result extends DDP.Result = DDP.Result>(
+      method: string,
+      args: ReadonlyArray<Argument>,
+      options: Meteor.MethodApplyOptions<Result> & {
+        returnServerResultPromise: true;
+        returnStubValue?: false | undefined;
+      },
+      callback?: null
+    ): ApplyAsyncPromise<Result>;
+    /**
+     * Invoke a method passing an array of arguments. On the client, without
+     * `returnServerResultPromise`, and whenever a callback is given, the promise
+     * resolves to `undefined` (or the stub's result with `returnStubValue`).
+     */
+    applyAsync<Result extends DDP.Result = DDP.Result>(
+      method: string,
+      args: ReadonlyArray<Argument>,
+      callback: MethodCallback<Result>
+    ): ApplyAsyncPromise<Result | undefined>;
     applyAsync<Result extends DDP.Result = DDP.Result>(
       method: string,
       args: ReadonlyArray<Argument>,
       options?: Meteor.MethodApplyOptions<Result>,
       callback?: MethodCallback<Result> | null
-    ): Promise<Result> & {
-      stubPromise?: Promise<Result> | undefined;
-      serverPromise?: Promise<Result> | undefined;
-    };
+    ): ApplyAsyncPromise<Result | undefined>;
     methods<T extends {[K in keyof T]: MethodHandler }>(methods: T): void;
     subscribe(name: string, ...rest: unknown[]): Meteor.SubscriptionHandleWithId;
     call<Result = unknown>(method: string, ...parameters: unknown[]): Result | undefined | Promise<Result>;
