@@ -69,3 +69,41 @@ hardcoded (no CLI flag or env override). If another process on the host already
 holds `127.0.0.1:7001` the driver cannot bind (`EADDRINUSE`), and the run fails
 in an opaque timeout after the app is already built and installed. Find the
 occupant with `lsof -nP -iTCP:7001 -sTCP:LISTEN`, free port 7001, and re-run.
+
+## GitHub OAuth return on iOS and Android
+
+This opt-in Maestro flow starts in an installed Cordova app. After GitHub
+returns control, the app asks the Meteor server for the GitHub username linked
+to the current DDP connection. The flow checks that identity and logs out.
+
+Use a dedicated GitHub OAuth App with a callback at
+`https://<test-host>/_oauth/github`. Both devices must trust that HTTPS origin
+and reach the local Meteor server through it, including WebSocket traffic.
+In a temporary copy of `tools/native-tests/apps/github-oauth`, set
+`METEOR_CLI` to the candidate checkout's absolute Meteor executable path,
+`TEST_ORIGIN` to the HTTPS origin, and `PLATFORM` to `ios` or `android`.
+Supply the OAuth settings in a private file outside the checkout:
+
+```json
+{"packages":{"service-configuration":{"github":{"clientId":"<client-id>","secret":"<client-secret>","loginStyle":"popup"}}}}
+```
+
+```sh
+"$METEOR_CLI" npm install
+"$METEOR_CLI" add-platform "$PLATFORM"
+ROOT_URL="$TEST_ORIGIN" MOBILE_ROOT_URL="$TEST_ORIGIN" \
+  "$METEOR_CLI" run "$PLATFORM" --mobile-server "$TEST_ORIGIN" --settings "$SETTINGS_FILE"
+```
+
+From the candidate checkout, with the installed device ID and expected GitHub
+username, run:
+
+```sh
+maestro --device "$DEVICE_ID" test -e EXPECTED_LOGIN="$EXPECTED_LOGIN" \
+  tools/native-tests/flows/github-oauth.yaml
+```
+
+Complete provider sign-in, MFA, and consent interactively. Let the popup
+close itself. Repeat on the other platform. Record the candidate SHA, device
+and OS, Maestro version, and outcome separately. Keep Maestro debug output,
+screenshots, and OAuth callback URLs private.
