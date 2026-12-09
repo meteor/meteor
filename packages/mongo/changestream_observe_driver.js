@@ -478,10 +478,18 @@ export class ChangeStreamObserveDriver {
     // before the resync reconciles it would send the method's `updated` ahead
     // of its data, so waiters stay parked until _endResyncHold.
     if (this._resyncPending) return;
-    // Resolve any waiters whose target is <= current processed time
+    // Resolve any waiters whose target is <= current processed time.
+    //
+    // MongoDB applies a multi-document delete in batches, and the events of
+    // one batch share a clusterTime. Reaching a waiter's ts exactly is only
+    // caught up once every event of that batch is delivered, so wait while the
+    // event just dispatched left more behind it in the driver: the next one
+    // re-runs this check.
+    const batchPending = this._sharedStream?.hasUndeliveredChanges?.() === true;
     while (this._catchingUpResolvers.length > 0) {
       const first = this._catchingUpResolvers[0];
-      if (compareOperationTimes(ts, first.ts) >= 0) {
+      const cmp = compareOperationTimes(ts, first.ts);
+      if (cmp > 0 || (cmp === 0 && !batchPending)) {
         this._catchingUpResolvers.shift();
         try { first.resolver(); } catch (e) { /* ignore resolver errors */ }
       } else {
@@ -804,8 +812,14 @@ export class ChangeStreamObserveDriver {
       return;
     }
 
-    if (!this._resyncPending && this._lastProcessedOperationTime && compareOperationTimes(this._lastProcessedOperationTime, targetTs) >= 0) {
-      return;
+    if (!this._resyncPending && this._lastProcessedOperationTime) {
+      const cmp = compareOperationTimes(this._lastProcessedOperationTime, targetTs);
+      // Equal is only caught up once the rest of a batched write is delivered
+      // (see _setLastProcessedOperationTime).
+      const batchPending = this._sharedStream?.hasUndeliveredChanges?.() === true;
+      if (cmp > 0 || (cmp === 0 && !batchPending)) {
+        return;
+      }
     }
 
     // Insert in order so we can resolve from the front efficiently
