@@ -207,6 +207,51 @@ if (Meteor.isServer) {
     }
   });
 
+  Tinytest.addAsync("collection - update and remove rules without fetch see every field", async test => {
+    // A `fetch` list on one rule must not hide fields from a rule that names none.
+    for (const keySuffix of ["", "Async"]) {
+      const label = keySuffix ? "async keys" : "sync keys";
+      const name = "rule_fetch_" + Random.id();
+      const collection = new Mongo.Collection(name);
+      collection.deny({
+        ["update" + keySuffix]: (userId, doc) => doc.locked === true,
+        ["remove" + keySuffix]: (userId, doc) => doc.locked === true,
+      });
+      collection.allow({
+        ["update" + keySuffix]: () => true,
+        ["remove" + keySuffix]: () => true,
+        fetch: ["owner"],
+      });
+      const context = { userId: "actor", isSimulation: false };
+      const invoke = (method, ...args) =>
+        Meteor.server.method_handlers["/" + name + "/" + method].apply(context, args);
+      try {
+        const lockedId = await collection.insertAsync({ owner: "actor", locked: true });
+        for (const [method, args] of [
+          ["update", [{ $set: { changed: true } }, {}]],
+          ["remove", []],
+        ]) {
+          let error;
+          try {
+            await invoke(method, { _id: lockedId }, ...args);
+          } catch (caught) {
+            error = caught;
+          }
+          test.equal(error && error.error, 403, `${label}: ${method} of a locked document`);
+        }
+        test.equal(await collection.findOneAsync(lockedId),
+          { _id: lockedId, owner: "actor", locked: true }, `${label}: locked document is unchanged`);
+
+        const openId = await collection.insertAsync({ owner: "actor", locked: false });
+        test.equal(await invoke("update", { _id: openId }, { $set: { changed: true } }, {}), 1,
+          `${label}: update of an open document`);
+        test.equal(await invoke("remove", { _id: openId }), 1, `${label}: remove of an open document`);
+      } finally {
+        await collection.removeAsync({});
+      }
+    }
+  });
+
   // Set up allow/deny rules for test collections
 
   var allowCollections = {};
