@@ -10,6 +10,7 @@ import {
   pathDirname,
   pathIsAbsolute,
   pathJoin,
+  pathResolve,
   statOrNull,
   lstat,
   readFile,
@@ -370,7 +371,7 @@ type LookupPkgJsonType = OptimisticWrapperFunction<
 // is found, it will always be the first object in the array.
 export const optimisticLookupPackageJsonArray: LookupPkgJsonType =
 wrap((absRootDir: string, relDir: string) => {
-  const absPkgJsonPath = pathJoin(absRootDir, relDir, "package.json");
+  const absPkgJsonPath = pathResolve(absRootDir, relDir, "package.json");
   const pkgJson = optimisticReadJsonOrNull(absPkgJsonPath);
 
   // Named package.json files always terminate the search. This
