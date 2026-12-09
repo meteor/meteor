@@ -273,7 +273,15 @@ Tinytest.addAsync(
         // close callback in accounts.
         serverConn.onClose(() => {
           test.isFalse(Accounts._getAccountData(serverConn.id, 'connection'));
-          onComplete();
+          try {
+            // A method finishing after onClose must not recreate its observer.
+            Accounts._setLoginToken(Random.id(), serverConn, Random.id());
+            test.isUndefined(Accounts._getUserObserve(serverConn.id));
+          } finally {
+            Accounts._removeTokenFromConnection(serverConn.id);
+            clientConn.disconnect();
+            onComplete();
+          }
         });
 
         test.isTrue(Accounts._getAccountData(serverConn.id, 'connection'));
@@ -454,7 +462,7 @@ Tinytest.addAsync(
 
       await test.throwsAsync(
         async () => await conn.callAsync('logoutAllClients'),
-        /Failed to clear tokens/
+        error => error.error === 'logout-all-clients-failed'
       );
 
       test.equal(await conn.callAsync('getCurrentUserId'), null);
