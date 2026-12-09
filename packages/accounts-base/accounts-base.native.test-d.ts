@@ -225,3 +225,11 @@ expectTypeOf<Accounts.Password>().not.toBeAny();
 expectTypeOf<Accounts.StampedLoginToken>().toBeObject();
 expectTypeOf<Accounts.HashedStampedLoginToken>().toBeObject();
 expectTypeOf(Accounts._insertHashedLoginToken).returns.toEqualTypeOf<Promise<void>>();
+
+// --- Publish fields and per-connection account data ---
+expectTypeOf(Accounts.setDefaultPublishFields).toBeCallableWith({ profile: 1, username: 1 });
+expectTypeOf(Accounts.setDefaultPublishFields)
+  .parameter(0)
+  .toEqualTypeOf<Mongo.FieldSpecifier>();
+expectTypeOf(Accounts._getAccountData("connection-id", "loginToken")).toBeUnknown();
+expectTypeOf(Accounts._setAccountData("connection-id", "loginToken", undefined)).toBeVoid();

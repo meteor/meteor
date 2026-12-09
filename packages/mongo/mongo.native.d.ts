@@ -713,6 +713,13 @@ export namespace Mongo {
   var _collections: Map<string, Collection<NpmModuleMongodb.Document>>;
 
   function setConnectionOptions(options: Record<string, unknown>): void;
+
+  /**
+   * The options last passed to `Mongo.setConnectionOptions`, spread into the
+   * `MongoClient` options of every connection created afterwards.
+   * @internal
+   */
+  var _connectionOptions: Record<string, unknown> | undefined;
 }
 
 export namespace Mongo {
@@ -738,9 +745,30 @@ export declare namespace MongoInternals {
     client: NpmModuleMongodb.MongoClient;
   }
 
-  function defaultRemoteCollectionDriver(): {
-    mongo: MongoConnection;
-  };
+  /** Options for `new MongoInternals.RemoteCollectionDriver`. */
+  interface RemoteCollectionDriverOptions {
+    /** URL of the oplog to tail for this database. */
+    oplogUrl?: string | undefined;
+    [key: string]: unknown;
+  }
+
+  /**
+   * Opens collections on a MongoDB database. Pass one as the `_driver` option
+   * of `new Mongo.Collection` to store that collection in another database.
+   */
+  class RemoteCollectionDriver {
+    constructor(mongoUrl: string, options?: RemoteCollectionDriverOptions);
+    /** The driver's connection to the database. */
+    readonly mongo: MongoConnection;
+    /** The server-side collection methods for the collection called `name`. */
+    open(name: string): Record<string, (...args: unknown[]) => unknown>;
+  }
+
+  /**
+   * The driver for the database at `MONGO_URL` (and `MONGO_OPLOG_URL`),
+   * created on first call. Throws if `MONGO_URL` is not set.
+   */
+  function defaultRemoteCollectionDriver(): RemoteCollectionDriver;
 
   var NpmModules: {
     mongodb: {

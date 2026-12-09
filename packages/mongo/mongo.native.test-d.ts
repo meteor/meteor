@@ -182,3 +182,19 @@ expectTypeOf(Mongo.setConnectionOptions).toBeFunction();
 // --- MongoInternals ---
 expectTypeOf<MongoInternals.MongoConnection>().toBeObject();
 expectTypeOf(MongoInternals.NpmModules).toBeObject();
+
+// --- Connection options and RemoteCollectionDriver ---
+expectTypeOf(Mongo._connectionOptions).toEqualTypeOf<Record<string, unknown> | undefined>();
+expectTypeOf<MongoInternals.RemoteCollectionDriverOptions>().toBeObject();
+expectTypeOf(MongoInternals.RemoteCollectionDriver).toBeConstructibleWith("mongodb://localhost/db");
+expectTypeOf(MongoInternals.RemoteCollectionDriver).toBeConstructibleWith(
+  "mongodb://localhost/db",
+  { oplogUrl: "mongodb://localhost/local" }
+);
+const remoteDriver = new MongoInternals.RemoteCollectionDriver("mongodb://localhost/db");
+expectTypeOf(remoteDriver.mongo).toEqualTypeOf<MongoInternals.MongoConnection>();
+expectTypeOf(remoteDriver.open("things")).toEqualTypeOf<
+  Record<string, (...args: unknown[]) => unknown>
+>();
+expectTypeOf(MongoInternals.defaultRemoteCollectionDriver())
+  .toEqualTypeOf<MongoInternals.RemoteCollectionDriver>();

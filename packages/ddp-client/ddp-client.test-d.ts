@@ -1,6 +1,7 @@
 import { expectTypeOf } from "expect-type";
 import { DDP } from "meteor/ddp-client";
 import type { Meteor } from "meteor/meteor";
+import type { DDPCommon } from "meteor/ddp-common";
 
 expectTypeOf(DDP).toBeObject();
 expectTypeOf<DDP.DDPStatic>().toBeObject();
@@ -92,3 +93,21 @@ connection.onReconnect(() => {});
 connection.onReconnect = null;
 // @ts-expect-error The per-connection hook receives no connection argument.
 connection.onReconnect = (_reconnected: DDP.DDPStatic) => {};
+
+// --- applyAsync and disconnect options ---
+const applied = connection.applyAsync<string>("method", [1], {
+  returnServerResultPromise: true,
+});
+expectTypeOf(applied).toMatchTypeOf<Promise<string>>();
+expectTypeOf(applied.stubPromise).toEqualTypeOf<Promise<string> | undefined>();
+expectTypeOf(applied.serverPromise).toEqualTypeOf<Promise<string> | undefined>();
+expectTypeOf(connection.disconnect).toBeCallableWith({ _permanent: true });
+
+// --- Current invocations ---
+expectTypeOf(DDP._CurrentMethodInvocation.get()).toEqualTypeOf<
+  DDPCommon.MethodInvocation | undefined
+>();
+expectTypeOf(DDP._CurrentInvocation).toEqualTypeOf(DDP._CurrentMethodInvocation);
+const publication = DDP._CurrentPublicationInvocation.get();
+expectTypeOf(publication?._name).toEqualTypeOf<string | undefined>();
+expectTypeOf(publication?.userId).toEqualTypeOf<string | null | undefined>();

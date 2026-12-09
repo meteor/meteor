@@ -286,6 +286,10 @@ export namespace Meteor {
      * (Client only) If true, exceptions thrown by method stubs will be thrown instead of logged, and the method will not be invoked on the server.
      */
     throwStubExceptions?: boolean | undefined;
+    /**
+     * (Client only) If true, the promise returned by `applyAsync` will resolve to the server's return value, rather than the stub's return value. This is useful when you want to ensure that the server's return value is used, even if the stub returns a promise. The same behavior as `callAsync`.
+     */
+    returnServerResultPromise?: boolean | undefined;
   }
 
   /**
@@ -581,7 +585,20 @@ export namespace Meteor {
   /** Connection **/
   function reconnect(): void;
 
-  function disconnect(): void;
+  /** Options accepted by `Meteor.disconnect` and passed on to the client stream. */
+  interface DisconnectOptions {
+    /**
+     * If true, permanently disconnect the stream: its status becomes `"failed"`
+     * and it can never reconnect. This is for error cases such as a DDP version
+     * mismatch, where trying again won't fix the problem.
+     */
+    _permanent?: boolean | undefined;
+    /** With `_permanent`, the `reason` reported by `Meteor.status()`. */
+    _error?: string | undefined;
+  }
+
+  /** Disconnect the client from the server. */
+  function disconnect(options?: DisconnectOptions): void;
   /** Connection **/
 
   /** Status **/
@@ -657,6 +674,87 @@ export namespace Meteor {
   ): void;
 
   function _debug(...args: unknown[]): void;
+
+  /** A publish function as registered by `Meteor.publish`. */
+  type PublishHandler = (
+    this: Subscription,
+    ...args: unknown[]
+  ) =>
+    | void
+    | Mongo.Cursor<unknown>
+    | Mongo.Cursor<unknown>[]
+    | Promise<void | Mongo.Cursor<unknown> | Mongo.Cursor<unknown>[]>;
+
+  /**
+   * The DDP server that `Meteor.methods` and `Meteor.publish` register with.
+   * Only the handler registries are declared here.
+   */
+  interface Server {
+    /** Method handlers by name, as registered by `Meteor.methods`. */
+    method_handlers: Record<string, MethodHandler>;
+    /** Publish functions by name, as registered by `Meteor.publish` with a name. */
+    publish_handlers: Record<string, PublishHandler>;
+    /** Publish functions registered by `Meteor.publish` with a `null` name. */
+    universal_publish_handlers: PublishHandler[];
+  }
+
+  /** (Server only) The default DDP server. */
+  var server: Server;
+
+  /**
+   * Runs `fn` and returns its result. On the server, `fn` runs outside the
+   * current async context, so no `Meteor.EnvironmentVariable` has a value
+   * inside it (for example the current method invocation or the session of
+   * `Mongo.withTransaction`). On the client, `fn` is called directly.
+   */
+  function _runFresh<T>(fn: () => T): T;
+}
+
+declare global {
+  /**
+   * (Server only) Access to the application's or package's static server
+   * assets: for an app, the files in its `private` subdirectory. Read
+   * functions take the asset path relative to that directory and reject
+   * with `Error("Unknown asset: <path>")` when no such asset exists.
+   */
+  var Assets: {
+    /**
+     * Retrieve the contents of the static server asset as a UTF8-encoded string.
+     * @param assetPath The path of the asset, relative to the application's `private` subdirectory.
+     */
+    getTextAsync(assetPath: string): Promise<string>;
+    /**
+     * Retrieve the contents of the static server asset as a UTF8-encoded string.
+     * @param assetPath The path of the asset, relative to the application's `private` subdirectory.
+     * @param callback Called with an error or the asset's contents. No promise is returned when a callback is passed.
+     */
+    getTextAsync(
+      assetPath: string,
+      callback: (error: Error | null, result?: string) => void
+    ): void;
+    /**
+     * Retrieve the contents of the static server asset as an EJSON Binary.
+     * @param assetPath The path of the asset, relative to the application's `private` subdirectory.
+     */
+    getBinaryAsync(assetPath: string): Promise<Uint8Array>;
+    /**
+     * Retrieve the contents of the static server asset as an EJSON Binary.
+     * @param assetPath The path of the asset, relative to the application's `private` subdirectory.
+     * @param callback Called with an error or the asset's contents. No promise is returned when a callback is passed.
+     */
+    getBinaryAsync(
+      assetPath: string,
+      callback: (error: Error | null, result?: Uint8Array) => void
+    ): void;
+    /**
+     * Get the absolute path to the static server asset. Note that assets are read-only.
+     * @param assetPath The path of the asset, relative to the application's `private` subdirectory.
+     * @throws Error `Unknown asset: <path>` when no such asset exists.
+     */
+    absoluteFilePath(assetPath: string): string;
+    /** The directory of the running server program: the one holding its `program.json`. */
+    getServerDir(): string;
+  };
 }
 
 export interface Subscription {
