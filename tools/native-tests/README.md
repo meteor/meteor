@@ -108,18 +108,39 @@ close itself. Repeat on the other platform. Record the candidate SHA, device
 and OS, Maestro version, and outcome separately. Keep Maestro debug output,
 screenshots, and OAuth callback URLs private.
 
-For the manual GitHub Actions browser run, register a separate loopback OAuth
-App with callback `http://localhost:3000/_oauth/github`. Protect the
-`oauth-sandbox` environment with reviewer approval and restrict deployments to
-`devel`. Set environment variables `OAUTH_TEST_CLIENT_ID` and `OAUTH_TEST_LOGIN`,
-and environment secrets `OAUTH_TEST_CLIENT_SECRET` and `OAUTH_TEST_GITHUB_SESSION`.
-The session is the current GitHub `user_session` cookie of a dedicated test
-identity that has already granted the app consent. Use an account with no
-repository or organization access. Renew the session interactively when GitHub
-expires it or requires reauthentication. Dispatch **GitHub OAuth sandbox** on
-`devel`. The hosted runner discards the local test database and settings.
-
 The native success flow signs in twice with a logout in between. To check a
 failed return, run `github-oauth-cancel.yaml` on each device and close the
 popup. Repeat with consent revoked for the test identity and decline the
 provider prompt. Both runs require a visible cancellation and a signed-out app.
+
+## Simulated OAuth providers
+
+The accounts fixture runs Facebook, GitHub, Google, Meetup, Meteor developer
+accounts, Twitter and Weibo against local provider responses. Playwright
+runs the same scenarios in both session storage modes. From the repository
+root, run the focused accounts suite with:
+
+```sh
+cd tools/e2e-tests
+npm test -- --runInBand accounts.test.js -t 'OAuth browser flows'
+```
+
+For Cordova, copy `tools/e2e-tests/apps/accounts`, including its dotfiles,
+to a temporary directory. Use the checkout's absolute `meteor` executable
+for these commands. On an Android emulator, run `adb reverse tcp:3360 tcp:3360`
+first so the device reaches the same loopback address as the server.
+
+```sh
+"$METEOR_CLI" npm install
+"$METEOR_CLI" add-platform "$PLATFORM"
+ROOT_URL=http://127.0.0.1:3360 MOBILE_ROOT_URL=http://127.0.0.1:3360 \
+  "$METEOR_CLI" run "$PLATFORM" --port 3360 --mobile-server http://127.0.0.1:3360 \
+  --settings settings-localstorage.json
+```
+
+Run `maestro --device "$DEVICE_ID" test tools/native-tests/flows/oauth-providers.yaml`
+from the checkout. The flow approves each provider, verifies the provider ID
+returned by a method on the signed-in connection, logs out, and declines the
+next attempt. Google uses a fixture Cordova plugin for its native SDK callback.
+The other services use the InAppBrowser. Keep this fixture on a local test
+server since its account-reset and simulated-provider endpoints are test APIs.

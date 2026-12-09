@@ -1,4 +1,5 @@
 import { createServer } from 'http';
+import { providers as oauthProviders } from "./apps/accounts/imports/oauth-providers";
 
 import {
   startAccountsApp,
@@ -1129,53 +1130,42 @@ function defineAccountsScenarios(storageMode, getCtx) {
     });
   });
 
-  describe('GitHub OAuth browser flows', () => {
-    const authorize = 'https://github.com/login/oauth/authorize?**';
-    let provider;
+  describe.each(oauthProviders)('OAuth browser flows / $service', ({ service, login, identity }) => {
+    // Fulfill provider navigations inside Playwright. Twitter starts with a
+    // server-side request-token exchange and a local redirect to consent.
+    let intercept;
+    const providerNavigation = /^https:\/\//;
     beforeEach(async () => {
-      const { page } = getCtx();
-      const origin = new URL(page.url()).origin;
-      await page.waitForFunction(() =>
-        window.ServiceConfiguration.configurations.findOne({ service: 'github' })?.clientId,
+      const { page, port } = getCtx();
+      if (service === 'weibo') await page.goto(`http://127.0.0.1:${port}/`);
+      await page.waitForFunction(service =>
+        window.ServiceConfiguration?.configurations.findOne({ service })?.clientId, service,
       );
-      provider = async route => {
-        const params = new URL(route.request().url()).searchParams;
-        const callback = new URL(params.get('redirect_uri'));
-        if (callback.origin !== origin || callback.pathname !== '/_oauth/github' ||
-            params.get('client_id') !== 'fake-github-client' || !params.get('state')) {
-          return route.abort();
-        }
-        callback.searchParams.set('state', params.get('state'));
-        function link(label, key, value) {
-          const url = new URL(callback);
-          url.searchParams.set(key, value);
-          return `<a href="${url.href.replace(/&/g, '&amp;')}">${label}</a>`;
-        }
-        await route.fulfill({
-          contentType: 'text/html',
-          body: [
-            link('Approve', 'code', 'test-authorization-code'),
-            link('Deny', 'error', 'access_denied'),
-            link('Expired code', 'code', 'expired'),
-          ].join(' '),
-        });
+      const endpoint = new URL('/test-provider', page.url());
+      intercept = async route => {
+        endpoint.searchParams.set('target', route.request().url());
+        const response = await page.request.get(endpoint.href);
+        await route.fulfill({ response });
       };
-      await page.context().route(authorize, provider);
+      await page.context().route(providerNavigation, intercept);
     });
 
     afterEach(async () => {
-      if (provider) await getCtx().page.context().unroute(authorize, provider);
+      if (intercept) await getCtx().page.context().unroute(providerNavigation, intercept);
     });
 
     async function signIn(page, decision) {
-      const popupReady = page.waitForEvent('popup');
-      const result = page.evaluate(() => new Promise(resolve => {
-        window.Meteor.loginWithGithub(error => resolve(!error));
-      }));
-      const popup = await popupReady;
-      await popup.getByRole('link', { name: 'Approve' }).waitFor();
-      if (decision === 'Close') await popup.close();
-      else await popup.getByRole('link', { name: decision }).click({ noWaitAfter: true });
+      const [, result] = await Promise.all([
+        page.waitForEvent('popup', { timeout: 10000 }).then(async popup => {
+          const approve = popup.getByRole('link', { name: 'Approve' });
+          await approve.waitFor({ timeout: 10000 });
+          if (decision === 'Close') await popup.close();
+          else await popup.getByRole('link', { name: decision }).click({ noWaitAfter: true });
+        }),
+        page.evaluate(login => new Promise(resolve => {
+          window.Meteor[login](error => resolve(!error));
+        }), login),
+      ]);
       return result;
     }
 
@@ -1184,7 +1174,7 @@ function defineAccountsScenarios(storageMode, getCtx) {
       expect(await signIn(page, 'Approve')).toBe(true);
       const first = await expectLoggedIn(page);
       const user = await getUser(page, first.userId);
-      expect(user.services.github.username).toBe('oauth-fixture');
+      expect(user.services[service]).toMatchObject(identity);
       await logout(page);
       await expectLoggedOut(page);
       expect(await signIn(page, 'Approve')).toBe(true);
@@ -1194,12 +1184,12 @@ function defineAccountsScenarios(storageMode, getCtx) {
     it('returns to the app after a full-page redirect', async () => {
       const { page } = getCtx();
       const appUrl = page.url();
-      await page.evaluate(() => { window.Meteor.loginWithGithub({ loginStyle: 'redirect' }); });
+      await page.evaluate(login => { window.Meteor[login]({ loginStyle: 'redirect' }); }, login);
       await page.getByRole('link', { name: 'Approve' }).click();
       await page.waitForURL(appUrl);
       await page.waitForFunction(() => window.Meteor?.userId());
       const state = await expectLoggedIn(page);
-      expect((await getUser(page, state.userId)).services.github.username).toBe('oauth-fixture');
+      expect((await getUser(page, state.userId)).services[service]).toMatchObject(identity);
     });
 
     it.each(['Deny', 'Close', 'Expired code'])('stays signed out after %s', async decision => {
