@@ -16,3 +16,4 @@ Accounts.emailTemplates.siteName = 'AccountsE2E';
 Meteor.startup(() => {
   console.log('accounts e2e app: ready');
 });
+import './provider-consent';
