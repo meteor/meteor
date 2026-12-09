@@ -568,7 +568,7 @@ Tinytest.addAsync('accounts - logoutAllClients clears local credentials on parti
     test.isFalse(accounts.loggingOut());
   } finally {
     clearInterval(accounts._pollIntervalTimer);
-    conn.disconnect();
+    conn.close();
   }
 });
 
