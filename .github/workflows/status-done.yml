@@ -1,0 +1,35 @@
+name: Status Done
+
+# Keeps `status: done` true (LABELS.md, .github/scripts/status-done.js): marks the
+# issues a pull request closes once it merges into a release branch, where GitHub does
+# not close them, and removes the label from a pull request that gets new commits.
+# pull_request_target runs this file and checks out the scripts from the default
+# branch, so it never runs code from the pull request.
+
+on:
+  pull_request_target:
+    types: [closed, synchronize]
+
+jobs:
+  status-done:
+    if: >-
+      github.repository == 'meteor/meteor' && (
+        (github.event.action == 'closed' && github.event.pull_request.merged &&
+          startsWith(github.event.pull_request.base.ref, 'release-')) ||
+        (github.event.action == 'synchronize' &&
+          contains(github.event.pull_request.labels.*.name, 'status: done')))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/scripts
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            const script = require('./.github/scripts/status-done.js')
+            await script({github, context})

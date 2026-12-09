@@ -16,9 +16,11 @@ on:
       - '.github/scripts/relabel.js'
       - '.github/scripts/labels-preview.js'
       - '.github/scripts/inactive-issues.js'
+      - '.github/scripts/status-done.js'
       - '.github/scripts/__tests__/relabel.test.js'
       - '.github/scripts/__tests__/labels-preview.test.js'
       - '.github/scripts/__tests__/inactive-issues.test.js'
+      - '.github/scripts/__tests__/status-done.test.js'
       - '.github/workflows/labels.yml'
   push:
     branches:
@@ -28,9 +30,11 @@ on:
       - '.github/scripts/relabel.js'
       - '.github/scripts/labels-preview.js'
       - '.github/scripts/inactive-issues.js'
+      - '.github/scripts/status-done.js'
       - '.github/scripts/__tests__/relabel.test.js'
       - '.github/scripts/__tests__/labels-preview.test.js'
       - '.github/scripts/__tests__/inactive-issues.test.js'
+      - '.github/scripts/__tests__/status-done.test.js'
       - '.github/workflows/labels.yml'
   schedule:
     - cron: '30 2 * * *'
@@ -79,7 +83,7 @@ jobs:
       - name: Test the label scripts
         timeout-minutes: 5
         working-directory: ${{ env.LABEL_SOURCE }}
-        run: node --test --test-timeout=60000 .github/scripts/__tests__/relabel.test.js .github/scripts/__tests__/labels-preview.test.js .github/scripts/__tests__/inactive-issues.test.js
+        run: node --test --test-timeout=60000 .github/scripts/__tests__/relabel.test.js .github/scripts/__tests__/labels-preview.test.js .github/scripts/__tests__/inactive-issues.test.js .github/scripts/__tests__/status-done.test.js
 
       # Every run exports before it writes. Re-running a run drops its artifacts, so keep the export
       # of the pull request's last check, and resume a run cut short with a new run, not a re-run.
