@@ -245,12 +245,16 @@ export function getConfigFilePath() {
   }
 
   // If not found, check if we're in a monorepo and look for alternative config
+  const searchedPaths = [defaultConfigBasePath];
   const monorepoPath = getMonorepoPath();
   if (monorepoPath) {
     const alternativeConfigBasePath = path.join(monorepoPath, 'node_modules/@meteorjs/rspack');
     const alternativeConfigPath = getCustomConfigFilePath(alternativeConfigBasePath);
     if (alternativeConfigPath) {
       return alternativeConfigPath;
+    }
+    if (alternativeConfigBasePath !== defaultConfigBasePath) {
+      searchedPaths.push(alternativeConfigBasePath);
     }
   }
 
@@ -268,7 +272,15 @@ export function getConfigFilePath() {
     process.env.KUBERNETES_SERVICE_HOST    // Kubernetes
   );
   let message =
-    `Could not find rspack.config.js, rspack.config.ts, rspack.config.mjs, or rspack.config.cjs.\n\n` +
+    `Could not find rspack.config.js, rspack.config.ts, rspack.config.mjs, or rspack.config.cjs in ${searchedPaths.join(' or ')}.\n\n`;
+  // An install that skips dev dependencies leaves @meteorjs/rspack out, and
+  // the auto-install only checks package.json, so it does not add it back.
+  if (!searchedPaths.some((searchedPath) => fs.existsSync(searchedPath))) {
+    message +=
+      `@meteorjs/rspack is not installed. It is a dev dependency that the build needs, ` +
+      `so make sure your install keeps dev dependencies (no \`--omit=dev\`, \`--production\` or NODE_ENV=production).\n\n`;
+  }
+  message +=
     `Try running \`meteor update --npm\` followed by \`${installCommand}\` in your project directory and then re-run the build.\n` +
     `This will ensure @meteorjs/rspack is installed correctly.`;
   if (isCI) {

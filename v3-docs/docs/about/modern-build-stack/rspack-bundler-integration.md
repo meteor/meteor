@@ -1458,6 +1458,8 @@ Each Meteor release requires specific minimum versions of NPM packages like Rspa
 RUN (meteor update --npm 2>/dev/null || true) && meteor npm install && meteor build [...]
 ```
 
+The same error appears when the install skips dev dependencies, for example with `npm ci --omit=dev` or `NODE_ENV=production`. `@meteorjs/rspack` and the Rspack packages are dev dependencies that `meteor build` needs, so install them in the build step.
+
 The `(meteor update --npm 2>/dev/null || true)` wrapper is for compatibility. The `--npm` option was introduced in Meteor 3.4. Older versions don't support it and would fail, so redirecting the error and allowing the command to continue ensures the same Docker step works across Meteor versions.
 
 > Keep `meteor update --npm` in the same Docker step or CI stage as `meteor build` or `meteor deploy`. If you forget to commit and push the NPM bumps locally, this lets the CI or Docker environment apply them on the fly. When using multiple Docker steps or CI stages, each step is isolated, so NPM bumps won't carry over between steps.
