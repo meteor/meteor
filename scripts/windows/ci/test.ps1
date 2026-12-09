@@ -8,6 +8,7 @@ $tests = @(
   'client refresh for application code'
   '^self-test catalog scan tolerates cold official catalog$'
   '^npm - prefetch runs speculative work on Windows$'
+  '^npm - restore a native package from a compact shrinkwrap$'
 ) -Join '|'
 
 Write-Host "Running: $tests" -ForegroundColor Yellow

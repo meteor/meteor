@@ -23,6 +23,35 @@ const GIT_INSTALLED_RESOLVED =
 const GIT_DIFFERENT_RESOLVED =
   "git+ssh://git@github.com/uNetworking/uWebSockets.js.git#fedcba9876543210";
 
+selftest.define("npm - restore a native package from a compact shrinkwrap", ["net"], async () => {
+  const dir = files.mkdtemp();
+  const modules = files.pathJoin(dir, "node_modules");
+  try {
+    files.copyFile(
+      files.pathJoin(files.convertToStandardPath(__dirname), "npm-shrinkwrap", "bcrypt.json"),
+      files.pathJoin(dir, "npm-shrinkwrap.json"),
+    );
+    files.mkdir(modules);
+    files.writeFile(files.pathJoin(modules, ".node_version"), "v0.0.*\n");
+
+    const messages = await buildmessage.capture({ title: "restore bcrypt" }, async () => {
+      await meteorNpm.updateDependencies("npm-test", dir, { bcrypt: "6.0.0" }, true);
+    });
+    await selftest.expectEqual(messages.formatMessages(), "");
+    const executable = process.platform === "win32" ? "node-gyp-build.cmd" : "node-gyp-build";
+    selftest.expectTrue(files.exists(files.pathJoin(modules, ".bin", executable)));
+    const pinned = JSON.parse(files.readFile(files.pathJoin(modules, "node-addon-api", "package.json")));
+    await selftest.expectEqual(pinned.version, "8.3.0");
+    // Load the addon in a child so Windows can remove the DLL during cleanup.
+    require("child_process").execFileSync(process.execPath, ["-e", [
+      'const bcrypt = require("bcrypt");',
+      'require("assert")(bcrypt.compareSync("meteor", bcrypt.hashSync("meteor", 4)));',
+    ].join("\n")], { cwd: files.convertToOSPath(dir) });
+  } finally {
+    files.rm_recursive(dir);
+  }
+});
+
 selftest.define("npm - git dependency cache decisions", () => {
   const declaredTree = {
     dependencies: {

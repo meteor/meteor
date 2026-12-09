@@ -757,41 +757,13 @@ var updateExistingNpmDirectory = async function (packageName, newPackageNpmDir,
       'npm-shrinkwrap.json'
     );
 
-    // Legacy shrinkwraps lack the `requires` graph; keep their old behaviour.
-    const topLevelEntries = Object.values(preservedShrinkwrap.dependencies);
-    const hasRequiresGraph = topLevelEntries.some(info => info && info.requires);
-
-    let tempLockfileJson;
-    if (hasRequiresGraph) {
-      const packages = {
-        "": { dependencies: npmDependencies },
-      };
-      flattenDepsToPackages(preservedShrinkwrap.dependencies, packages);
-      tempLockfileJson = JSON.stringify(
-        {
-          lockfileVersion: LOCK_FILE_VERSION,
-          packages,
-        },
-        null,
-        2
-      );
-    } else {
-      const mappedDependencies = Object.entries(
-        preservedShrinkwrap.dependencies
-      ).reduce((acc, [name, info]) => ({
-        ...acc,
-        [`node_modules/${name}`]: info,
-      }), {});
-      tempLockfileJson = JSON.stringify(
-        {
-          ...preservedShrinkwrap,
-          dependencies: mappedDependencies,
-        },
-        null,
-        2
-      );
-    }
-    files.writeFile(newShrinkwrapFile, tempLockfileJson);
+    // The compact Meteor tree pins the artifacts but omits their npm manifests.
+    // The legacy lock version tells npm to fill in missing metadata before it
+    // links executables and runs install scripts. Keep the install paths for
+    // nested copies and point npm at each locked tarball or Git commit.
+    const packages = { "": { dependencies: npmDependencies } };
+    flattenDepsToPackages(preservedShrinkwrap.dependencies, packages);
+    files.writeFile(newShrinkwrapFile, JSON.stringify({ lockfileVersion: 1, packages }));
 
     const newPackageJsonFile = files.pathJoin(
       newPackageNpmDir,
@@ -1298,8 +1270,13 @@ function flattenDepsToPackages(deps, packages, parentPath = "") {
   for (const [name, info] of Object.entries(deps)) {
     if (!info) continue;
     const entry = {};
-    if (info.version != null) entry.version = info.version;
-    if (info.resolved != null) entry.resolved = info.resolved;
+    // npm requests a manifest by name and version when both fields are
+    // present, even for direct tarball dependencies outside the registry.
+    if (info.resolved) {
+      entry.resolved = info.resolved;
+    } else {
+      entry.version = info.version;
+    }
     if (info.integrity != null) entry.integrity = info.integrity;
     // Set per-entry `dependencies` so npm walks the graph. Prefer `requires`;
     // fall back to ranges derived from the nested subtree for legacy entries.
