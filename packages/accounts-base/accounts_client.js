@@ -1,4 +1,4 @@
-import {AccountsCommon} from "./accounts_common.js";
+import { AccountsCommon, LOGOUT_ALL_CLIENTS_FAILED } from "./accounts_common.js";
 
 /**
  * @summary Constructor for the `Accounts` object on the client.
@@ -162,10 +162,19 @@ export class AccountsClient extends AccountsCommon {
       // TODO[FIBERS]: Look this { wait: true } later.
       wait: true
     })
-      .then((result) => {
+      .then(
+        () => undefined,
+        error => {
+          // The server signed out this connection before returning this error.
+          if (error?.error !== LOGOUT_ALL_CLIENTS_FAILED) throw error;
+          return error;
+        }
+      )
+      .then(logoutError => {
         this._loggingOut.set(false);
         this._loginCallbacksCalled = false;
         this.makeClientLoggedOut();
+        if (logoutError) throw logoutError;
         callback && callback();
       })
       .catch((e) => {

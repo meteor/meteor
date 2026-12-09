@@ -4,6 +4,7 @@ import { check, Match } from 'meteor/check';
 import {
   AccountsCommon,
   EXPIRE_TOKENS_INTERVAL_MS,
+  LOGOUT_ALL_CLIENTS_FAILED,
 } from './accounts_common.js';
 import { URL } from 'meteor/url';
 
@@ -726,9 +727,21 @@ export class AccountsServer extends AccountsCommon {
     methods.logoutAllClients = async function() {
       const logoutUserId = this.userId;
       accounts._setLoginToken(logoutUserId, this.connection, null);
-      accounts._clearAllLoginTokens(logoutUserId);
-      await accounts._successfulLogout(this.connection, logoutUserId);
-      await this.setUserId(null);
+      try {
+        try {
+          await accounts._clearAllLoginTokens(logoutUserId);
+        } finally {
+          await accounts._successfulLogout(this.connection, logoutUserId);
+        }
+      } catch (error) {
+        Meteor._debug('Exception while logging out all clients:', error);
+        throw new Meteor.Error(
+          LOGOUT_ALL_CLIENTS_FAILED,
+          'Failed to log out all clients'
+        );
+      } finally {
+        await this.setUserId(null);
+      }
     };
 
     // Generates a new login token with the same expiration as the
@@ -1003,8 +1016,8 @@ export class AccountsServer extends AccountsCommon {
    * @private
    * @returns {Promise<void>}
    */
-  _clearAllLoginTokens(userId) {
-    this.users.updateAsync(userId, {
+  async _clearAllLoginTokens(userId) {
+    await this.users.updateAsync(userId, {
       $set: {
         'services.resume.loginTokens': [],
       },
@@ -1041,6 +1054,9 @@ export class AccountsServer extends AccountsCommon {
 
   // newToken is a hashed token.
   _setLoginToken(userId, connection, newToken) {
+    // An in-flight method can finish after the connection's close hook.
+    if (!this._accountData[connection.id]) return;
+
     this._removeTokenFromConnection(connection.id);
     this._setAccountData(connection.id, 'loginToken', newToken);
 
