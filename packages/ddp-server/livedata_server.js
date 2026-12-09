@@ -1026,8 +1026,12 @@ Object.assign(Subscription.prototype, {
       return;
     }
 
-    // Did the handler call this.error or this.stop?
-    if (self._isDeactivated()) return;
+    if (self._isDeactivated()) {
+      // stop() or error() already ended the subscription. Consume a late
+      // rejection without holding the session queue open for this result.
+      Promise.resolve(resultOrThenable).catch(() => {});
+      return;
+    }
 
     // Both conventional and async publish handler functions are supported.
     // If an object is returned with a then() function, it is either a promise
