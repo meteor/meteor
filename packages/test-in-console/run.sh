@@ -5,8 +5,8 @@
 # or for a specific package
 # ./packages/test-in-console/run.sh "mongo"
 
-cd $(dirname $0)/../..
-export METEOR_HOME=`pwd`
+cd "$(dirname "$0")/../.." || exit 1
+export METEOR_HOME="$PWD"
 
 # Install puppeteer into dev_bundle only when it is not already available globally
 # (e.g. on oss-vm, where puppeteer@23.6.0 is pre-installed via system npm and
@@ -42,43 +42,86 @@ if ! check_test_browser; then
   fi
 fi
 
-export PATH=$METEOR_HOME:$PATH
+export PATH="$METEOR_HOME:$PATH"
 
-# Pick a free ephemeral port so concurrent matrix jobs sharing a self-hosted
-# runner cannot collide on a fixed port. Override with TEST_PORT for local
-# debugging. Falls back to 4096 if the node helper is unavailable.
-if [ -z "$TEST_PORT" ]; then
-  TEST_PORT=$(node -e 'const s=require("net").createServer();s.listen(0,"127.0.0.1",()=>{const p=s.address().port;s.close(()=>console.log(p))})' 2>/dev/null) || TEST_PORT=4096
+# Avoid colliding with other jobs on a shared runner. TEST_PORT can override
+# the selected port when debugging locally.
+if [ -z "${TEST_PORT:-}" ]; then
+  TEST_PORT=$(node -e 'const s=require("net").createServer();s.listen(0,"127.0.0.1",()=>{const p=s.address().port;s.close(()=>console.log(p))})') || exit 1
 fi
 export URL="http://127.0.0.1:${TEST_PORT}/"
 export METEOR_PACKAGE_DIRS='packages/deprecated'
 export METEOR_NO_DEPRECATION=true
 
-exec 3< <(./meteor test-packages --driver-package test-in-console -p ${TEST_PORT} --exclude ${TEST_PACKAGES_EXCLUDE:-''} $1)
-EXEC_PID=$!
-
-cleanup() {
-  pkill -TERM -P $EXEC_PID 2>/dev/null || true
-}
-trap cleanup EXIT
-trap "cleanup; exit 1" SIGINT SIGTERM
-
-sed '/test-in-console listening$/q' <&3
-
-# If meteor exited before emitting the readiness marker (e.g. failed to bind
-# the port), bail out — otherwise the curl loop below would happily latch onto
-# an unrelated server on the same port and run the tests against the wrong
-# meteor.
-if ! kill -0 $EXEC_PID 2>/dev/null; then
-  echo "meteor exited before becoming ready — aborting" >&2
+TEST_STARTUP_TIMEOUT=${TEST_STARTUP_TIMEOUT:-1200}
+if ! [[ "$TEST_STARTUP_TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then
+  echo "TEST_STARTUP_TIMEOUT must be a positive number of seconds." >&2
   exit 1
 fi
+STARTUP_DEADLINE=$((SECONDS + TEST_STARTUP_TIMEOUT))
+
+# Older callers pass several package names in one argument.
+if (( $# == 1 )) && [[ "$1" == *" "* && ! -d "$1" ]]; then
+  read -r -a package_names <<< "$1"
+  set -- "${package_names[@]}"
+fi
+
+exec 3< <(exec ./meteor test-packages --driver-package test-in-console -p "$TEST_PORT" --exclude "${TEST_PACKAGES_EXCLUDE:-}" "$@" 2>&1)
+EXEC_PID=$!
+OUTPUT_PID=''
+
+cleanup() {
+  pkill -TERM -P "$EXEC_PID" 2>/dev/null || true
+  kill -TERM "$EXEC_PID" 2>/dev/null || true
+  if [ -n "$OUTPUT_PID" ]; then
+    kill "$OUTPUT_PID" 2>/dev/null || true
+  fi
+  exec 3<&-
+}
+trap cleanup EXIT
+trap 'exit 1' SIGINT SIGTERM
+
+# Bound the wait for the marker as well as HTTP readiness. Keep stdout and
+# stderr visible so a failed Meteor or Mongo startup retains its diagnostics.
+while true; do
+  if ((SECONDS >= STARTUP_DEADLINE)); then
+    echo "Timed out waiting for the test-in-console readiness marker." >&2
+    exit 1
+  fi
+  if IFS= read -r -t 1 line <&3; then
+    printf '%s\n' "$line"
+    if [[ "$line" == *'test-in-console listening' ]]; then
+      break
+    fi
+  else
+    READ_STATUS=$?
+    if ((READ_STATUS <= 128)) || ! kill -0 "$EXEC_PID" 2>/dev/null; then
+      echo "Meteor exited before the test-in-console readiness marker." >&2
+      exit 1
+    fi
+  fi
+done
+
+# Continue draining output after the marker, including while Puppeteer runs.
+cat <&3 &
+OUTPUT_PID=$!
 
 # Wait until the HTTP server is actually accepting connections before launching
 # Puppeteer. 'test-in-console listening' is emitted by the test driver before
 # the HTTP port is fully bound, so a bare goto() would time out on slow starts.
 echo "Waiting for test server at $URL..."
-until curl --silent --output /dev/null --fail "$URL"; do
+while true; do
+  if ! kill -0 "$EXEC_PID" 2>/dev/null; then
+    echo "Meteor exited before the test server became available at $URL." >&2
+    exit 1
+  fi
+  if ((SECONDS >= STARTUP_DEADLINE)); then
+    echo "Timed out waiting for the test server at $URL." >&2
+    exit 1
+  fi
+  if curl --silent --output /dev/null --fail --max-time 2 "$URL"; then
+    break
+  fi
   sleep 1
 done
 echo "Test server is ready."
@@ -86,4 +129,5 @@ echo "Test server is ready."
 node --trace-warnings "$METEOR_HOME/packages/test-in-console/puppeteer_runner.js"
 
 STATUS=$?
-exit $STATUS
+
+exit "$STATUS"

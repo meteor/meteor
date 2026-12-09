@@ -257,4 +257,7 @@ async function runTests() {
   await runNextUrl(browser);
 }
 
-runTests().catch((e) => console.log(`something broke while running puppeter: `, e));
+runTests().catch((error) => {
+  console.error("Package test browser failed:", error);
+  process.exit(1);
+});
