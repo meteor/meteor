@@ -3,6 +3,8 @@ $jUnit = Join-Path $env:TEMP 'self-test-junit-0.xml'
 
 $tests = @(
   '^assets'
+  '^npm - restore a native package from a compact shrinkwrap$'
+  "^npm - reuse npm's complete package lock$"
   '^autoupdate'
   '^modules - scan relative imports of an external npm dependency$'
   '^dynamic import.*development'

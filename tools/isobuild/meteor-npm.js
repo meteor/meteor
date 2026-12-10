@@ -4,6 +4,7 @@
 /// to ensure we get consistent versions of npm sub-dependencies.
 
 var assert = require('assert');
+var { createHash } = require('crypto');
 var cleanup = require('../tool-env/cleanup.js');
 var fs = require('fs');
 var files = require('../fs/files');
@@ -34,6 +35,8 @@ var meteorNpm = exports;
 // change this will recreate the npm-shrinkwrap.json file
 // and install all dependencies from scratch
 const LOCK_FILE_VERSION = 4;
+// npm's public lock includes packages for platforms other than this host.
+const NPM_LOCK_OPTIONS = ["--package-lock=true", "--lockfile-version=3"];
 
 // Expose the version of npm in use from the dev bundle.
 meteorNpm.npmVersion = "10.1.0";
@@ -681,7 +684,11 @@ var updateExistingNpmDirectory = async function (packageName, newPackageNpmDir,
 
   if (isSubtreeOf(npmTree, minInstalledTree) &&
       isSubtreeOf(minShrinkwrapTree, minInstalledTree)) {
-    return;
+    const lock = shrinkwrappedDependenciesTree.npmLockfile;
+    if (!lock ||
+        _.isEqual(lock, getPackageLockFromPath(packageNpmDir, ".npm-shrinkwrap.json").npmLockfile)) {
+      return;
+    }
   }
 
   if (! quiet) {
@@ -719,33 +726,9 @@ var updateExistingNpmDirectory = async function (packageName, newPackageNpmDir,
 
   if (! _.isEmpty(preservedShrinkwrap &&
                   preservedShrinkwrap.dependencies)) {
-    const newShrinkwrapFile = files.pathJoin(
-      newPackageNpmDir,
-      'npm-shrinkwrap.json'
-    );
-
-    // Starting from Npm 8, it's expected to have
-    // node_modules/<package> for the package name
-    const mappedDependencies = Object.entries(
-      preservedShrinkwrap.dependencies
-    ).reduce((acc, [name, info]) => {
-      return {
-        ...acc,
-        [`node_modules/${name}`]: info,
-      };
-    }, {});
-
-    // There are some unchanged packages here. Install from shrinkwrap.
     files.writeFile(
-      newShrinkwrapFile,
-      JSON.stringify(
-        {
-          ...preservedShrinkwrap,
-          dependencies: mappedDependencies,
-        },
-        null,
-        2
-      )
+      files.pathJoin(newPackageNpmDir, "package-lock.json"),
+      JSON.stringify(npmLockForInstall(preservedShrinkwrap, npmDependencies)),
     );
 
     const newPackageJsonFile = files.pathJoin(
@@ -765,7 +748,6 @@ var updateExistingNpmDirectory = async function (packageName, newPackageNpmDir,
     // `npm install`
     await installFromShrinkwrap(newPackageNpmDir);
 
-    files.unlink(newShrinkwrapFile);
     files.unlink(newPackageJsonFile);
   }
 
@@ -821,7 +803,7 @@ async function installNpmDependencies(dependencies, dir) {
   try {
     for (const name of Object.keys(dependencies)) {
       const version = dependencies[name];
-      await installNpmModule(name, version, dir);
+      await installNpmModule(name, version, dir, NPM_LOCK_OPTIONS);
     }
   } finally {
     if (! packageJsonExisted) {
@@ -838,7 +820,7 @@ async function completeNpmDirectory(
   npmDependencies,
 ) {
   // Create a shrinkwrap file.
-  shrinkwrap(newPackageNpmDir);
+  shrinkwrap(newPackageNpmDir, npmDependencies);
 
   // And stow a copy of npm-shrinkwrap too.
   files.copyFile(
@@ -1094,6 +1076,55 @@ function getShrinkwrappedDependenciesTree(dir) {
   return shrinkwrap;
 };
 
+function compactTreeHash(dependencies) {
+  return createHash("sha256").update(JSON.stringify(dependencies || {})).digest("hex");
+}
+
+function npmLockForInstall(shrinkwrap, npmDependencies) {
+  if (shrinkwrap.npmLockfile &&
+      shrinkwrap.meteorDependenciesHash === compactTreeHash(shrinkwrap.dependencies)) {
+    return shrinkwrap.npmLockfile;
+  }
+
+  // npm hydrates missing manifest metadata when it reads a legacy lock.
+  const packages = { "": { dependencies: npmDependencies } };
+  flattenDepsToPackages(shrinkwrap.dependencies, packages);
+  return { lockfileVersion: 1, packages };
+}
+
+function flattenDepsToPackages(deps, packages, parentPath = "") {
+  if (!deps) return;
+  for (const [name, info] of Object.entries(deps)) {
+    if (!info) continue;
+    const entry = {};
+    // Let npm read the manifest from the locked artifact for tarball and Git pins.
+    if (info.resolved) {
+      entry.resolved = info.resolved;
+    } else {
+      entry.version = info.version;
+    }
+    if (info.integrity != null) entry.integrity = info.integrity;
+    if (info.requires) {
+      entry.dependencies = { ...info.requires };
+    } else if (info.dependencies) {
+      const childDeps = {};
+      for (const [childName, childInfo] of Object.entries(info.dependencies)) {
+        if (childInfo && childInfo.version != null) {
+          childDeps[childName] = childInfo.version;
+        }
+      }
+      if (Object.keys(childDeps).length > 0) {
+        entry.dependencies = childDeps;
+      }
+    }
+    const packagePath = parentPath
+      ? `${parentPath}/node_modules/${name}`
+      : `node_modules/${name}`;
+    packages[packagePath] = entry;
+    flattenDepsToPackages(info.dependencies, packages, packagePath);
+  }
+}
+
 // Maps a "dependency object" (a thing you find in `npm ls --json` or
 // npm-shrinkwrap.json with keys like "version" and "from") to the
 // canonical version that matches what users put in the `Npm.depends`
@@ -1128,7 +1159,7 @@ var getShrinkwrappedDependencies = function (dir) {
   return treeToDependencies(getShrinkwrappedDependenciesTree(dir));
 };
 
-const installNpmModule = meteorNpm.installNpmModule = async (name, version, dir) => {
+const installNpmModule = meteorNpm.installNpmModule = async (name, version, dir, npmOptions = []) => {
   const installArg = utils.isNpmUrl(version)
     ? version
     : `${name}@${version}`;
@@ -1136,7 +1167,7 @@ const installNpmModule = meteorNpm.installNpmModule = async (name, version, dir)
   // We don't use npm.commands.install since we couldn't figure out
   // how to silence all output (specifically the installed tree which
   // is printed out with `console.log`)
-  const result = await runNpmCommand(["install", installArg], dir);
+  const result = await runNpmCommand([...npmOptions, "install", installArg], dir);
 
   if (! result.success) {
     const pkgNotFound =
@@ -1191,13 +1222,7 @@ firstTen.join("\n"));
 };
 
 var installFromShrinkwrap = async function (dir) {
-  if (! files.exists(files.pathJoin(dir, "npm-shrinkwrap.json"))) {
-    throw new Error(
-      "Can't call `npm install` without a npm-shrinkwrap.json file present");
-  }
-
-  // `npm install`, which reads npm-shrinkwrap.json.
-  var result = await runNpmCommand(["install"], dir);
+  var result = await runNpmCommand([...NPM_LOCK_OPTIONS, "install"], dir);
 
   if (! result.success) {
     buildmessage.error(
@@ -1219,23 +1244,23 @@ var installFromShrinkwrap = async function (dir) {
 };
 
 // `npm shrinkwrap`
-function shrinkwrap(dir) {
+function shrinkwrap(dir, npmDependencies) {
   const tree = getInstalledDependenciesTree(dir);
+  const packageLockJsonPath = files.pathJoin(dir, "package-lock.json");
+  const lock = JSON.parse(files.readFile(packageLockJsonPath, "utf8"));
+  // npm uses the staging directory name and may save ranges for install arguments.
+  delete lock.name;
+  lock.packages[""].dependencies = npmDependencies;
+  tree.npmLockfile = lock;
+  // Preserve the compact index for older tools and detect edits to its pins.
+  tree.meteorDependenciesHash = compactTreeHash(tree.dependencies);
 
   files.writeFile(
     files.pathJoin(dir, "npm-shrinkwrap.json"),
     JSON.stringify(tree, null, 2) + "\n"
   );
 
-  const packageLockJsonPath =
-    files.pathJoin(dir, "package-lock.json");
-
-  // The normal `npm shrinkwrap` commands renames any package-lock.json
-  // file to npm-shrinkwrap.json, so this function should have the same
-  // side effect (i.e., removing package-lock.json if it exists).
-  if (files.exists(packageLockJsonPath)) {
-    files.unlink(packageLockJsonPath);
-  }
+  files.unlink(packageLockJsonPath);
 }
 
 // Reduces a dependency tree (as read from a just-made npm-shrinkwrap.json or
