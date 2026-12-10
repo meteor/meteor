@@ -78,4 +78,4 @@ Load these for detailed context on specific topics:
 - `docs/` and `guide/` are the public documentation website, not agent context
 - `v3-docs/` contains Meteor 3.x documentation
 - See [DEVELOPMENT.md](DEVELOPMENT.md) for contributor setup
-- Every PR, issue, comment, or review an agent posts on GitHub opens with the AI attribution line from [leaving-comments](.github/skills/leaving-comments/SKILL.md)
+- Every PR, issue, comment, or review an agent posts on GitHub opens with the AI attribution line from [leaving-comments](.github/skills/leaving-comments/SKILL.md), unless the user explicitly asked to post the text verbatim without it

@@ -9,7 +9,7 @@ Every agent-authored post on GitHub tells maintainers that an AI wrote it and wh
 
 ## Attribution Line
 
-Start every post with this quote line, then a blank line, then the post:
+Start every post with the opener for its kind from the table below, as a quote line, then a blank line, then the post. A comment looks like this:
 
 ```md
 > 🤖 Comment by <model> on behalf of @LOGIN.
@@ -41,6 +41,6 @@ Actual comment starts here.
 ## Before and After Posting
 
 1. Check the whole post, including quoted text and attachments, for secrets and private details.
-2. Use `--body-file` for multiline posts so quoting and blank lines render as written.
+2. Use `--body-file` for multiline posts (with `gh api`, such as for inline review comments, use `-F body=@<file>`) so quoting and blank lines render as written.
 3. Verify GitHub returned the comment, review, PR, or issue URL.
 4. Resolve a review thread only after its reply posted successfully.
