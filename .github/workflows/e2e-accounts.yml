@@ -5,6 +5,10 @@ on:
   pull_request:
     paths:
       - 'packages/accounts-*/**'
+      - 'packages/oauth*/**'
+      - 'packages/*-oauth/**'
+      - 'packages/service-configuration/**'
+      - 'packages/url/**'
       - 'tools/e2e-tests/accounts.test.js'
       - 'tools/e2e-tests/apps/accounts/**'
       - 'tools/e2e-tests/helpers/accounts-helpers.js'
