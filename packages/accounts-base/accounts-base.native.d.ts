@@ -330,7 +330,10 @@ export namespace Accounts {
   function validateNewUser(func: Function): void;
 
   function validateLoginAttempt(
-    func: (attempt: IValidateLoginAttemptCbOpts) => boolean | Promise<boolean>
+    func: (attempt: IValidateLoginAttemptCbOpts & {
+      /** Reject the attempt and revoke its verified resume token, if present. */
+      rejectAndRevokeResumeToken(): false;
+    }) => boolean | Promise<boolean>
   ): {
     stop: () => void;
   };
@@ -341,8 +344,6 @@ export namespace Accounts {
   ): { digest: string; algorithm: string };
 
   interface IValidateLoginAttemptCbOpts {
-    /** Reject the attempt and revoke its verified resume token, if present. */
-    rejectAndRevokeResumeToken(): false;
     type: string;
     allowed: boolean;
     error?: Error | Meteor.Error | undefined;
