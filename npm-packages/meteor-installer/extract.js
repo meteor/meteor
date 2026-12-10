@@ -83,7 +83,7 @@ async function extractWithTar(tarPath, destination, onProgress) {
   tar.t({
     sync: true,
     file: tarPath,
-    onentry() {
+    onReadEntry() {
       total += 1;
     },
   });
@@ -96,6 +96,7 @@ async function extractWithTar(tarPath, destination, onProgress) {
       {
         file: tarPath,
         strict: true,
+        preservePaths: false,
         cwd: destination,
         filter(path, entry) {
           if (entry.type === 'SymbolicLink') {
@@ -108,7 +109,7 @@ async function extractWithTar(tarPath, destination, onProgress) {
 
           return true;
         },
-        onentry() {
+        onReadEntry() {
           started += 1;
 
           if (!timeout) {
