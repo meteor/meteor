@@ -4,7 +4,7 @@ Package.describe({
 });
 
 Npm.depends({
-  terser: "5.31.0"
+  terser: "5.51.4"
 });
 
 Package.onUse(function (api) {
