@@ -1,4 +1,4 @@
-const uuid = require("uuid");
+const { randomUUID } = require("crypto");
 
 const { encode, decode } = require("arson");
 
@@ -147,7 +147,7 @@ Object.assign(exports, {
         otherProcess.readyForMessages || makeReadyPromise();
 
       return otherProcess.readyForMessages.then(() => {
-        const responseId = uuid();
+        const responseId = randomUUID();
 
         return new Promise((resolve, reject) => {
           pendingMessages.set(responseId, { resolve, reject });
@@ -176,7 +176,7 @@ Object.assign(exports, {
 
     function makeReadyPromise() {
       return new Promise((resolve, reject) => {
-        const pingMessage = { type: PING, id: uuid() };
+        const pingMessage = { type: PING, id: randomUUID() };
         const backoff_factor = 1.1;
         let delay_ms = 50;
 
