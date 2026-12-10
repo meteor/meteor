@@ -9,7 +9,160 @@ This is a complete history of changes for Meteor releases.
 [//]: # (If you want to change something in this file)
 
 [//]: # (go to meteor/v3-docs/docs/generators/changelog/versions)
-## v3.6.0, 2026-11-09
+## v3.6.2, 2026-12-04
+
+### Highlights
+
+- Prevent malformed WebSocket connection requests from taking down the SockJS server.
+- Protect access to server-only dynamic imports with a cryptographically generated key.
+- Deliver large subscriptions over the uWebSockets.js (uWS) transport when a client has more than 16 MiB of outgoing data buffered. Apps can set a per-client buffer limit. [PR#15017](https://github.com/meteor/meteor/pull/15017)
+- Keep the server running and log the error when an async callback passed to `Meteor.setTimeout`, `Meteor.setInterval`, or `Meteor.defer` throws. [PR#14834](https://github.com/meteor/meteor/pull/14834)
+- Fix a MongoDB oplog observer deadlock that could leave clients waiting indefinitely for a method to finish and stop later subscription updates. [PR#14899](https://github.com/meteor/meteor/pull/14899)
+- Update the WebSocket dependencies used by DDP servers, Node.js DDP clients, and the Meteor CLI’s hot module replacement server. [PR#15060](https://github.com/meteor/meteor/pull/15060) · [PR#15059](https://github.com/meteor/meteor/pull/15059)
+- Update the `cross-spawn` dependency used when installing `accounts-password` on Windows. [PR#15060](https://github.com/meteor/meteor/pull/15060)
+- Fix native npm addon builds on Windows when the project path contains spaces. The Windows dev bundle now includes Python 3.15.2, 7-Zip 26.06, and setuptools for addons that still need `distutils`. Meteor lets node-gyp select Visual Studio and disables Node.js 26’s profile-guided and link-time optimization flags for addon builds by default.
+
+#### Breaking Changes
+
+For apps using the uWS transport, the default per-client outgoing buffer changes from 16 MiB to unlimited. A slow client can use more server memory. Set a limit if your deployment needs a memory ceiling per connection.
+
+#### Internal API changes
+
+N/A
+
+#### Migration Steps
+
+```bash
+meteor update --release 3.6.2
+```
+
+To bound memory per uWS client, set `packages["ddp-server"].uws.maxBackpressure` in your Meteor settings. The value is in KiB. For example, `16384` sets a 16 MiB ceiling and `0` allows unlimited buffering. Choose a limit above your largest initial subscription result. A client that exceeds the configured limit disconnects, reconnects and resubscribes. [3.6.2 DDP transport guide](https://github.com/meteor/meteor/blob/520d12f3bf3a1c0bb5cc5856de711d6b89fa0282/v3-docs/docs/performance/ddp-transport.md#L159-L170)
+
+#### Bumped Meteor Packages
+
+- accounts-password@3.3.4
+- ddp-server@3.6.2
+- dynamic-import@0.8.2
+- meteor@2.3.3
+- meteor-tool@3.6.2
+- mongo@2.6.2
+- socket-stream-client@0.7.3
+
+#### Bumped NPM Packages
+
+- cross-spawn@7.1.2 (accounts-password)
+- websocket-driver@0.8.3
+- ws@7.5.14 (Meteor CLI)
+
+#### Special thanks to
+
+✨✨✨
+
+- [@Grubba27](https://github.com/Grubba27)
+- [@taekop](https://github.com/taekop)
+- [@morehek](https://github.com/morehek)
+- [@senad-zaimovic](https://github.com/senad-zaimovic)
+- [@perbergland](https://github.com/perbergland)
+- [@nachocodoner](https://github.com/nachocodoner)
+- [@dupontbertrand](https://github.com/dupontbertrand)
+- [@MaxTwentythree](https://github.com/MaxTwentythree)
+- [@TimHeckel](https://github.com/TimHeckel)
+- [@aarongainz](https://github.com/aarongainz)
+- [@niko-azumuta](https://github.com/niko-azumuta)
+- [@bmartin1134](https://github.com/bmartin1134)
+- [@TylerThompson](https://github.com/TylerThompson)
+- [@italojs](https://github.com/italojs)
+
+✨✨✨
+## v3.6.1, 2026-11-12
+
+### Highlights
+
+- Update Node.js to 26.13.1, preserving this release line’s Node major, with the [November 11 security fixes](https://nodejs.org/en/blog/vulnerability/november-2026-security-releases).
+- **Cordova security fix.** New Android and iOS builds reject unsafe asset paths. [Hot Code Push impact](#cordova-hcp-3-6-1).
+- Harden archive extraction, including symlink containment, and update the dev bundle to tar-fs 2.1.5.
+- Expire email verification tokens, restrict client-side OAuth configuration in production, and reject malformed DDP messages without stalling connections.
+- Fall back to MongoDB polling for selectors that cannot be safely re-evaluated locally, and preserve top-level `__proto__` data in oplog conversion.
+- Prevent credential leakage through the HMR server and remove deployment settings from the legacy deployment information URL.
+- Update the HTTP query parser.
+- Update the npm installer dependencies and protect its JavaScript extraction fallback against paths and links escaping the installation directory.
+- Restrict automatic accounts-express credential forwarding to trusted origins.
+
+#### Breaking Changes
+
+No general API removals. Security restrictions on previously unsafe behavior are described in Migration Steps.
+
+<a id="cordova-hcp-3-6-1" name="cordova-hcp-3-6-1"></a>
+
+##### Hot Code Push for installed Cordova apps
+
+When you upgrade to Meteor 3.6.1, your app gets `cordova-plugin-meteor-webapp@2.0.5` by default. Once you deploy your server, Android and iOS apps still on `2.0.4` keep running their current web code and skip Hot Code Push updates from that server. Users get the security fix when they install the updated store app. [Choose your deployment order](#cordova-deploy-3-6-1).
+
+We’ll ship planned Cordova changes that interrupt Hot Code Push in a Meteor minor release. An urgent security fix may need to ship sooner.
+
+#### Internal API changes
+
+N/A
+
+#### Migration Steps
+
+Please run the following command to update your project:
+
+```bash
+meteor update --release 3.6.1
+```
+
+- Email verification tokens now expire after three days. Configure `emailVerificationTokenExpirationInDays` or `emailVerificationTokenExpiration` through `Accounts.config` on the server when a different lifetime is required.
+- Configure OAuth services on the server or through settings in production. Client calls to `configureLoginService` require explicit server opt-in with `allowClientServiceConfiguration`.
+- Queries using selectors that cannot be safely matched locally may use polling; monitor query load after updating.
+- Unsafe archive or Cordova asset paths are rejected. Keep assets and extraction links within their intended directories.
+- For automatic authentication to a separate trusted API origin, configure `Meteor.settings.public.packages["accounts-express"].authFetchAllowedOrigins`. Explicit Authorization headers remain supported.
+
+<a id="cordova-deploy-3-6-1" name="cordova-deploy-3-6-1"></a>
+
+##### How to deploy your Cordova app
+
+**Store app first.** Publish the mobile app with `2.0.5`, then deploy your server with the same version.
+
+**Server first.** To keep Hot Code Push working for apps on `2.0.4`, the Cordova platform and all other plugin versions must match the installed app. Keep your existing `2.0.4` pin, or run this from your app directory before deploying.
+
+```bash
+meteor add cordova:cordova-plugin-meteor-webapp@2.0.4
+```
+
+Test a web update on an installed app against staging. Keep the server on `2.0.4` during store review. Before building the patched store app, update your existing pin to `2.0.5` or remove the temporary pin.
+
+```bash
+meteor remove cordova:cordova-plugin-meteor-webapp
+```
+
+Once the store update is available, deploy your server with `2.0.5`. [Forum report by @nauzer](https://forums.meteor.com/t/meteor-security-releases-3-4-4-3-5-5-and-3-6-1/64874/2).
+
+#### Bumped Meteor Packages
+
+- accounts-base@3.4.1
+- accounts-express@1.0.1
+- accounts-password@3.3.3
+- ddp-server@3.6.1
+- minimongo@2.2.2
+- mongo@2.6.1
+- webapp@2.4.1
+- meteor-tool@3.6.1
+
+#### Bumped NPM Packages
+
+- cordova-plugin-meteor-webapp@2.0.5
+- qs@6.16.1
+- tar-fs@2.1.5 (dev bundle)
+- tar@7.5.23 (npm installer)
+- tmp@0.2.7 (npm installer)
+- rimraf@6.1.4 (npm installer)
+
+#### Special thanks to
+
+- [@Grubba27](https://github.com/Grubba27)
+- [@italojs](https://github.com/italojs)
+## v3.6.0, 2026-11-10
 
 ### Highlights
 
@@ -108,6 +261,19 @@ This is a complete history of changes for Meteor releases.
 - Re-send outstanding DDP methods after reconnecting on browsers without `Promise.allSettled`, and stop `Accounts.config` from throwing on browsers without `Object.hasOwn`, [PR#14879](https://github.com/meteor/meteor/pull/14879), [#14869](https://github.com/meteor/meteor/issues/14869).
 
 See [all merged PRs for Meteor 3.6](https://github.com/meteor/meteor/pulls?q=is%3Apr+is%3Amerged+base%3Arelease-3.6)
+
+#### Meteor Agent Skills
+
+This Meteor release was tested with [Agent Skills v1.1.0](https://github.com/meteor/agent-skills/releases/tag/v1.1.0).
+
+Install or update Meteor Agent Skills with Node.js 22.20.0 or later in the installation shell:
+
+```bash
+npx skills add 'meteor/agent-skills#v1.1.0'
+```
+
+See the [Meteor Agent Skills guide](https://docs.meteor.com/ai/agent-skills) for more
+installation options, including the older-Node installer fallback.
 
 #### Breaking Changes
 
@@ -327,6 +493,162 @@ Meteor's continued development is supported by our sponsors. Thank you:
 Support Meteor through the [Meteor Sponsorship Program](https://www.meteor.com/sponsorship).
 
 ✨✨✨
+## v3.5.6, 2026-12-04
+
+### Highlights
+
+- Prevent malformed WebSocket connection requests from taking down the SockJS server.
+- Protect access to server-only dynamic imports with a cryptographically generated key.
+- Keep the server running and log the error when an async callback passed to `Meteor.setTimeout`, `Meteor.setInterval`, or `Meteor.defer` throws. [PR#14834](https://github.com/meteor/meteor/pull/14834)
+- Fix a MongoDB oplog observer deadlock that could leave clients waiting indefinitely for a method to finish and stop later subscription updates. [PR#14899](https://github.com/meteor/meteor/pull/14899)
+- Update the WebSocket dependencies used by DDP servers, Node.js DDP clients, and the Meteor CLI’s hot module replacement server. [PR#15060](https://github.com/meteor/meteor/pull/15060) · [PR#15059](https://github.com/meteor/meteor/pull/15059)
+- Update the `cross-spawn` dependency used when installing `accounts-password` on Windows. [PR#15060](https://github.com/meteor/meteor/pull/15060)
+- Restore discovery of nested packages such as Blaze when running Meteor from a source checkout on Windows.
+
+#### Breaking Changes
+
+N/A
+
+#### Internal API changes
+
+N/A
+
+#### Migration Steps
+
+```bash
+meteor update --release 3.5.6
+```
+
+#### Bumped Meteor Packages
+
+- accounts-password@3.3.1_3
+- ddp-server@3.5.2
+- dynamic-import@0.8.0_2
+- meteor@2.3.1_1
+- meteor-tool@3.5.6
+- mongo@2.5.3
+- socket-stream-client@0.7.1_1
+
+#### Bumped NPM Packages
+
+- cross-spawn@7.1.2 (accounts-password)
+- websocket-driver@0.8.3
+- ws@7.5.14 (Meteor CLI)
+
+#### Special thanks to
+
+✨✨✨
+
+- [@Grubba27](https://github.com/Grubba27)
+- [@taekop](https://github.com/taekop)
+- [@morehek](https://github.com/morehek)
+- [@senad-zaimovic](https://github.com/senad-zaimovic)
+- [@perbergland](https://github.com/perbergland)
+- [@nachocodoner](https://github.com/nachocodoner)
+- [@dupontbertrand](https://github.com/dupontbertrand)
+- [@MaxTwentythree](https://github.com/MaxTwentythree)
+- [@TimHeckel](https://github.com/TimHeckel)
+- [@aarongainz](https://github.com/aarongainz)
+- [@niko-azumuta](https://github.com/niko-azumuta)
+- [@bmartin1134](https://github.com/bmartin1134)
+- [@TylerThompson](https://github.com/TylerThompson)
+- [@italojs](https://github.com/italojs)
+
+✨✨✨
+## v3.5.5, 2026-11-12
+
+### Highlights
+
+- Update Node.js to 24.22.3, preserving this release line’s Node major, with the [November 11 security fixes](https://nodejs.org/en/blog/vulnerability/november-2026-security-releases).
+- **Cordova security fix.** New Android and iOS builds reject unsafe asset paths. [Hot Code Push impact](#cordova-hcp-3-5-5).
+- Harden archive extraction, including symlink containment, and update the dev bundle to tar-fs 2.1.5.
+- Expire email verification tokens, restrict client-side OAuth configuration in production, and reject malformed DDP messages without stalling connections.
+- Fall back to MongoDB polling for selectors that cannot be safely re-evaluated locally, and preserve top-level `__proto__` data in oplog conversion.
+- Prevent credential leakage through the HMR server and remove deployment settings from the legacy deployment information URL.
+- Update the HTTP query parser.
+- Update the npm installer dependencies and protect its JavaScript extraction fallback against paths and links escaping the installation directory.
+- Validate malformed passwordless login requests before user lookup and preserve custom user data.
+- Fix the Rspack static-asset manifest and legacy warehouse handling.
+- Restrict automatic accounts-express credential forwarding to trusted origins.
+- Require server opt-in for HttpOnly cookie endpoints, validate request origins, rate-limit requests, and restore client retry behavior.
+
+#### Breaking Changes
+
+No general API removals. Security restrictions on previously unsafe behavior are described in Migration Steps.
+
+<a id="cordova-hcp-3-5-5" name="cordova-hcp-3-5-5"></a>
+
+##### Hot Code Push for installed Cordova apps
+
+When you upgrade to Meteor 3.5.5, your app gets `cordova-plugin-meteor-webapp@2.0.5` by default. Once you deploy your server, Android and iOS apps still on `2.0.4` keep running their current web code and skip Hot Code Push updates from that server. Users get the security fix when they install the updated store app. [Choose your deployment order](#cordova-deploy-3-5-5).
+
+We’ll ship planned Cordova changes that interrupt Hot Code Push in a Meteor minor release. An urgent security fix may need to ship sooner.
+
+#### Internal API changes
+
+N/A
+
+#### Migration Steps
+
+Please run the following command to update your project:
+
+```bash
+meteor update --release 3.5.5
+```
+
+- Email verification tokens now expire after three days. Configure `emailVerificationTokenExpirationInDays` or `emailVerificationTokenExpiration` through `Accounts.config` on the server when a different lifetime is required.
+- Configure OAuth services on the server or through settings in production. Client calls to `configureLoginService` require explicit server opt-in with `allowClientServiceConfiguration`.
+- Queries using selectors that cannot be safely matched locally may use polling; monitor query load after updating.
+- Unsafe archive or Cordova asset paths are rejected. Keep assets and extraction links within their intended directories.
+- For automatic authentication to a separate trusted API origin, configure `Meteor.settings.public.packages["accounts-express"].authFetchAllowedOrigins`. Explicit Authorization headers remain supported.
+- If using HttpOnly login cookies, enable them on the server as well as the client. Configure `httpOnlyCookieAllowedOrigins` for additional trusted origins and review the default endpoint rate limit of 30 requests per 10 seconds.
+
+<a id="cordova-deploy-3-5-5" name="cordova-deploy-3-5-5"></a>
+
+##### How to deploy your Cordova app
+
+**Store app first.** Publish the mobile app with `2.0.5`, then deploy your server with the same version.
+
+**Server first.** To keep Hot Code Push working for apps on `2.0.4`, the Cordova platform and all other plugin versions must match the installed app. Keep your existing `2.0.4` pin, or run this from your app directory before deploying.
+
+```bash
+meteor add cordova:cordova-plugin-meteor-webapp@2.0.4
+```
+
+Test a web update on an installed app against staging. Keep the server on `2.0.4` during store review. Before building the patched store app, update your existing pin to `2.0.5` or remove the temporary pin.
+
+```bash
+meteor remove cordova:cordova-plugin-meteor-webapp
+```
+
+Once the store update is available, deploy your server with `2.0.5`. [Forum report by @nauzer](https://forums.meteor.com/t/meteor-security-releases-3-4-4-3-5-5-and-3-6-1/64874/2).
+
+#### Bumped Meteor Packages
+
+- accounts-base@3.3.2
+- accounts-express@1.0.0_1
+- accounts-password@3.3.1_2
+- accounts-passwordless@3.1.1_2
+- ddp-server@3.5.1
+- minimongo@2.2.0_2
+- mongo@2.5.2
+- rspack@1.3.2
+- webapp@2.3.1
+- meteor-tool@3.5.5
+
+#### Bumped NPM Packages
+
+- cordova-plugin-meteor-webapp@2.0.5
+- qs@6.16.1
+- tar-fs@2.1.5 (dev bundle)
+- tar@7.5.23 (npm installer)
+- tmp@0.2.7 (npm installer)
+- rimraf@6.1.4 (npm installer)
+
+#### Special thanks to
+
+- [@Grubba27](https://github.com/Grubba27)
+- [@italojs](https://github.com/italojs)
 ## v3.5.4, 2026-10-27
 
 ### Highlights
@@ -876,6 +1198,153 @@ N/A
 - [@vlasky](https://github.com/vlasky)
 
 ✨✨✨
+## v3.4.5, 2026-12-04
+
+### Highlights
+
+- Prevent malformed WebSocket connection requests from taking down the SockJS server.
+- Protect access to server-only dynamic imports with a cryptographically generated key.
+- Keep the server running and log the error when an async callback passed to `Meteor.setTimeout`, `Meteor.setInterval`, or `Meteor.defer` throws. [PR#14834](https://github.com/meteor/meteor/pull/14834)
+- Fix a MongoDB oplog observer deadlock that could leave clients waiting indefinitely for a method to finish and stop later subscription updates. [PR#14899](https://github.com/meteor/meteor/pull/14899)
+- Update the WebSocket dependencies used by DDP servers, Node.js DDP clients, and the Meteor CLI’s hot module replacement server. [PR#15060](https://github.com/meteor/meteor/pull/15060) · [PR#15059](https://github.com/meteor/meteor/pull/15059)
+
+#### Breaking Changes
+
+N/A
+
+#### Internal API changes
+
+N/A
+
+#### Migration Steps
+
+```bash
+meteor update --release 3.4.5
+```
+
+#### Bumped Meteor Packages
+
+- ddp-server@3.2.4
+- dynamic-import@0.8.0_1
+- meteor@2.3.0_1
+- meteor-tool@3.4.5
+- mongo@2.3.3
+- socket-stream-client@0.6.2
+
+#### Bumped NPM Packages
+
+- websocket-driver@0.8.3
+- ws@7.5.14 (Meteor CLI)
+
+#### Special thanks to
+
+✨✨✨
+
+- [@Grubba27](https://github.com/Grubba27)
+- [@taekop](https://github.com/taekop)
+- [@morehek](https://github.com/morehek)
+- [@senad-zaimovic](https://github.com/senad-zaimovic)
+- [@perbergland](https://github.com/perbergland)
+- [@nachocodoner](https://github.com/nachocodoner)
+- [@dupontbertrand](https://github.com/dupontbertrand)
+- [@MaxTwentythree](https://github.com/MaxTwentythree)
+- [@TimHeckel](https://github.com/TimHeckel)
+- [@aarongainz](https://github.com/aarongainz)
+- [@niko-azumuta](https://github.com/niko-azumuta)
+- [@bmartin1134](https://github.com/bmartin1134)
+- [@TylerThompson](https://github.com/TylerThompson)
+- [@italojs](https://github.com/italojs)
+
+✨✨✨
+## v3.4.4, 2026-11-12
+
+### Highlights
+
+- Update Node.js to 22.23.5, preserving this release line’s Node major, with the [November 11 security fixes](https://nodejs.org/en/blog/vulnerability/november-2026-security-releases).
+- **Cordova security fix.** New Android and iOS builds reject unsafe asset paths. [Hot Code Push impact](#cordova-hcp-3-4-4).
+- Harden archive extraction, including symlink containment, and update the dev bundle to tar-fs 2.1.5.
+- Expire email verification tokens, restrict client-side OAuth configuration in production, and reject malformed DDP messages without stalling connections.
+- Fall back to MongoDB polling for selectors that cannot be safely re-evaluated locally, and preserve top-level `__proto__` data in oplog conversion.
+- Prevent credential leakage through the HMR server and remove deployment settings from the legacy deployment information URL.
+- Update the HTTP query parser.
+- Update the npm installer dependencies and protect its JavaScript extraction fallback against paths and links escaping the installation directory.
+- Validate malformed passwordless login requests before user lookup and preserve custom user data.
+- Fix the Rspack static-asset manifest and legacy warehouse handling.
+
+#### Breaking Changes
+
+No general API removals. Security restrictions on previously unsafe behavior are described in Migration Steps.
+
+<a id="cordova-hcp-3-4-4" name="cordova-hcp-3-4-4"></a>
+
+##### Hot Code Push for installed Cordova apps
+
+When you upgrade to Meteor 3.4.4, your app gets `cordova-plugin-meteor-webapp@2.0.5` by default. Once you deploy your server, Android and iOS apps still on `2.0.4` keep running their current web code and skip Hot Code Push updates from that server. Users get the security fix when they install the updated store app. [Choose your deployment order](#cordova-deploy-3-4-4).
+
+We’ll ship planned Cordova changes that interrupt Hot Code Push in a Meteor minor release. An urgent security fix may need to ship sooner.
+
+#### Internal API changes
+
+N/A
+
+#### Migration Steps
+
+Please run the following command to update your project:
+
+```bash
+meteor update --release 3.4.4
+```
+
+- Email verification tokens now expire after three days. Configure `emailVerificationTokenExpirationInDays` or `emailVerificationTokenExpiration` through `Accounts.config` on the server when a different lifetime is required.
+- Configure OAuth services on the server or through settings in production. Client calls to `configureLoginService` require explicit server opt-in with `allowClientServiceConfiguration`.
+- Queries using selectors that cannot be safely matched locally may use polling; monitor query load after updating.
+- Unsafe archive or Cordova asset paths are rejected. Keep assets and extraction links within their intended directories.
+
+<a id="cordova-deploy-3-4-4" name="cordova-deploy-3-4-4"></a>
+
+##### How to deploy your Cordova app
+
+**Store app first.** Publish the mobile app with `2.0.5`, then deploy your server with the same version.
+
+**Server first.** To keep Hot Code Push working for apps on `2.0.4`, the Cordova platform and all other plugin versions must match the installed app. Keep your existing `2.0.4` pin, or run this from your app directory before deploying.
+
+```bash
+meteor add cordova:cordova-plugin-meteor-webapp@2.0.4
+```
+
+Test a web update on an installed app against staging. Keep the server on `2.0.4` during store review. Before building the patched store app, update your existing pin to `2.0.5` or remove the temporary pin.
+
+```bash
+meteor remove cordova:cordova-plugin-meteor-webapp
+```
+
+Once the store update is available, deploy your server with `2.0.5`. [Forum report by @nauzer](https://forums.meteor.com/t/meteor-security-releases-3-4-4-3-5-5-and-3-6-1/64874/2).
+
+#### Bumped Meteor Packages
+
+- accounts-base@3.2.2
+- accounts-password@3.2.5
+- accounts-passwordless@3.1.0_2
+- ddp-server@3.2.3
+- minimongo@2.1.2
+- mongo@2.3.2
+- rspack@1.1.1
+- webapp@2.1.4
+- meteor-tool@3.4.4
+
+#### Bumped NPM Packages
+
+- cordova-plugin-meteor-webapp@2.0.5
+- qs@6.16.1
+- tar-fs@2.1.5 (dev bundle)
+- tar@7.5.23 (npm installer)
+- tmp@0.2.7 (npm installer)
+- rimraf@6.1.4 (npm installer)
+
+#### Special thanks to
+
+- [@Grubba27](https://github.com/Grubba27)
+- [@italojs](https://github.com/italojs)
 ## v3.4.3, 2026-10-27
 
 ### Highlights
