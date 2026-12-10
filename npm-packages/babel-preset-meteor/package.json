@@ -7,6 +7,9 @@
   "repository": "https://github.com/meteor/babel-preset-meteor",
   "main": "index.js",
   "type": "commonjs",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "update-versions": "bash scripts/update-versions"
   },
