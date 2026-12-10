@@ -203,12 +203,13 @@ METEOR_LOCAL_DIR=.meteor/local-dev meteor run
 # Put local state outside the repo
 METEOR_LOCAL_DIR=/tmp/my-app-meteor-local meteor run
 
-# Run two instances of the same app with isolated local state
+# Run two instances of the same app with isolated local state, each in its own terminal.
+# Leave a gap between ports: the development MongoDB uses the app port + 1.
 METEOR_LOCAL_DIR=/tmp/my-app-local-1 meteor run --port 3000
-METEOR_LOCAL_DIR=/tmp/my-app-local-2 meteor run --port 3001
+METEOR_LOCAL_DIR=/tmp/my-app-local-2 meteor run --port 3100
 
 # CI: use an isolated temp directory per job
-METEOR_LOCAL_DIR="$(mktemp -d)" meteor test --driver-package test-in-console
+METEOR_LOCAL_DIR="$(mktemp -d)" meteor test --once --driver-package meteortesting:mocha
 ```
 
 When using the [Rspack bundler integration](../about/modern-build-stack/rspack-bundler-integration.md), `METEOR_LOCAL_DIR` also influences the Rspack build context. It extracts the name of the folder represented in the path and appends it as a suffix to the following Rspack constants:
@@ -235,6 +236,8 @@ METEOR_NO_RELEASE_CHECK=1 meteor run
 (_development_)
 
 When set to a truthy value, Meteor initializes the package catalog in "offline" mode (only using locally cached catalog data).
+
+This only stops catalog refreshes. Package builds are still downloaded when they are missing from the local package cache, so for a fully offline run the packages and versions your app needs must already be cached locally.
 
 This is useful if you are offline or operating in an environment that blocks access to Meteor's package services.
 
