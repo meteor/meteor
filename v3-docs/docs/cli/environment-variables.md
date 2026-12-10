@@ -192,7 +192,7 @@ This is useful if you want to:
 
 - run multiple Meteor processes against the same app without them fighting over `.meteor/local`
 - relocate build caches to a faster disk
-- keep `.meteor/local` out of your working tree (for example in CI)
+- keep most build output out of your working tree (for example in CI); some setup, such as `meteor test`, can still create `.meteor/local`
 
 Examples:
 
@@ -208,7 +208,7 @@ METEOR_LOCAL_DIR=/tmp/my-app-meteor-local meteor run
 METEOR_LOCAL_DIR=/tmp/my-app-local-1 meteor run --port 3000
 METEOR_LOCAL_DIR=/tmp/my-app-local-2 meteor run --port 3100
 
-# CI: use an isolated temp directory per job
+# CI: use an isolated temp directory per job (the app must include meteortesting:mocha)
 METEOR_LOCAL_DIR="$(mktemp -d)" meteor test --once --driver-package meteortesting:mocha
 ```
 
@@ -224,9 +224,9 @@ For more information, see the [Running Multiple Instances](../about/modern-build
 ## METEOR_NO_RELEASE_CHECK
 (_development_)
 
-Disable Meteor release checks during `meteor run` and `meteor test`.
+Skip the background updater, and its new-release banners, during `meteor run` and `meteor test`. Startup still resolves the project's Meteor release and can refresh the package catalog.
 
-This can be useful in automated environments where you want to avoid update prompts or any delay caused by checking for newer tool releases.
+This can be useful in automated environments where you want to avoid update prompts.
 
 ```bash
 METEOR_NO_RELEASE_CHECK=1 meteor run
@@ -237,7 +237,7 @@ METEOR_NO_RELEASE_CHECK=1 meteor run
 
 When set to a truthy value, Meteor initializes the package catalog in "offline" mode (only using locally cached catalog data).
 
-This only stops catalog refreshes. Package builds are still downloaded when they are missing from the local package cache, so for a fully offline run the packages and versions your app needs must already be cached locally.
+This only stops catalog refreshes. Package builds are still downloaded when they are missing from the local package cache. For a fully offline run, the local catalog must already contain compatible versions of the packages your app needs, along with their dependency metadata, and their builds must already be cached locally.
 
 This is useful if you are offline or operating in an environment that blocks access to Meteor's package services.
 
@@ -248,7 +248,7 @@ METEOR_OFFLINE_CATALOG=1 meteor add react-meteor-data
 ## METEOR_PACKAGE_SERVER_URL
 (_development, production_)
 
-Overrides the default package server URL (`https://packages.meteor.com`) used by the Meteor tool to fetch package metadata and packages.
+Overrides the package server endpoint (`https://packages.meteor.com` by default) that the Meteor tool connects to over DDP for catalog metadata and publishing. Package builds are downloaded from the URLs in the catalog's build records; to override that download origin, use `METEOR_WAREHOUSE_URLBASE`.
 
 This is primarily useful for custom/internal package servers or testing.
 
@@ -263,17 +263,10 @@ Overrides the server Meteor uses for package usage reporting (defaults to `https
 
 Most users will not need this. To disable package usage reporting entirely, see [`DO_NOT_TRACK`](#do-not-track).
 
-## METEOR_BUILD_FARM_URL
-(_development, production_)
-
-Overrides the Meteor build farm URL used by the tool (defaults to `https://build.meteor.com`).
-
-This is typically only relevant for Meteor's hosted build farm workflows.
-
 ## METEOR_PRETTY_OUTPUT
 (_development, production_)
 
-Controls whether the Meteor tool uses "pretty" terminal output (colors/spinners/progress rendering). If set and not equal to `0`, pretty output is forced on.
+Controls whether the Meteor tool uses "pretty" terminal output (colors, spinners, progress rendering). Set it to a non-empty value other than `0` to force pretty output on, or to `0` to turn it off. Progress bars also require a TTY and a command that shows progress.
 
 This can be useful if you want to force rich output in terminals where auto-detection is unreliable.
 
@@ -296,12 +289,12 @@ METEOR_WATCH_FORCE_POLLING=1 meteor run
 ## METEOR_WATCH_POLLING_INTERVAL_MS
 (_development_)
 
-Configure the polling interval (in milliseconds) used by the file watcher when polling is enabled.
+Configure the polling interval (in milliseconds) used by the file watcher. By default, the watcher polls paths it has seen change every 500 ms and other paths every 5,000 ms. Setting this variable uses the same interval for both.
 
 ## METEOR_WATCH_PRIORITIZE_CHANGED
 (_development_)
 
-Controls whether the file watcher prioritizes recently changed paths while polling. Set to `0`/`false` to disable.
+Controls whether the file watcher prioritizes paths that have changed at least once during the session (enabled by default). Set to `0` or `false` to give all paths priority.
 
 ## METEOR_PROFILE
 (_development_)
