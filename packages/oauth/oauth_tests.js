@@ -150,3 +150,18 @@ Tinytest.addAsync("oauth - _endOfLoginResponse with redirect loginStyle supports
     await OAuth._endOfLoginResponse(res, details);
   }
 );
+
+Tinytest.add('oauth - redirect origin respects the app root and localhost alias', test => {
+  const options = Meteor.absoluteUrl.defaultOptions;
+  const rootUrl = options.rootUrl;
+  try {
+    options.rootUrl = 'http://localhost:3000/app/';
+    test.isFalse(OAuth._checkRedirectUrlOrigin('http://LOCALHOST:3000/app/profile'));
+    test.isFalse(OAuth._checkRedirectUrlOrigin('http://127.0.0.1:3000/app/profile'));
+    test.isTrue(OAuth._checkRedirectUrlOrigin('http://localhost:3000/profile'));
+    test.isTrue(OAuth._checkRedirectUrlOrigin('https://other.example/app/profile'));
+    test.isTrue(OAuth._checkRedirectUrlOrigin(''));
+  } finally {
+    options.rootUrl = rootUrl;
+  }
+});
