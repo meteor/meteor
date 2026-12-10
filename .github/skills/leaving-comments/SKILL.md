@@ -21,14 +21,14 @@ Actual comment starts here.
 |-------|--------|
 | New PR or issue body | `> 🤖 Opened by <model> on behalf of @LOGIN.` |
 | Comments, replies, inline review comments, review bodies | `> 🤖 Comment by <model> on behalf of @LOGIN.` |
-| Editing a PR or issue body that has an opener | Keep the original opener unchanged |
+| Editing a PR or issue body that has an opener | Keep the original opener unchanged; for a substantive edit, add `> 🤖 Updated by <model> on behalf of @LOGIN.` as the next quote line, replacing any earlier `Updated by` line |
 | Editing a PR or issue body with no opener | `> 🤖 Updated by <model> on behalf of @LOGIN.` |
 
 - `<model>`: the verified public name of the model writing the post, as the harness reports it (e.g. `Claude Opus 5.5`). If the harness does not expose a model name, use the harness name. Never guess.
 - `LOGIN`: output of `gh api user --jq .login`. Never the repository owner or a copied example.
 - Editing someone else's PR keeps their opener, model and login: read it first with `gh pr view <n> --json body,author`.
 - A PR title is not a post; the attribution goes in the body.
-- One attribution per post, on its own quote line. No horizontal rule, heading, signature footer, or second attribution.
+- One attribution per post, on its own quote line; the only exception is the opener plus one `Updated by` line after an edit. No horizontal rule, heading, or signature footer.
 - Skip it only for commit messages and text the user explicitly asked to post verbatim without attribution.
 
 ## Style
