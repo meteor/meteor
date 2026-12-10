@@ -33,6 +33,14 @@ const CASES = [
     main: MAIN,
     custom: CUSTOM,
   },
+  {
+    name: 'relative --path is imported from the app root',
+    scaffold: 'links',
+    dir: 'imports/links',
+    args: ['--path', './imports/links', '--serverImportFile', 'server/custom.js'],
+    main: MAIN,
+    custom: "import '/imports/links';\n" + CUSTOM,
+  },
 ];
 
 selftest.define('generate - server import destination', async function () {
@@ -47,9 +55,26 @@ selftest.define('generate - server import destination', async function () {
       const run = sandbox.run('generate', c.scaffold, ...c.args);
       run.waitSecs(30);
       await run.expectExit(0);
-      selftest.expectTrue(!!sandbox.read(`imports/api/${c.scaffold}/index.js`));
+      selftest.expectTrue(!!sandbox.read(`${c.dir || `imports/api/${c.scaffold}`}/index.js`));
       await selftest.expectEqual(sandbox.read('server/main.js'), c.main);
       await selftest.expectEqual(sandbox.read('server/custom.js'), c.custom);
     }
+
+    // Re-running for the same scaffold does not duplicate the import.
+    sandbox.write('server/main.js', MAIN);
+    for (let i = 0; i < 2; i++) {
+      const run = sandbox.run('generate', 'items');
+      run.waitSecs(30);
+      await run.expectExit(0);
+    }
+    await selftest.expectEqual(
+      sandbox.read('server/main.js'), "import '/imports/api/items';\n" + MAIN);
+
+    // A destination outside the app is rejected before anything is written.
+    const outside = sandbox.run('generate', 'escape', '--serverImportFile', '../outside.js');
+    outside.waitSecs(30);
+    await outside.matchErr('must be inside the app');
+    await outside.expectExit(2);
+    selftest.expectFalse(!!sandbox.read('imports/api/escape/index.js'));
   });
 });
