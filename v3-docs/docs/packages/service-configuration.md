@@ -50,10 +50,6 @@ In your `settings.json` add:
         "clientId": "YOUR_CLIENT_ID",
         "secret": "YOUR_CLIENT_SECRET"
       },
-      "spotify": {
-        "clientId": "YOUR_CLIENT_ID",
-        "secret": "YOUR_CLIENT_SECRET"
-      },
       "twitch": {
         "clientId": "YOUR_CLIENT_ID",
         "secret": "YOUR_CLIENT_SECRET"
@@ -553,55 +549,6 @@ import { ServiceConfiguration } from 'meteor/service-configuration';
 
 await ServiceConfiguration.configurations.upsertAsync(
   { service: 'slack' },
-  {
-    $set: {
-      clientId: 'YOUR_CLIENT_ID',
-      secret: 'YOUR_CLIENT_SECRET'
-    }
-  }
-);
-```
-
-## Spotify
-
-### Setting up Spotify OAuth
-
-1. Visit [https://developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) and create a new app
-
-2. Set the **App name** and **description**
-
-3. Add `YOUR_SITE_URL/_oauth/spotify` to the **"Redirect URIs"** field
-
-4. Check the **"Web API"** option under **"Which API/SDKs are you planning to use?"**
-
-5. Save your app, then go to **Settings** to find your **"Client ID"** and **"Client Secret"**
-
-> **Note:** Spotify does not allow `localhost` in redirect URIs. For local development, set the redirect URI to `http://127.0.0.1:3000/_oauth/spotify` and start your app with `ROOT_URL=http://127.0.0.1:3000 meteor`.
-
-### Configuration
-
-Add to your `settings.json`:
-
-```json
-{
-  "packages": {
-    "service-configuration": {
-      "spotify": {
-        "clientId": "YOUR_CLIENT_ID",
-        "secret": "YOUR_CLIENT_SECRET"
-      }
-    }
-  }
-}
-```
-
-Or configure programmatically:
-
-```javascript
-import { ServiceConfiguration } from 'meteor/service-configuration';
-
-await ServiceConfiguration.configurations.upsertAsync(
-  { service: 'spotify' },
   {
     $set: {
       clientId: 'YOUR_CLIENT_ID',

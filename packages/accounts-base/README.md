@@ -13,7 +13,6 @@ Meteor's user account system. This package implements the basic functions necess
 - `accounts-weibo`
 - `accounts-discord`
 - `accounts-slack`
-- `accounts-spotify`
 - `accounts-twitch`
 
 There are also login services available in community packages.

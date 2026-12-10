@@ -479,7 +479,6 @@ meteor add accounts-meetup      # Meetup
 meteor add accounts-meteor-developer  # Meteor Developer Accounts
 meteor add accounts-discord     # Discord
 meteor add accounts-slack       # Slack
-meteor add accounts-spotify     # Spotify
 meteor add accounts-twitch      # Twitch
 ```
 

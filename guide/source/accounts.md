@@ -61,7 +61,6 @@ meteor add accounts-meetup
 meteor add accounts-meteor-developer
 meteor add accounts-discord
 meteor add accounts-slack
-meteor add accounts-spotify
 meteor add accounts-twitch
 ```
 
@@ -241,8 +240,7 @@ Here's a complete list of login providers for which Meteor actively maintains co
 6. Meteor Developer Accounts with `accounts-meteor-developer`
 7. Discord with `accounts-discord`
 8. Slack with `accounts-slack`
-9. Spotify with `accounts-spotify`
-10. Twitch with `accounts-twitch`
+9. Twitch with `accounts-twitch`
 
 There is a package for logging in with Weibo, but it is no longer being actively maintained.
 

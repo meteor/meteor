@@ -7,7 +7,7 @@ To add Accounts and a set of login controls to an application, add the
 `accounts-password`, `accounts-facebook`, `accounts-github`,
 `accounts-google`, `accounts-twitter`, `accounts-meetup`,
 `accounts-meteor-developer`, `accounts-weibo`,
-`accounts-discord`, `accounts-slack`, `accounts-spotify`, or `accounts-twitch`.
+`accounts-discord`, `accounts-slack`, or `accounts-twitch`.
 
 Then simply add the <span v-pre>`{{> loginButtons}}`</span> helper to an HTML file. This
 will place a login widget on the page. If there is only one provider configured
