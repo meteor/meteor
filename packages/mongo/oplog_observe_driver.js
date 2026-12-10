@@ -601,13 +601,22 @@ Object.assign(OplogObserveDriver.prototype, {
     self._registerPhaseChange(PHASE.STEADY);
     var writes = self._writesToCommitWhenWeReachSteady || [];
     self._writesToCommitWhenWeReachSteady = [];
-    await self._multiplexer.onFlush(async function () {
-      try {
-        for (const w of writes) {
-          await w.committed();
-        }
-      } catch (e) {
-        console.error("_beSteady error", {writes}, e);
+    await self._multiplexer.onFlush(function () {
+      // Commit in a microtask instead of awaiting inside this queue task.
+      // committed() on the fence's last outstanding write fires the fence, and
+      // the fence's onBeforeFire handler (registered by the listenAll callback
+      // in the constructor) re-enters this same multiplexer queue via onFlush.
+      // Awaiting that chain from inside the current queue task deadlocks the
+      // queue: the fire waits on a task queued behind this one, which can never
+      // run. Deferring keeps the ordering guarantee - commits still start only
+      // after the flush point - without holding the queue while the fence
+      // fires. Same fix as #14564 for ChangeStreamObserveDriver.
+      for (const w of writes) {
+        Promise.resolve()
+          .then(() => w.committed())
+          .catch((e) => {
+            console.error("_beSteady deferred write commit failed", {writes}, e);
+          });
       }
     });
   },
@@ -1061,7 +1070,17 @@ OplogObserveDriver.cursorSupported = function (cursorDescription, matcher) {
   //            have a bug there)
   //           XXX: once we support it, we would need to think more on how we
   //           initialize the comparators when we create the driver.
-  return !matcher.hasWhere() && !matcher.hasGeoQuery();
+  if (matcher.hasWhere() || matcher.hasGeoQuery()) return false;
+
+  // Selectors whose local re-match can diverge from MongoDB ($type, negated
+  // $elemMatch, PCRE-only regex, collation) must fall back to polling, which
+  // re-queries MongoDB, so an excluded document cannot arrive via a live event.
+  if (LocalCollection._liveReMatchDivergence(
+        cursorDescription.selector, options)) {
+    return false;
+  }
+
+  return true;
 };
 
 var modifierCanBeDirectlyApplied = function (modifier) {

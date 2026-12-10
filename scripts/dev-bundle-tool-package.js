@@ -37,7 +37,7 @@ var packageJson = {
     "graceful-fs": "4.2.11",
     fstream: "https://github.com/meteor/fstream/tarball/cf4ea6c175355cec7bee38311e170d08c4078a5d",
     tar: "6.1.11",
-    'tar-fs': "2.1.1",
+    'tar-fs': "2.1.5",
     // Fork of kexec@3.0.0 with my Node.js 12 compatibility PR
     // https://github.com/jprichardson/node-kexec/pull/37 applied.
     // TODO: We should replace this with: https://github.com/jprichardson/node-kexec/pull/38
@@ -73,7 +73,7 @@ var packageJson = {
     'lru-cache': '6.0.0',
     "anser": "2.1.1",
     'xmlbuilder2': '1.8.1',
-    "ws": "7.4.5",
+    "ws": "7.5.14",
     "open":"8.4.2",
     "acorn": "8.14.1",
   }

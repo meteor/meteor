@@ -117,6 +117,122 @@ Tinytest.addAsync(
   }
 );
 
+// Selectors whose local re-match can diverge from MongoDB must fall back too,
+// so a document MongoDB excluded cannot arrive via a live change event
+// (see LocalCollection._liveReMatchDivergence).
+Tinytest.addAsync(
+  'changestream - cursorSupported rejects divergent selectors',
+  async function (test) {
+    const c = makeCollection();
+
+    const supported = async function (expected, selector, options) {
+      const handle = await c
+        .find(selector, options)
+        .observeChanges({ added() {} });
+      test.equal(
+        isChangeStreamDriver(handle),
+        expected,
+        EJSON.stringify({ selector, options })
+      );
+      handle.stop();
+    };
+
+    // Divergent: numeric/negated $type, negated $elemMatch, PCRE-only regex.
+    await supported(false, { foo: { $type: 'double' } });
+    await supported(false, { foo: { $type: 1 } });
+    await supported(false, { foo: { $not: { $type: 4 } } });
+    await supported(false, { foo: { $not: { $elemMatch: { y: 2 } } } });
+    await supported(false, { $nor: [{ foo: { $elemMatch: { y: 2 } } }] });
+    await supported(false, { foo: { $regex: '\\Aabc' } });
+    await supported(false, { foo: /\Aabc/ });
+    // Collation with no faithful Intl.Collator equivalent falls back.
+    await supported(
+      false,
+      { foo: 'abc' },
+      { collation: { locale: 'en', strength: 2, caseLevel: true } }
+    );
+
+    // Safe: plain $elemMatch, ordinary regex and plain collation stay live.
+    await supported(true, { foo: { $elemMatch: { y: 2 } } });
+    await supported(true, { foo: { $regex: '^abc.*z$' } });
+    await supported(true, { foo: /^abc\d+$/i });
+    await supported(
+      true,
+      { foo: 'abc' },
+      { collation: { locale: 'en', strength: 2 } }
+    );
+  }
+);
+
+// Real-document coverage for the divergence fallback checked by cursorSupported
+// above: once Change Streams decline the cursor, a subscriber must only ever see
+// what MongoDB's query returns. `\A` anchors the match to the start of the
+// string in MongoDB's PCRE, but is a literal "A" in a JS RegExp, so Minimongo's
+// re-match diverges from MongoDB. A live driver re-checks later events with
+// Minimongo and would leak a MongoDB-excluded document; the polling fallback
+// cannot, because it re-queries MongoDB.
+Tinytest.addAsync(
+  'changestream - divergent selector polls MongoDB and never leaks excluded docs',
+  async function (test) {
+    const c = makeCollection();
+
+    const events = [];
+    const handle = await c.find({ foo: /\Aabc/ }).observeChanges({
+      added(id, fields) { events.push({ type: 'added', id, fields }); },
+      changed(id, fields) { events.push({ type: 'changed', id, fields }); },
+      removed(id) { events.push({ type: 'removed', id }); },
+    });
+
+    // The divergent selector must decline Change Streams (and oplog) and poll.
+    const driver = handle._multiplexer._observeDriver;
+    test.isFalse(
+      driver._usesChangeStreams === true,
+      'divergent selector must not use change streams'
+    );
+    test.isFalse(
+      driver._usesOplog === true,
+      'divergent selector must not use oplog'
+    );
+
+    try {
+      // MongoDB excludes this ("Aabcxyz" does not start with "abc"), but
+      // Minimongo's /\Aabc/ matches the literal "Aabc" substring, so a live
+      // driver would re-match it locally and leak it.
+      await c.insertAsync({ _id: 'excluded', foo: 'Aabcxyz' });
+      // MongoDB includes this ("abcdef" starts with "abc"); Minimongo would not
+      // match it. It proves the fallback still delivers valid results.
+      await c.insertAsync({ _id: 'allowed', foo: 'abcdef' });
+
+      test.isTrue(
+        await waitFor(() =>
+          events.some(e => e.type === 'added' && e.id === 'allowed'), 5000
+        ),
+        'a MongoDB-matching document must be delivered by the polling fallback'
+      );
+      test.isFalse(
+        events.some(e => e.id === 'excluded'),
+        'a document MongoDB excludes must never reach the observer'
+      );
+
+      // An update that keeps the excluded doc out of MongoDB's result set must
+      // not surface it either, though Minimongo would still "match" it.
+      events.length = 0;
+      await c.updateAsync('excluded', { $set: { foo: 'Aabc-updated' } });
+      await c.updateAsync('allowed', { $set: { marker: 1 } });
+      test.isTrue(
+        await waitFor(() => events.some(e => e.id === 'allowed'), 5000),
+        'updates to a MongoDB-matching document must be delivered'
+      );
+      test.isFalse(
+        events.some(e => e.id === 'excluded'),
+        'updates to an excluded document must stay hidden'
+      );
+    } finally {
+      handle.stop();
+    }
+  }
+);
+
 // ============================================================================
 // BASIC CRUD OPERATIONS TESTS
 // ============================================================================
@@ -2113,6 +2229,50 @@ Tinytest.addAsync(
     await new Promise(r => setTimeout(r, 300));
 
     test.ok('Stop during processing did not throw');
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - a failed start does not cause an unhandled rejection',
+  async function (test) {
+    const c = makeCollection();
+    const mongo = MongoInternals.defaultRemoteCollectionDriver().mongo;
+    const originalAcquire = mongo._acquireSharedChangeStream;
+    const originalDebug = Meteor._debug;
+    const debugCalls = [];
+    const unhandled = [];
+    const onUnhandled = (error) => unhandled.push(error);
+    const startError = new Error('simulated change stream start failure');
+
+    process.on('unhandledRejection', onUnhandled);
+    // Capture the failure notification and keep it out of the test output.
+    Meteor._debug = (...args) => debugCalls.push(args);
+    mongo._acquireSharedChangeStream = function (collectionName) {
+      if (collectionName !== c._name) {
+        return originalAcquire.apply(this, arguments);
+      }
+      return {
+        addDriver: async () => { throw startError; },
+        removeDriver: async () => {},
+      };
+    };
+
+    let handle;
+    try {
+      handle = await c.find({}).observeChanges({ added() {} });
+      test.isTrue(isChangeStreamDriver(handle));
+
+      await new Promise(r => setTimeout(r, 50));
+      test.equal(unhandled.length, 0, 'the failed start should not reject unhandled');
+      test.equal(debugCalls.length, 1, 'the failed start should be reported once');
+      test.matches(debugCalls[0][0], new RegExp(`"${c._name}" failed to start`));
+      test.isTrue(debugCalls[0][1] === startError, 'the report should carry the start error');
+    } finally {
+      handle?.stop();
+      mongo._acquireSharedChangeStream = originalAcquire;
+      Meteor._debug = originalDebug;
+      process.removeListener('unhandledRejection', onUnhandled);
+    }
   }
 );
 
