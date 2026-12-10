@@ -34,6 +34,13 @@ async function initializeFirstUserAdmin() {
   await FirstUserAdminCollection.upsertAsync('first-user-admin', {
     $setOnInsert: { userId: existingUser?._id ?? null },
   });
+  // A null claim stored while the database was empty is stale once users exist.
+  if (existingUser) {
+    await FirstUserAdminCollection.updateAsync(
+      { _id: 'first-user-admin', userId: null },
+      { $set: { userId: existingUser._id } },
+    );
+  }
 }
 
 Object.assign(Roles, {
@@ -59,11 +66,18 @@ Object.assign(Roles, {
       }
     }
 
+    const previous = { settings, bootstrapReady };
+    // Publish before awaiting so signups during initialization wait for it.
+    settings = { ...options };
     if (options.addFirstUserAsAdmin && options.adminRole) {
       bootstrapReady = initializeFirstUserAdmin();
-      await bootstrapReady;
+      try {
+        await bootstrapReady;
+      } catch (error) {
+        ({ settings, bootstrapReady } = previous);
+        throw error;
+      }
     }
-    settings = { ...options };
   }
 })
 
@@ -75,6 +89,15 @@ Accounts.afterCreateUserHook.register(async user => {
   const config = settings;
   if (config?.addFirstUserAsAdmin && config.adminRole) {
     await bootstrapReady;
+    const claim = await FirstUserAdminCollection.findOneAsync('first-user-admin');
+    if (claim?.userId !== null) return;
+    // Only the earliest stored user may claim, so a later signup whose hook runs
+    // first cannot win while the first registration is still finishing.
+    const first = await Accounts.users.findOneAsync({}, {
+      sort: { createdAt: 1, _id: 1 },
+      fields: { _id: 1 },
+    });
+    if (first?._id !== user._id) return;
     // Only one concurrent signup can change the durable claim from null.
     // Never clear the claim after deletion or assignment failure.
     const claimed = await FirstUserAdminCollection.updateAsync(

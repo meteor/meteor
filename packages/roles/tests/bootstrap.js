@@ -60,6 +60,36 @@ Tinytest.addAsync('roles - enabling bootstrap with existing users grants no new 
   }
 });
 
+Tinytest.addAsync('roles - re-enabling bootstrap repairs a stale null claim', async test => {
+  try {
+    await resetBootstrap();
+    // Left behind by an earlier enable on an empty database.
+    await FirstUserAdminCollection.insertAsync({ _id: 'first-user-admin', userId: null });
+    const existingId = await Accounts.createUserAsync({ username: Random.id() });
+    await Roles.config({ adminRole: 'bootstrap-admin', addFirstUserAsAdmin: true });
+    test.equal((await FirstUserAdminCollection.findOneAsync('first-user-admin')).userId, existingId);
+    await Meteor.users.removeAsync({});
+    const laterId = await Accounts.createUserAsync({ username: Random.id() });
+    test.isFalse(await Roles.userIsInRoleAsync(laterId, 'bootstrap-admin'));
+  } finally {
+    await resetBootstrap();
+    await Roles.config(Meteor.settings?.packages?.roles || {});
+  }
+});
+
+Tinytest.addAsync('roles - a later signup cannot claim before the first stored user', async test => {
+  await withBootstrap(async () => {
+    // The first registration is stored but has not yet run its after-create hooks.
+    const firstId = await Meteor.users.insertAsync({
+      username: Random.id(), createdAt: new Date(Date.now() - 1000),
+    });
+    const laterId = await Accounts.createUserAsync({ username: Random.id() });
+    test.isFalse(await Roles.userIsInRoleAsync(laterId, 'bootstrap-admin'));
+    await Accounts._finishUserCreation(firstId);
+    test.isTrue(await Roles.userIsInRoleAsync(firstId, 'bootstrap-admin'));
+  });
+});
+
 Tinytest.addAsync('roles - external-service role failure rolls back the inserted user', async test => {
   const serviceId = Random.id();
   await test.throwsAsync(() => Accounts.updateOrCreateUserFromExternalService(

@@ -20,7 +20,7 @@ const findUserWithOptions = async ({ selector }) => {
       ...(email && { 'emails.address': email })
     },
     {
-      projection: {
+      fields: {
         services: 1,
         emails: 1,
       },
