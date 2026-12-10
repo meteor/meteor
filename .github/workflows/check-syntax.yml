@@ -1,6 +1,4 @@
 name: Check legacy syntax
-permissions:
-  contents: read
 on:
   workflow_call:
   pull_request:

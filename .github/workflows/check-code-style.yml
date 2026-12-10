@@ -1,8 +1,4 @@
 name: Check code-style
-
-permissions:
-  contents: read
-
 on:
   workflow_call:
   push:
