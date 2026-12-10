@@ -125,17 +125,36 @@ export URL="http://127.0.0.1:${TEST_PORT}/"
 export METEOR_PACKAGE_DIRS='packages/deprecated'
 export METEOR_NO_DEPRECATION=true
 
+# Meteor runs in its own process group, so cleanup also reaches processes it
+# started that outlive it, such as an npm install begun while it shut down.
+OUTPUT_FIFO="$(mktemp -u "${TMPDIR:-/tmp}/test-in-console.XXXXXX")"
+mkfifo "$OUTPUT_FIFO"
+set -m
 if [ "$#" -gt 0 ]; then
-  exec 3< <(./meteor test-packages --driver-package test-in-console -p "${TEST_PORT}" --exclude "${TEST_PACKAGES_EXCLUDE:-}" "$1")
+  ./meteor test-packages --driver-package test-in-console -p "${TEST_PORT}" --exclude "${TEST_PACKAGES_EXCLUDE:-}" "$1" > "$OUTPUT_FIFO" &
 else
-  exec 3< <(./meteor test-packages --driver-package test-in-console -p "${TEST_PORT}" --exclude "${TEST_PACKAGES_EXCLUDE:-}")
+  ./meteor test-packages --driver-package test-in-console -p "${TEST_PORT}" --exclude "${TEST_PACKAGES_EXCLUDE:-}" > "$OUTPUT_FIFO" &
 fi
 EXEC_PID=$!
+set +m
+exec 3< "$OUTPUT_FIFO"
+rm -f "$OUTPUT_FIFO"
 OUTPUT_PID=""
 
 cleanup() {
-  pkill -TERM -P "$EXEC_PID" 2>/dev/null || true
+  # Signal Meteor alone first. If its app died before it, Meteor would report
+  # a crash and rebuild while it shut down.
   kill -TERM "$EXEC_PID" 2>/dev/null || true
+  for _ in {1..300}; do
+    kill -0 "$EXEC_PID" 2>/dev/null || break
+    sleep 0.1
+  done
+  kill -TERM -- "-$EXEC_PID" 2>/dev/null || true
+  for _ in {1..50}; do
+    kill -0 -- "-$EXEC_PID" 2>/dev/null || break
+    sleep 0.1
+  done
+  kill -KILL -- "-$EXEC_PID" 2>/dev/null || true
   wait "$EXEC_PID" 2>/dev/null || true
   if [ -n "$OUTPUT_PID" ]; then
     wait "$OUTPUT_PID" 2>/dev/null || true

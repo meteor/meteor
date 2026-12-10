@@ -46,9 +46,24 @@ test("test port selection skips an occupied HTTP port", async () => {
   }
 });
 
-for (const exitCode of [0, 7]) {
+// The default launcher exits shortly after SIGTERM. This one starts a child
+// while it shuts down, the way Meteor can start an npm install, and the child
+// keeps writing into the checkout after the launcher has exited.
+const orphaningShutdown = `
+  require('node:child_process').spawn(process.execPath, ['-e', \`
+    require('node:fs').writeFileSync('orphan.pid', String(process.pid));
+    setInterval(() => require('node:fs').appendFileSync('orphan.log', 'x'), 20);
+  \`], { stdio: 'ignore' }).unref();
+  setTimeout(() => process.exit(0), 300);
+`;
+
+for (const [exitCode, shutdown] of [
+  [0, null],
+  [7, null],
+  [0, orphaningShutdown],
+]) {
   test(
-    `package runner drains output and stops its launcher after driver exit ${exitCode}`,
+    `package runner drains output and stops ${shutdown ? "every process its launcher started" : "its launcher"} after driver exit ${exitCode}`,
     {
       timeout: 20000,
     },
@@ -56,6 +71,7 @@ for (const exitCode of [0, 7]) {
       const root = await fs.mkdtemp(path.join(os.tmpdir(), "meteor-console-runner-"));
       let runner;
       let launcherPid;
+      let orphanPid;
       try {
         const driverDir = path.join(root, "packages/test-in-console");
         const nodeDir = path.join(root, "dev_bundle/bin");
@@ -94,10 +110,13 @@ server.listen(port, '127.0.0.1', () => {
 const logging = setInterval(() => console.log('output after readiness'), 20);
 process.once('SIGTERM', () => {
   clearInterval(logging);
-  server.close(() => setTimeout(() => {
+  ${
+    shutdown ||
+    `server.close(() => setTimeout(() => {
     console.log('launcher shutdown complete');
     process.exit(0);
-  }, 100));
+  }, 100));`
+  }
 });
 `,
           { mode: 0o755 },
@@ -137,10 +156,23 @@ fetch(process.env.URL).then(async response => {
         launcherPid = Number(await fs.readFile(path.join(root, "launcher.pid"), "utf8"));
         assert.deepEqual(result, { code: exitCode, signal: null }, output);
         assert.match(output, /output after readiness/);
-        assert.match(output, /launcher shutdown complete/);
+        if (!shutdown) assert.match(output, /launcher shutdown complete/);
         assert.doesNotMatch(output, /EPIPE/);
         assert.throws(() => process.kill(launcherPid, 0), { code: "ESRCH" });
+        if (shutdown) {
+          const logSize = () =>
+            fs.stat(path.join(root, "orphan.log")).then((s) => s.size, () => 0);
+          const before = await logSize();
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          assert.equal(await logSize(), before, "a process the launcher started outlived the runner");
+        }
       } finally {
+        orphanPid = Number(await fs.readFile(path.join(root, "orphan.pid"), "utf8").catch(() => 0));
+        if (orphanPid) {
+          try {
+            process.kill(orphanPid, "SIGKILL");
+          } catch {}
+        }
         // Also clean up the fixture when testing an older, leaking runner.
         if (!launcherPid) {
           launcherPid = Number(
