@@ -4,7 +4,7 @@ on:
   schedule:
     - cron: "0 6 * * *"
   pull_request:
-    types: [labeled]
+    types: [labeled, synchronize]
 
 concurrency:
   group: native-${{ github.ref }}-${{ github.event.label.name }}
@@ -14,6 +14,7 @@ jobs:
   android:
     if: >-
       github.event_name == 'schedule' || github.event.label.name == 'area: mobile'
+      || (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'area: mobile'))
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -59,6 +60,7 @@ jobs:
   ios:
     if: >-
       github.event_name == 'schedule' || github.event.label.name == 'area: mobile'
+      || (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'area: mobile'))
     runs-on: macos-26
     env:
       # Match the Xcode version used to build Maestro’s bundled XCTest driver.
