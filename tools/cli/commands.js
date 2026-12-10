@@ -3276,7 +3276,8 @@ main.registerCommand({
     publications: { type: Boolean },
     templatePath : { type: String },
     replaceFn : { type: String },
-    importIntoServerMain: { type: Boolean },
+    // String so `--importIntoServerMain false` is parsed as a value, not a positional arg
+    importIntoServerMain: { type: String },
     serverImportFile: { type: String },
   },
   pretty: false,
@@ -3326,7 +3327,7 @@ main.registerCommand({
       path,
       methods,
       publications,
-      importIntoServerMain,
+      importIntoServerMain: importIntoServerMain !== 'false',
       serverImportFile
     }
   }
