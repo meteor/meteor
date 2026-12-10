@@ -14,7 +14,7 @@ Package.onUse(function(api) {
   api.use("modules");
   api.use("modern-browsers");
 
-  api.mainModule("modern.js", "web.browser");
+  api.mainModule("modern.js", "modern");
   api.mainModule("legacy.js", "legacy");
   api.mainModule("server.js", "server");
 
