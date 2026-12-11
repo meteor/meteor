@@ -81,6 +81,6 @@ Optional tuning is available via `Meteor.settings`:
 ## Troubleshooting
 
 - **No Replica Set**: Change Streams require a replica set or sharded cluster. If you're running MongoDB standalone, it will fall back to `oplog` or `polling`. Ensure your development environment sets up a replica set.
-- **No `operationTime`**: if the server's `ping` reply has no `operationTime` (reported on MongoDB Atlas Flex), Meteor logs `Change Streams unavailable` once and uses the next configured driver. Check with `(await MongoInternals.defaultRemoteCollectionDriver().mongo.db.command({ ping: 1 })).operationTime` in `meteor shell`.
+- **No `operationTime`**: if the server's `ping` reply has no `operationTime` (reported on MongoDB Atlas Flex and Free), Meteor logs `Change Streams unavailable` once and uses the next configured driver. Check with `(await MongoInternals.defaultRemoteCollectionDriver().mongo.db.command({ ping: 1 })).operationTime` in `meteor shell`.
 - **Unsupported Selectors**: If your selector includes operators that Minimongo's Matcher cannot compile natively, the observer drops to the next configured fallback. Simplify complex queries to maximize Change Stream compatibility.
 - **Performance Degradation**: If you see high CPU usage on your MongoDB cluster after switching to Change Streams, you may have publications with very broad filters. Use narrowed selectors, indexes, or revert to `oplog` for those specific collections.
