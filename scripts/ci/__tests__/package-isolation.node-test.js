@@ -223,3 +223,89 @@ test('esm-loader enforces strict package isolation for assets and npm under Bun'
   assert.equal(data.fromC.asset, 'c-content');
   assert.equal(data.fromC.npm, 'npm-from-c');
 });
+
+
+function createTypeOnlyAssetFixture(t, assetName, assetBody) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'meteor-type-asset-fixture-'));
+  const server = path.join(root, 'programs/server');
+
+  function write(rel, body) {
+    const file = path.join(root, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, body);
+  }
+
+  write('package.json', JSON.stringify({ type: 'module' }));
+  write('star.json', JSON.stringify({ gitCommitHash: 'test-type-asset-hash' }));
+  write('programs/server/config.json', JSON.stringify({ appId: 'test-app', clientArchs: [] }));
+  write('programs/server/program.json', JSON.stringify({
+    load: [
+      { path: 'packages/core-runtime.js' },
+      {
+        path: 'packages/type-only-pkg.js',
+        assets: { [assetName]: `assets/${assetName}` },
+      },
+      { path: 'app/app.js' },
+    ],
+  }));
+  write('programs/server/packages/core-runtime.js',
+    'globalThis.Package = { "core-runtime": { queue(){}, waitUntilAllLoaded(){ return null; } } };'
+  );
+  write('programs/server/packages/type-only-pkg.js', [
+    'const mod = {',
+    `  async readTypeAsset() { await new Promise((r) => setTimeout(r, 0)); return Assets.getTextAsync(${JSON.stringify(assetName)}); },`,
+    '};',
+    'globalThis.__typeOnlyMod = mod;',
+  ].join('\n'));
+  write('programs/server/app/app.js', 'export {};');
+  write(`programs/server/assets/${assetName}`, assetBody);
+  write('test-runner.mjs', `
+import { bootPackages } from ${JSON.stringify(pathToFileURL(LOADER_PATH).href)};
+await bootPackages(${JSON.stringify(server)});
+const wrapped = globalThis.__meteorWrapPackageModule('type-only-pkg', globalThis.__typeOnlyMod);
+const text = await wrapped.readTypeAsset();
+console.log(JSON.stringify({ isWrapped: Boolean(wrapped.__pkgWrapped), text }));
+`);
+
+  t.after(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  return path.join(root, 'test-runner.mjs');
+}
+
+test('esm-loader skips proxy wrapping for type-only asset packages while keeping asset reads working', (t) => {
+  const cases = [
+    ['index.d.ts', 'export declare const x: number;'],
+    ['package-types.json', '{"types":"index.d.ts"}'],
+  ];
+  let bunPath = process.versions?.bun ? process.execPath : null;
+  if (!bunPath) {
+    for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+      const candidate = path.join(dir, process.platform === 'win32' ? 'bun.exe' : 'bun');
+      try {
+        if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+          bunPath = candidate;
+          break;
+        }
+      } catch {}
+    }
+  }
+
+  for (const [assetName, assetBody] of cases) {
+    const runner = createTypeOnlyAssetFixture(t, assetName, assetBody);
+    const nodeRes = spawnSync(process.execPath, [runner], { encoding: 'utf8', timeout: 10000 });
+    assert.equal(nodeRes.status, 0, `Node run failed for ${assetName}: ${nodeRes.stderr || nodeRes.stdout}`);
+    const nodeData = JSON.parse(nodeRes.stdout.trim());
+    assert.equal(nodeData.isWrapped, false);
+    assert.equal(nodeData.text, assetBody);
+
+    if (bunPath) {
+      const bunRes = spawnSync(bunPath, [runner], { encoding: 'utf8', timeout: 10000 });
+      assert.equal(bunRes.status, 0, `Bun run failed for ${assetName}: ${bunRes.stderr || bunRes.stdout}`);
+      const bunData = JSON.parse(bunRes.stdout.trim());
+      assert.equal(bunData.isWrapped, false);
+      assert.equal(bunData.text, assetBody);
+    }
+  }
+});

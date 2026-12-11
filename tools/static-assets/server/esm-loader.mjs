@@ -216,7 +216,10 @@ export async function bootPackages(serverDir) {
 
   function packageHasCustomEnv(packagePath) {
     if (!packagePath) return false;
-    if (packageAssetsMap[packagePath] && Object.keys(packageAssetsMap[packagePath]).length > 0) return true;
+    const assets = packageAssetsMap[packagePath];
+    if (assets && Object.keys(assets).some((k) => !k.endsWith('.d.ts') && k !== 'package-types.json')) {
+      return true;
+    }
     if (packageOwnNodeModulesMap && packageOwnNodeModulesMap[packagePath]) return true;
     return false;
   }
