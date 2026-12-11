@@ -1,6 +1,6 @@
 {
   "name": "meteor",
-  "version": "3.4.5",
+  "version": "3.4.6",
   "description": "Install Meteor",
   "main": "install.js",
   "scripts": {
