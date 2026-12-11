@@ -1,6 +1,6 @@
 {
   "name": "meteor",
-  "version": "3.6.2",
+  "version": "3.6.3",
   "description": "Install Meteor",
   "main": "install.js",
   "scripts": {
@@ -18,7 +18,7 @@
     "node-downloader-helper": "^2.1.9",
     "rimraf": "^6.1.4",
     "semver": "^7.3.7",
-    "tar": "^7.5.23",
+    "tar": "^7.5.24",
     "tmp": "^0.2.7"
   },
   "bin": {

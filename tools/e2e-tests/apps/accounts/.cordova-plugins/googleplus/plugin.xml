@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plugin xmlns="http://apache.org/cordova/ns/plugins/1.0" id="cordova-plugin-googleplus" version="8.4.0">
+  <name>Google Sign-In test double</name>
+  <js-module src="googleplus.js" name="GooglePlus">
+    <clobbers target="plugins.googleplus"/>
+  </js-module>
+</plugin>

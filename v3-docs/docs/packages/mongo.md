@@ -84,3 +84,8 @@ Collation queries do not fall back to polling for reactivity. They work correctl
 ### Full API reference
 
 See [`Mongo.Collection#find`](/api/collections#Mongo-Collection-find) in the API reference for the complete list of `collation` options.
+
+## MongoDB driver advisory workarounds
+
+- If you use SRV with an affected driver, including 6.9.0, use the provider's standard `mongodb://` connection string with its list of hosts, TLS settings, authentication, and replica set options. Update `MONGO_URL`, `MONGO_OPLOG_URL` if you use it, and any separate clients using SRV. [SRV advisory](https://github.com/advisories/GHSA-qmhq-mh7j-xr7c) · [Atlas instructions](https://www.mongodb.com/docs/atlas/troubleshoot-connection/)
+- If your driver version is affected by the timeout advisory, remove `timeoutMS` wherever you set it. Check connection strings, `Mongo.setConnectionOptions()`, `settings.packages.mongo.options`, and any native driver options passed to clients, databases, collections, or operations. Use stage-specific timeouts such as `serverSelectionTimeoutMS`, `socketTimeoutMS` or `maxTimeMS` where needed. [Timeout advisory](https://github.com/advisories/GHSA-77w5-j825-v4qm)

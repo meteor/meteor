@@ -1,10 +1,10 @@
 Package.describe({
   summary: "Serves a Meteor app over HTTP",
-  version: '2.4.1',
+  version: '2.4.2',
 });
 
 Npm.depends({
-  "cookie-parser": "1.4.6",
+  "cookie-parser": "1.4.7",
   express: "5.1.0",
   "@types/express": "5.0.1",
   compression: "1.8.2",
@@ -14,7 +14,7 @@ Npm.depends({
   "stream-to-string": "1.2.1",
   qs: "6.16.1",
   "useragent-ng": "2.4.4",
-  "tmp": "0.2.3",
+  "tmp": "0.2.7",
 });
 
 Npm.strip({

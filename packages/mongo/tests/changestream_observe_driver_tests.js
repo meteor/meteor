@@ -12,6 +12,7 @@
  * - Operation ordering and timing
  */
 
+import { EventEmitter } from 'events';
 import { Meteor } from 'meteor/meteor';
 import { Mongo } from 'meteor/mongo';
 import { Random } from 'meteor/random';
@@ -3828,6 +3829,53 @@ const defaultMongo = () => MongoInternals.defaultRemoteCollectionDriver().mongo;
 const fenceKey = (collectionName, connection) =>
   `${(connection || defaultMongo())._csConnectionId}\u0000${collectionName}`;
 
+Tinytest.addAsync('changestream - replays writes after an event adapter closes before its first read', async test => {
+  const c = makeCollection();
+  const mongo = defaultMongo();
+  const rawCollection = mongo.rawCollection;
+  const opens = [];
+  let first;
+  let replacement;
+  mongo.rawCollection = function (name) {
+    const raw = rawCollection.call(this, name);
+    if (name === c._name) {
+      const watch = raw.watch.bind(raw);
+      raw.watch = (pipeline, options) => {
+        opens.push(options);
+        if (opens.length === 1) {
+          first = new EventEmitter();
+          first.close = () => {};
+          return first;
+        }
+        replacement = watch(pipeline, options);
+        return replacement;
+      };
+    }
+    return raw;
+  };
+  const added = [];
+  let handle;
+  try {
+    handle = await c.find({}).observeChanges({ added: id => added.push(id) });
+    const raw = c.rawCollection();
+    await raw.insertOne({ _id: 'first' });
+    await raw.insertOne({ _id: 'second' });
+    first.emit('close');
+    test.isTrue(await waitFor(() => added.includes('second'), 5000));
+    test.isTrue(!!opens[0].startAtOperationTime);
+    test.equal(opens[1]?.startAtOperationTime, opens[0].startAtOperationTime);
+    const seenByAdapter = [];
+    replacement.on('change', change => seenByAdapter.push(change.documentKey._id));
+    await raw.insertOne({ _id: 'after-reopen' });
+    test.isTrue(await waitFor(() => added.includes('after-reopen'), 5000));
+    test.equal(added, ['first', 'second', 'after-reopen']);
+    test.equal(seenByAdapter, ['after-reopen']);
+  } finally {
+    mongo.rawCollection = rawCollection;
+    await handle?.stop();
+  }
+});
+
 Tinytest.addAsync(
   'changestream - insertAsync annotates fence with per-collection ts',
   async function (test) {
@@ -4142,6 +4190,44 @@ Tinytest.addAsync(
     await secondary.mongo.close();
   }
 );
+
+Tinytest.addAsync('changestream - a write fence waits for the buffered deletes in the current reply', async test => {
+  const c = makeCollection();
+  const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
+  await c.rawCollection().insertMany(ids.map(_id => ({ _id })));
+  const removed = [];
+  const handle = await c.find({}).observeChanges({ added() {}, removed: id => removed.push(id) });
+  const driver = handle._multiplexer._observeDriver;
+  const stream = driver._sharedStream._changeStream;
+  const onChange = driver._onChange.bind(driver);
+  const pending = [];
+  let wait;
+  driver._onChange = change => {
+    onChange(change);
+    if (change.operationType !== 'delete') return;
+    const buffered = stream.cursor.bufferedCount();
+    if (!wait && buffered > 0) {
+      wait = driver._waitUntilCaughtUp({
+        _csTargetTsByCollection: { [fenceKey(c._name)]: change.clusterTime },
+      });
+    }
+    if (wait) pending.push({ buffered, parked: driver._catchingUpResolvers.length > 0 });
+  };
+  try {
+    await c.rawCollection().deleteMany({});
+    test.isTrue(await waitFor(() => removed.length === ids.length, 5000));
+    test.equal(removed.slice().sort(), ids);
+    test.isTrue(pending.length >= 2, 'at least two deletes arrived in the same reply');
+    const endOfReply = pending.findIndex(event => event.buffered === 0);
+    test.isTrue(endOfReply > 0);
+    test.isTrue(pending.slice(0, endOfReply).every(event => event.parked));
+    test.isFalse(pending[endOfReply]?.parked);
+  } finally {
+    delete driver._onChange;
+    await handle.stop();
+    await wait;
+  }
+});
 
 Tinytest.addAsync(
   'changestream- stop() releases a fence waiter parked in _waitUntilCaughtUp (#14452)',

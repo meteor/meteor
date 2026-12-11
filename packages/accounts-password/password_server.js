@@ -514,7 +514,7 @@ Meteor.methods({forgotPassword: async options => {
   const user = await Accounts.findUserByEmail(options.email, { fields: { emails: 1 } });
 
   if (!user) {
-    if (Accounts._options.ambiguousErrorMessages) return;
+    if (Accounts._options.ambiguousErrorMessages ?? true) return;
     Accounts._handleError("User not found");
   }
 
@@ -803,9 +803,12 @@ Meteor.methods(
             // happens. But also make sure not to leave the connection in a state
             // of having a bad token set if things fail.
             const oldToken = Accounts._getLoginToken(this.connection.id);
+            // The token belongs to whoever is on this connection. That can be
+            // a different user than the account whose password is being reset.
+            const connectionUserId = this.userId;
             Accounts._setLoginToken(user._id, this.connection, null);
             const resetToOldToken = () =>
-              Accounts._setLoginToken(user._id, this.connection, oldToken);
+              Accounts._setLoginToken(connectionUserId, this.connection, oldToken);
 
             const updator = await getUpdatorForUserPassword(newPassword);
 
@@ -861,14 +864,14 @@ Meteor.methods(
                   userId: user._id,
                   error: new Meteor.Error(403, "Invalid email")
                 };
+
+              // Replace all valid login tokens with new ones (changing
+              // password should invalidate existing sessions).
+              await Accounts._clearAllLoginTokens(user._id);
             } catch (err) {
               resetToOldToken();
               throw err;
             }
-
-            // Replace all valid login tokens with new ones (changing
-            // password should invalidate existing sessions).
-            await Accounts._clearAllLoginTokens(user._id);
 
             if (Accounts._check2faEnabled?.(user)) {
               return {

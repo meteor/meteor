@@ -43,7 +43,7 @@ Our immediate focus is stabilizing recent releases and addressing security repor
 
 > Resolve regressions reported against Meteor 3.6 and earlier affected releases, and turn application feedback into validated patch releases.
 
-**Status:** Meteor 3.6.2 is available. We are preparing the next patch for ready regression fixes, with a regression-focused 3.6.4 to follow.
+**Status:** Meteor 3.6.3 is available with regression fixes that were ready for a stable patch. The regression-focused 3.6.4 comes next, with fixes held back from 3.6.3 to keep its Node.js security update free of breaking changes.
 
 **Goal:** Prioritize production-impacting regressions, reproduce failures, add meaningful regression coverage, and validate fixes on the affected release lines. This includes reviewing community fixes and preparing backports where needed.
 
@@ -53,7 +53,7 @@ Our immediate focus is stabilizing recent releases and addressing security repor
 
 > Investigate current security reports and dependency advisories, validate fixes, and coordinate updates for affected releases.
 
-**Status:** Security fixes have shipped in [3.6.2](/history#v3-6-2-2026-12-04), [3.5.6](/history#v3-5-6-2026-12-04), and [3.4.5](/history#v3-4-5-2026-12-04). The next planned security patches will update Node.js across the 3.6, 3.5, and 3.4 lines.
+**Status:** The December Node.js security updates and further security fixes have shipped in [3.6.3](/history#v3-6-3-2026-12-11), [3.5.7](/history#v3-5-7-2026-12-11), and [3.4.6](/history#v3-4-6-2026-12-11).
 
 **Goal:** Address newly reported vulnerabilities and remaining hardening work, verify compatibility and upgrade behavior, and prepare the necessary security backports for affected earlier release lines. Security fixes may ship alongside the stabilization work above or in separate security releases, depending on urgency and readiness. Published fixes are recorded in the delivered security project below.
 
@@ -189,6 +189,8 @@ For the full list of changes in each Meteor release, see the [changelog](/histor
 - **Phase 1: Framework hardening.** OAuth token validation, DDP error handling, field authorization, dynamic imports, shell persistence, and deployment discovery fixes. Delivered in [3.5.3](/history#v3-5-3-2026-10-13), [3.4.2](/history#v3-4-2-2026-10-13), and [3.3.3](/history#v3-3-3-2026-10-13).
 - **Phase 2: Runtime updates & further hardening.** Node.js security updates, token-consumption fixes, safe handling of prototype-named fields, and HTTP/TLS hardening. Delivered in [3.5.4](/history#v3-5-4-2026-10-27), [3.4.3](/history#v3-4-3-2026-10-27), and [3.3.4](/history#v3-3-4-2026-10-27).
 - **Phase 3: Coordinated security updates.** Updated Node.js within each release line's major version and hardened accounts, DDP, MongoDB reactivity, archive extraction, the installer, and Cordova asset handling. Delivered in [3.6.1](/history#v3-6-1-2026-11-12), [3.5.5](/history#v3-5-5-2026-11-12), and [3.4.4](/history#v3-4-4-2026-11-12).
+- **Phase 4: WebSocket and runtime resilience.** Malformed WebSocket requests, server-only dynamic import keys, and async timer callbacks no longer crash the server. Delivered in [3.6.2](/history#v3-6-2-2026-12-04), [3.5.6](/history#v3-5-6-2026-12-04), and [3.4.5](/history#v3-4-5-2026-12-04).
+- **Phase 5: December Node.js updates & accounts hardening.** Node.js security updates, EJSON binary limits over DDP, async `audit-argument-checks`, allow/deny `fetch` behavior, and password reset, OAuth redirect, and token revocation fixes. Delivered in [3.6.3](/history#v3-6-3-2026-12-11), [3.5.7](/history#v3-5-7-2026-12-11), and [3.4.6](/history#v3-4-6-2026-12-11).
 
 ### TypeScript Improvements {#delivered-project-typescript-improvements-✅}
 
