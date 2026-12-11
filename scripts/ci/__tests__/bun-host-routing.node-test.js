@@ -239,3 +239,98 @@ console.log('BUN_HOST_READY');
   assert.equal(staticPrefixedRes.headers.get('etag'), '"h123"');
   assert.equal(await staticPrefixedRes.text(), 'console.log("static-client-file");');
 });
+
+test('bun-host respects manifest item.cacheable for static Cache-Control headers', async (t) => {
+  const bunPath = findExecutable('bun');
+  if (!bunPath) {
+    t.skip('Bun binary not found in PATH');
+    return;
+  }
+
+  const repoRoot = path.resolve(__dirname, '../../..');
+  const bunHostPath = path.join(repoRoot, 'tools/static-assets/server/bun-host.mjs');
+  const esmLoaderPath = path.join(repoRoot, 'tools/static-assets/server/esm-loader.mjs');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'meteor-bun-host-cacheable-'));
+  const serverDir = path.join(dir, 'programs/server');
+  const browserDir = path.join(dir, 'programs/web.browser');
+  fs.mkdirSync(path.join(serverDir, 'packages'), { recursive: true });
+  fs.mkdirSync(browserDir, { recursive: true });
+
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ type: 'module' }));
+  fs.writeFileSync(path.join(dir, 'star.json'), JSON.stringify({ gitCommitHash: 'cacheable-test' }));
+  fs.copyFileSync(esmLoaderPath, path.join(serverDir, 'esm-loader.mjs'));
+  fs.writeFileSync(path.join(serverDir, 'config.json'), JSON.stringify({ appId: 'cacheable-app', clientArchs: ['web.browser'] }));
+  fs.writeFileSync(path.join(serverDir, 'program.json'), JSON.stringify({
+    load: [
+      { path: 'packages/core-runtime.js' },
+      { path: 'packages/webapp.js' },
+    ],
+  }));
+  fs.writeFileSync(path.join(serverDir, 'packages/core-runtime.js'),
+    'globalThis.Package = { "core-runtime": { queue(){}, waitUntilAllLoaded(){ return null; } } };'
+  );
+  fs.writeFileSync(path.join(serverDir, 'packages/webapp.js'), `
+import http from 'node:http';
+const httpServer = http.createServer((_req, res) => {
+  res.writeHead(200, { 'Content-Type': 'text/plain' });
+  res.end('ok');
+});
+const WebApp = { httpServer, startListening(_srv, _opts, cb) { cb(); } };
+globalThis.Package.webapp = {
+  WebApp,
+  async main() {
+    await new Promise((resolve) => WebApp.startListening(httpServer, {}, resolve));
+    return 'DAEMON';
+  },
+};
+`);
+
+  fs.writeFileSync(path.join(browserDir, 'app.hash123.js'), 'console.log("versioned");');
+  fs.writeFileSync(path.join(browserDir, 'scene.glb'), 'glTF-public-asset');
+  fs.writeFileSync(path.join(browserDir, 'program.json'), JSON.stringify({
+    manifest: [
+      { url: '/app.hash123.js', path: 'app.hash123.js', hash: 'hash123', type: 'js', cacheable: true },
+      { url: '/scene.glb', path: 'scene.glb', hash: 'glb456', type: 'asset', cacheable: false },
+    ],
+  }));
+
+  const srv = http.createServer();
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const testPort = srv.address().port;
+  await new Promise((r) => srv.close(r));
+
+  const proc = spawn(bunPath, [bunHostPath, serverDir], {
+    env: { ...process.env, PORT: String(testPort), ROOT_URL: `http://127.0.0.1:${testPort}` },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stderr = '';
+  proc.stderr.on('data', (d) => { stderr += d.toString(); });
+
+  t.after(() => {
+    try { proc.kill('SIGTERM'); } catch {}
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const baseUrl = `http://127.0.0.1:${testPort}`;
+  let ready = false;
+  for (let i = 0; i < 60; i++) {
+    try {
+      const r = await fetch(`${baseUrl}/app.hash123.js`);
+      if (r.ok) { ready = true; break; }
+    } catch {}
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.ok(ready, `bun-host did not start: ${stderr}`);
+
+  const versionedRes = await fetch(`${baseUrl}/app.hash123.js`);
+  assert.equal(versionedRes.status, 200);
+  assert.equal(versionedRes.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+  assert.equal(versionedRes.headers.get('etag'), '"hash123"');
+  assert.equal(await versionedRes.text(), 'console.log("versioned");');
+
+  const stableRes = await fetch(`${baseUrl}/scene.glb`);
+  assert.equal(stableRes.status, 200);
+  assert.equal(stableRes.headers.get('cache-control'), 'public, max-age=0');
+  assert.equal(await stableRes.text(), 'glTF-public-asset');
+});

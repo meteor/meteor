@@ -70,7 +70,7 @@ for (const arch of ['web.browser', 'web.browser.legacy']) {
       absPath: path.join(archDir, item.path),
       hash: item.hash || null,
       type: item.type || 'asset',
-      cacheable: !!item.hash,
+      cacheable: !!item.cacheable,
     });
   }
 }
