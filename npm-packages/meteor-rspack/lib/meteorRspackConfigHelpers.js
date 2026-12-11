@@ -70,7 +70,7 @@ async function loadUserAndOverrideConfig(projectConfigPath, Meteor, argv) {
   let nextOverrideConfig = null;
 
   const projectDir = process.cwd();
-  const isMeteorPackageConfig = projectDir.includes("/packages/rspack");
+  const isMeteorPackageConfig = /[\\/]packages[\\/]rspack(?:[\\/]|$)/.test(projectDir);
 
   if (projectConfigPath) {
     const configDir = path.dirname(projectConfigPath);
