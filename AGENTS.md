@@ -61,6 +61,7 @@ Load these for detailed context on specific topics:
 | [release-roadmap](.github/skills/release-roadmap/SKILL.md) | Updating roadmap priorities and the README release table when planning or shipping a release |
 | [version-bump](.github/skills/version-bump/SKILL.md) | Bumping package versions for beta, RC, and official releases |
 | [docs-gap](.github/skills/docs-gap/SKILL.md) | Analyzing release changes for missing user-facing documentation |
+| [leaving-comments](.github/skills/leaving-comments/SKILL.md) | Any GitHub post: PRs, issues, comments, reviews — required AI attribution line |
 
 ## Package Domains
 
@@ -77,3 +78,4 @@ Load these for detailed context on specific topics:
 - `docs/` and `guide/` are the public documentation website, not agent context
 - `v3-docs/` contains Meteor 3.x documentation
 - See [DEVELOPMENT.md](DEVELOPMENT.md) for contributor setup
+- Every PR, issue, comment, or review an agent posts on GitHub opens with the AI attribution line from [leaving-comments](.github/skills/leaving-comments/SKILL.md), unless the user explicitly asked to post the text verbatim without it
