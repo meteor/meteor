@@ -13,6 +13,16 @@ Before moving production traffic to Change Streams, validate that your MongoDB d
 - Selectors must compile with `Minimongo.Matcher`. Unsupported selectors fall back to the next configured driver.
 - If Change Streams are unavailable, Meteor automatically moves to the next driver in your configured order.
 
+## Large Change Events
+
+MongoDB cannot deliver a change event larger than its 16 MB BSON limit, such as
+an update whose pre- and post-images together exceed it. When MongoDB reports
+`BSONObjectTooLarge` for the next event, the driver reopens the stream after
+that event and resynchronizes observers against the collection, as it does for
+other non-resumable errors such as lost change-stream history. Write fences
+wait for that reconciliation to finish, so a method's `updated` message still
+follows the data its writes changed.
+
 ## Choosing the Reactivity Driver Order
 
 Starting in Meteor 3.5, Change Streams are enabled by default — you do **not** need to configure `settings.json` to turn them on. Meteor picks the first available driver from the order `changeStreams`, then `oplog`, then `polling` (long polling), automatically falling back to the next entry when the current one is unavailable.
