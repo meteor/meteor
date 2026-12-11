@@ -3,7 +3,6 @@ import util from 'util';
 import assert from 'assert';
 import chalk from 'chalk';
 import semver from 'semver';
-import validatePackageName from 'validate-npm-package-name';
 import { fileURLToPath } from 'url';
 
 import files from '../fs/files';
@@ -26,6 +25,23 @@ import { CORDOVA_PLATFORMS, CORDOVA_PLATFORM_VERSIONS, displayNameForPlatform, d
 import { CordovaBuilder } from './builder.js';
 
 const cordovaPackagesFile = 'cordova-packages.json';
+
+// npm's rules for an existing dependency name, as validate-npm-package-name
+// applies them. The dev bundle ships that module only inside npm, so it is not
+// importable here. Paths such as ../plugin, /abs/plugin and C:\plugin fail.
+function isValidDependencyName(name) {
+  if (!name || name.trim() !== name || /^[._-]/.test(name) ||
+      ['node_modules', 'favicon.ico'].includes(name.toLowerCase())) {
+    return false;
+  }
+  if (encodeURIComponent(name) === name) {
+    return true;
+  }
+  const scoped = name.match(/^@([^/]+?)\/([^/]+?)$/);
+  return !!scoped && !scoped[2].startsWith('.') &&
+    encodeURIComponent(scoped[1]) === scoped[1] &&
+    encodeURIComponent(scoped[2]) === scoped[2];
+}
 
 cordova_events.on('verbose', logIfVerbose);
 cordova_events.on('log', logIfVerbose);
@@ -172,7 +188,7 @@ outdated platforms`);
       const packageJson = JSON.parse(files.readFile(packageJsonPath, 'utf8'));
       const dependencies = packageJson.dependencies || {};
       const pathNames = Object.keys(dependencies).filter(name =>
-        !validatePackageName(name).validForOldPackages);
+        !isValidDependencyName(name));
       if (pathNames.length) {
         pathNames.forEach(name => delete dependencies[name]);
         files.writeFile(packageJsonPath, JSON.stringify(packageJson, null, 2) + "\n");
