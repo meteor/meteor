@@ -8,6 +8,93 @@
 
 [//]: # (go to meteor/docs/generators/changelog/docs)
 
+## v3.4.6, 2026-12-11
+
+### Highlights
+
+- Update the bundled Node.js runtime from 22.23.5 to 22.24.0 to include the December security fixes. [Node.js advisory](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases) · [Node.js 22.24.0 release notes](https://nodejs.org/en/blog/release/v22.24.0)
+- Stop objects sent over DDP that imitate EJSON binary data from making the server allocate large buffers.
+- Keep the server running when an async method or publication fails the `audit-argument-checks` audit and then throws. The audit now waits for the handler's promise, so `check()` calls made after an `await` also count.
+- Give allow/deny `update` and `remove` rules without a `fetch` list the complete document again, as documented. Previously, these rules received only the fields that other rules fetched, so a `deny` rule could miss the field it checks and allow the write.
+- Wait for session token cleanup during password reset, restore the caller's session if cleanup fails, and finish local logout when the server reports a partial failure. The logout API still accepts its callback. [PR#15071](https://github.com/meteor/meteor/pull/15071)
+- Stop `Accounts.forgotPassword` from revealing whether an email address is registered. With the default `ambiguousErrorMessages: true`, an unknown address now returns without an error. Apps that set `ambiguousErrorMessages: false` still receive the “User not found” error.
+- Check OAuth redirect destinations against the origin and path of the configured application root.
+- Retry pending Meteor Accounts token revocations after CLI logout.
+- Update the Babel runtime, Terser, and WebApp dependencies, including versions that fix published security advisories. Production server bundles without native npm packages no longer include `node-gyp` and its dependencies.
+- Preserve npm install scripts, executable links, and platform-specific dependencies when rebuilding an Atmosphere package from its shrinkwrap. This lets packages such as `bcrypt` and `argon2` use their prebuilt Windows binaries after a Node upgrade. [PR#15083](https://github.com/meteor/meteor/pull/15083)
+- Keep the server running when an async publication calls `this.stop()` or `this.error()` and then throws.
+- Fix Windows browser builds that omitted relative npm imports when the app and its dependencies were on different drives. [PR#15083](https://github.com/meteor/meteor/pull/15083)
+- Fix cancellation when a Cordova OAuth popup closes, let `Facebook.requestCredential()` run without options, and provide `URL` and `URLSearchParams` from the `url` package in Cordova builds. [PR#15081](https://github.com/meteor/meteor/pull/15081)
+- Keep EJSON from turning ordinary objects with a `callee` field into arrays.
+- Let a login validator end the session it rejects: return `attempt.rejectAndRevokeResumeToken()` from `Accounts.validateLoginAttempt` to revoke the token presented for a resume attempt.
+
+#### Breaking Changes
+
+N/A
+
+#### Internal API changes
+
+N/A
+
+#### Migration Steps
+
+```bash
+meteor update --release 3.4.6
+```
+
+If you deploy a bundle with your own Node.js installation or container image, rebuild the app with Meteor 3.4.6 and run it with Node.js 22.24.0. You can check the expected version in the bundle’s `.node_version.txt`.
+
+If a collection's `update` or `remove` allow/deny rules omit `fetch`, they receive the complete document again, as documented. To limit the fields Meteor reads for these checks, give every rule on that collection a `fetch` list.
+
+If your password reset form tells users that an email address is not registered, it now shows the success path for unknown addresses. To keep that message, set `ambiguousErrorMessages: false` in `Accounts.config`. This also reveals unknown accounts at login.
+
+If you maintain an Atmosphere package and track its `.npm/package/npm-shrinkwrap.json`, commit the updated file the next time Meteor rebuilds its npm dependencies. Meteor reads existing shrinkwraps and adds npm’s full lockfile when it writes them.
+
+#### Bumped Meteor Packages
+
+- accounts-base@3.2.3
+- accounts-password@3.2.6
+- allow-deny@2.1.1_1
+- check@1.5.0_1
+- ddp-server@3.2.5
+- ecmascript@0.18.0_1
+- ecmascript-runtime@0.8.4
+- ejson@1.3.1
+- facebook-oauth@1.12.0_1
+- inter-process-messaging@0.1.2_1
+- logging@1.3.6_1
+- meteor-tool@3.4.6
+- minifier-js@3.2.0_1
+- oauth@3.0.2_2
+- standard-minifier-css@1.10.1_1
+- standard-minifier-js@3.2.1
+- test-in-browser@1.5.1
+- url@1.3.5_1
+- webapp@2.1.5
+
+#### Bumped NPM Packages
+
+- @babel/runtime@7.29.10 (ecmascript, ecmascript-runtime, logging, standard-minifier-css and standard-minifier-js)
+- cookie-parser@1.4.7 (webapp)
+- diff@8.0.4 (test-in-browser)
+- micromatch@4.0.8 (standard-minifier-css)
+- tar@7.5.24 (npm installer)
+- terser@5.51.4 (minifier-js and standard-minifier-js)
+- tmp@0.2.7 (webapp)
+
+#### Special thanks to
+
+✨✨✨
+
+- [@Grubba27](https://github.com/Grubba27)
+- [@nachocodoner](https://github.com/nachocodoner)
+- [@italojs](https://github.com/italojs)
+- [@henriquealbert](https://github.com/henriquealbert)
+- [@harryadel](https://github.com/harryadel)
+- [@perbergland](https://github.com/perbergland)
+- [@a4xrbj1](https://github.com/a4xrbj1)
+
+✨✨✨
 ## v3.4.5, 2026-12-04
 
 ### Highlights
