@@ -253,7 +253,7 @@ function createTypeOnlyAssetFixture(t, assetName, assetBody) {
   );
   write('programs/server/packages/type-only-pkg.js', [
     'const mod = {',
-    `  async readTypeAsset() { await new Promise((r) => setTimeout(r, 0)); return Assets.getTextAsync(${JSON.stringify(assetName)}); },`,
+    `  async readTypeAsset() { await new Promise((r) => setTimeout(r, 0)); const text = await Assets.getTextAsync(${JSON.stringify(assetName)}); return text; },`,
     '};',
     'globalThis.__typeOnlyMod = mod;',
   ].join('\n'));
