@@ -1465,3 +1465,7 @@ The `(meteor update --npm 2>/dev/null || true)` wrapper is for compatibility. Th
 ::: info
 To avoid this issue entirely, run `meteor update --npm` locally after upgrading Meteor, or run the app once so the bumps are applied, then commit and push both the Meteor update and the updated NPM dependencies.
 :::
+
+::: tip NODE_ENV=production
+npm skips `devDependencies` when `NODE_ENV=production` is set, and Rspack's build tools such as `@meteorjs/rspack` are installed as `devDependencies`. Install with `meteor npm install --include=dev`, or set `NODE_ENV=production` only after the install step. On Meteor 3.4 and 3.5, Meteor's own automatic install has the same limitation, so use `--include=dev` if the error persists after `meteor update --npm`.
+:::
