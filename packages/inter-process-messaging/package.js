@@ -1,6 +1,6 @@
 Package.describe({
   name: "inter-process-messaging",
-  version: '0.1.4',
+  version: '0.2.0',
   summary: "Support for sending messages from the build process to the server process",
   documentation: "README.md"
 });

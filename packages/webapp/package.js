@@ -1,6 +1,6 @@
 Package.describe({
   summary: "Serves a Meteor app over HTTP",
-  version: '2.4.1',
+  version: '2.4.2',
 });
 
 Npm.depends({
