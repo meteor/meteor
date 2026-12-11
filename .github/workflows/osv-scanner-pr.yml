@@ -1,0 +1,24 @@
+name: OSV-Scanner PR Scan
+
+on:
+  pull_request:
+    branches: [master, devel]
+
+permissions:
+  # Required to upload SARIF file to CodeQL. See: https://github.com/github/codeql-action/issues/2117
+  actions: read
+  # Require writing security events to upload SARIF file to security tab
+  security-events: write
+  # Only need to read contents
+  contents: read
+
+jobs:
+  scan-pr:
+    uses: "google/osv-scanner-action/.github/workflows/osv-scanner-reusable-pr.yml@32d3cd482bdadfb38b186c0ad1b031902d55d932" # v2.7.1
+    with:
+      # Root .gitignore excludes packages/**/.npm, but tracked shrinkwraps
+      # there (e.g. accounts-2fa) ship to users, so don't honor it.
+      scan-args: |-
+        -r
+        --no-ignore
+        ./
