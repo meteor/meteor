@@ -101,7 +101,10 @@ const getEmails = async (accessToken) => {
         Authorization: `token ${accessToken}`
       } // http://developer.github.com/v3/#user-agent-required
     });
-    return await request.json();
+
+    if (!request.ok) return [];
+    const emails = await request.json();
+    return Array.isArray(emails) ? emails : [];
   } catch (err) {
     return [];
   }
