@@ -53,6 +53,14 @@ Tinytest.add("geojson-utils - point distance", function (test) {
   test.equal(Math.floor(gju.pointDistance(fairyLand, navalBase)), 5852);
 });
 
+Tinytest.add("geojson-utils - antipodal point distance", function (test) {
+  var a = { type: "Point", coordinates: [0, 8] };
+  var b = { type: "Point", coordinates: [180, -8] };
+  var halfCircumference = Math.PI * 6371000;
+
+  test.isTrue(Math.abs(gju.pointDistance(a, b) - halfCircumference) < 1);
+});
+
 Tinytest.add("geojson-utils - points distance generated tests", function (test) {
   // Pairs of points we will be looking a distance between
   var tests = [[[-19.416501816827804,-13.442164216190577], [8.694866622798145,-8.511979941977188]],
