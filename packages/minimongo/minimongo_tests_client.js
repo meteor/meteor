@@ -2736,6 +2736,17 @@ Tinytest.addAsync('minimongo - modify', async test => {
   await modify({a: {b: 1}}, {$set: {'a.c': 9}}, {a: {b: 1, c: 9}});
   await modify({}, {$set: {'x._id': 4}}, {x: {_id: 4}});
 
+  // undefined values are ignored, like the MongoDB driver does with
+  // `ignoreUndefined: true` (#14837)
+  await modify({a: 1}, {$set: {a: undefined}}, {a: 1});
+  await modify({a: 1}, {$set: {b: undefined}}, {a: 1});
+  await modify({a: 1}, {$set: {a: undefined, b: 2}}, {a: 1, b: 2});
+  await modify({a: 1}, {$set: {'x.y': undefined}}, {a: 1});
+  await modify({a: 1}, {$inc: {a: undefined}}, {a: 1});
+  await modify({a: 1}, {$unset: {a: undefined}}, {a: 1});
+  await upsert({a: 1}, {$set: {b: undefined}, $setOnInsert: {c: undefined}},
+    {a: 1});
+
   // Changing _id is disallowed
   await exception({}, {$set: {_id: 4}});
   await exception({_id: 1}, {$set: {_id: 4}});
