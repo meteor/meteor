@@ -1,6 +1,7 @@
 var assert = require("assert");
 var fs = require("fs");
 var path = require("path");
+var url = require("url");
 var _ = require('underscore');
 var files = require('./mini-files');
 var serverJson = require("./server-json.js");
@@ -202,5 +203,16 @@ function tryResolve(id) {
   }
 }
 
+// import() evaluated by Node. A literal import() expression would be
+// compiled into module.dynamicImport(), which uses require().
+var nativeImport = new Function("specifier", "return import(specifier);");
+
+// Imports the module natively, for ESM modules that cannot be loaded with
+// require() because they or their dependencies use top-level await.
+function npmImport(id) {
+  return nativeImport(url.pathToFileURL(resolve(id)).href);
+}
+
 exports.require = npmRequire;
 exports.resolve = npmRequire.resolve = resolve;
+exports.import = npmRequire.import = npmImport;
