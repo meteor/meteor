@@ -11,6 +11,9 @@ Meteor's user account system. This package implements the basic functions necess
 - `accounts-twitter`
 - `accounts-meetup`
 - `accounts-weibo`
+- `accounts-discord`
+- `accounts-slack`
+- `accounts-twitch`
 
 There are also login services available in community packages.
 
