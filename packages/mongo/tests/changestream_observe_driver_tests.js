@@ -3947,7 +3947,11 @@ Tinytest.addAsync(
     const c = makeCollection();
     await c.insertAsync({ _id: 'before-drop' });
     const added = [];
-    const handle = await c.find({}).observeChanges({ added: (id) => added.push(id) });
+    const removed = [];
+    const handle = await c.find({}).observeChanges({
+      added: (id) => added.push(id),
+      removed: (id) => removed.push(id),
+    });
     test.isTrue(isChangeStreamDriver(handle));
     const shared = handle._multiplexer._observeDriver._sharedStream;
     const stream = shared._changeStream;
@@ -3993,11 +3997,16 @@ Tinytest.addAsync(
         scheduledByHandler, [300],
         'so the restart is scheduled after changeStream.delay.close, not .error'
       );
-      test.isFalse(shared._historyLost, 'a close keeps the token: no resync');
 
       test.isTrue(
         await waitFor(() => !!shared._changeStream && shared._changeStream !== stream, 5000),
         'the stream is reopened'
+      );
+      // No delete event is sent for a dropped collection's documents: only a
+      // resync tells the observers they are gone.
+      test.isTrue(
+        await waitFor(() => removed.includes('before-drop'), 5000),
+        'the dropped document is removed from the observer'
       );
       await c.insertAsync({ _id: 'after-drop' });
       test.isTrue(await waitFor(() => added.includes('after-drop'), 5000), 'events flow after the restart');
@@ -4010,6 +4019,123 @@ Tinytest.addAsync(
       delete shared._scheduleRestart;
       delete shared._onStreamError;
       handle.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - a dropped collection is reconciled once, and a fenced write after it still catches up',
+  async function (test) {
+    const c = makeCollection();
+    for (const id of ['a', 'b', 'c']) await c.insertAsync({ _id: id });
+    const published = new Set();
+    const handle = await c.find({}).observeChanges({
+      added: (id) => published.add(id),
+      removed: (id) => published.delete(id),
+    });
+    test.isTrue(isChangeStreamDriver(handle));
+    const shared = handle._multiplexer._observeDriver._sharedStream;
+    test.equal([...published].sort(), ['a', 'b', 'c']);
+
+    let resyncs = 0;
+    const resyncDrivers = shared._resyncDrivers.bind(shared);
+    shared._resyncDrivers = async (...args) => {
+      resyncs++;
+      return resyncDrivers(...args);
+    };
+    try {
+      await c.rawCollection().drop();
+      test.isTrue(await waitFor(() => published.size === 0, 5000), 'every dropped document is removed');
+      test.equal(resyncs, 1, 'the drop and the invalidate that follows it resync once');
+      test.isFalse(shared._historyLost, 'the resync is finished');
+
+      // The reopened stream is healthy: a method's write is fenced as usual.
+      let fired = false;
+      const fenced = withFence(() => c.insertAsync({ _id: 'd' })).then(() => { fired = true; });
+      test.isTrue(await waitFor(() => fired, 5000), 'a fenced write after the drop fires its fence');
+      if (fired) await fenced;
+      test.equal([...published], ['d']);
+    } finally {
+      delete shared._resyncDrivers;
+      handle.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - dropCollectionAsync removes the dropped documents from every observer',
+  async function (test) {
+    const c = makeCollection();
+    for (const id of ['a', 'b', 'c']) await c.insertAsync({ _id: id, even: id !== 'b' });
+    const all = new Set();
+    const some = new Set();
+    const allHandle = await c.find({}).observeChanges({
+      added: (id) => all.add(id),
+      removed: (id) => all.delete(id),
+    });
+    const someHandle = await c.find({ even: true }).observeChanges({
+      added: (id) => some.add(id),
+      removed: (id) => some.delete(id),
+    });
+    test.isTrue(isChangeStreamDriver(allHandle));
+    test.isTrue(isChangeStreamDriver(someHandle));
+    test.equal([...all].sort(), ['a', 'b', 'c']);
+    test.equal([...some].sort(), ['a', 'c']);
+
+    try {
+      // Inside a fence, as a method would call it: the fence must still fire.
+      let fired = false;
+      const fenced = withFence(() => c.dropCollectionAsync()).then(() => { fired = true; });
+      test.isTrue(await waitFor(() => fired, 5000), 'the fence of a method that drops a collection fires');
+      if (fired) await fenced;
+
+      test.isTrue(
+        await waitFor(() => all.size === 0 && some.size === 0, 5000),
+        'both observers lose every dropped document'
+      );
+      test.equal([...all], []);
+      test.equal([...some], []);
+
+      await c.insertAsync({ _id: 'd', even: true });
+      test.isTrue(
+        await waitFor(() => all.has('d') && some.has('d'), 5000),
+        'a document inserted after the drop reaches both observers'
+      );
+    } finally {
+      allHandle.stop();
+      someHandle.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - a renamed collection\'s documents are removed from its observers',
+  async function (test) {
+    const c = makeCollection();
+    for (const id of ['a', 'b', 'c']) await c.insertAsync({ _id: id });
+    const published = new Set();
+    const handle = await c.find({}).observeChanges({
+      added: (id) => published.add(id),
+      removed: (id) => published.delete(id),
+    });
+    test.isTrue(isChangeStreamDriver(handle));
+    test.equal([...published].sort(), ['a', 'b', 'c']);
+
+    const renamedTo = c._name + '_renamed';
+    try {
+      await c.rawCollection().rename(renamedTo);
+      test.isTrue(
+        await waitFor(() => published.size === 0, 5000),
+        'the documents left with the collection, so the observer removes them'
+      );
+
+      // The old name is an empty collection again, and still observed.
+      await c.insertAsync({ _id: 'd' });
+      test.isTrue(await waitFor(() => published.has('d'), 5000), 'events flow under the old name');
+      test.equal([...published], ['d']);
+    } finally {
+      handle.stop();
+      await c.rawDatabase().collection(renamedTo).drop().catch(() => {});
     }
   }
 );
