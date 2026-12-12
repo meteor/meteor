@@ -500,7 +500,7 @@ Nested imports isn’t standard, most modern projects use other deferred loading
 With Meteor–Rspack integration, you can still use nested imports if they are defined in Meteor Atmosphere packages. These will be accepted without any breaking changes.
 :::
 
-### Import Aliasses
+### Import Aliases
 
 An import alias is a shortcut that maps a custom name to a specific file path or directory, making imports shorter and easier to manage.
 
@@ -647,7 +647,7 @@ export default defineConfig(Meteor => {
           use: [
             {
               loader: 'swc-loader',
-              // perserve SWC config in the Meteor project level
+              // preserve SWC config in the Meteor project level
               options: Meteor.swcConfigOptions,
             },
             {
