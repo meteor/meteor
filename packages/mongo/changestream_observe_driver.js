@@ -7,6 +7,7 @@ import { DiffSequence } from 'meteor/diff-sequence';
 import { listenAll } from './mongo_driver';
 import { replaceTypes, replaceMongoAtomWithMeteor, replaceMeteorAtomWithMongo } from './mongo_common';
 import { compareOperationTimes, fenceWriteTsKey } from './mongo_common';
+import { ObserveWindow } from './observe_window';
 
 const SUPPORTED_OPERATIONS = ['insert', 'update', 'replace', 'delete'];
 
@@ -69,11 +70,53 @@ export class ChangeStreamObserveDriver {
       };
     }
 
+    // A sorted, limited cursor keeps its first `limit` documents plus a buffer
+    // of the next ones in an ObserveWindow, as the oplog driver does. Live
+    // events feed the window; when it runs out of buffered documents it asks
+    // for the query to be re-run (_requestRequery).
+    this._window = null;
+    // True from the moment a re-query is wanted until its result is published:
+    // change events are held meanwhile and replayed against the result.
+    this._requerying = false;
+    // A re-query was asked for after the running one started.
+    this._requeryAgain = false;
+    // The loop that runs re-queries, while one is running (_runRequeries).
+    this._requeryRunning = false;
+    this._requeryPromise = null;
+    // Cuts a retry's backoff sleep short (see _sleepUnlessStopped).
+    this._wakeSleep = null;
+    this._heldInitialFenceWrite = false;
+    const limit = this._cursorDescription.options.limit;
+    if (limit) {
+      const sorter = options.sorter;
+      const windowProjection = projection || {};
+      // Kept in memory: the published fields plus what the selector and sort read.
+      this._sharedProjection = sorter.combineIntoProjection(
+        this._matcher.combineIntoProjection(windowProjection)
+      );
+      this._window = new ObserveWindow({
+        multiplexer: this._multiplexer,
+        matcher: this._matcher,
+        sorter,
+        limit,
+        cursorDescription: this._cursorDescription,
+        projectionFn: LocalCollection._compileProjection(windowProjection),
+        sharedProjectionFn: LocalCollection._compileProjection(this._sharedProjection),
+        onNeedRequery: () => this._requestRequery(),
+        // Before ready the initial query is still running.
+        isQuerying: () => this._requerying || !this._isReady,
+      });
+    }
+
     this._startListening();
-    // Nothing awaits this promise. _startWatching readies the multiplexer and
-    // drains queued writes on a failed start, then rethrows; report it here
-    // instead of letting it become an unhandled rejection that exits the server.
-    this._startWatching().catch((error) => {
+    this._startPromise = this._startWatching();
+    // A limited cursor's failed start reaches the observe call through _init,
+    // which awaits this promise. Nothing awaits any other: _startWatching
+    // readies the multiplexer and drains queued writes on a failed start, then
+    // rethrows; report it here instead of letting it become an unhandled
+    // rejection that exits the server.
+    this._startPromise.catch((error) => {
+      if (this._window) return;
       Meteor._debug(
         `[ChangeStreams] Change stream for "${this._cursorDescription.collectionName}" failed to start; ` +
           'this observer will not receive live updates.',
@@ -81,6 +124,20 @@ export class ChangeStreamObserveDriver {
       );
     });
   }
+
+  // Called by MongoConnection._observeChanges once the driver is constructed.
+  // A limited cursor waits for its first query here, so that an observe whose
+  // query MongoDB rejects fails with that error, as it does with the oplog
+  // and polling drivers. Other cursors keep starting in the background.
+  async _init() {
+    if (this._window) {
+      await this._startPromise;
+    }
+  }
+
+  // A limited cursor's window state, as OplogObserveDriver exposes it (tests).
+  get _unpublishedBuffer() { return this._window && this._window._unpublishedBuffer; }
+  get _safeAppendToBuffer() { return this._window && this._window._safeAppendToBuffer; }
 
   _sendMultiplexerAdded(id, projectedDoc) {
     // projectedDoc is already Meteor-typed — its caller translated the source
@@ -143,6 +200,18 @@ export class ChangeStreamObserveDriver {
             // Process any pending writes immediately
             driver._flushPendingWrites();
 
+            // A limited cursor may be re-running its query, possibly because
+            // of this very write. Like the oplog driver, which commits only
+            // once it is back in its steady phase, wait for the result to
+            // reach the multiplexer before committing.
+            while (driver._requeryPromise) {
+              await driver._requeryPromise;
+            }
+            if (driver._stopped) {
+              await write.committed();
+              continue;
+            }
+
             // If the driver is ready (initial adds complete), ensure all writes are committed
             if (driver._isReady) {
               await driver._multiplexer.onFlush(async () => {
@@ -194,13 +263,29 @@ export class ChangeStreamObserveDriver {
 
       if (this._stopped) return;
 
-      await this._runInitialSnapshot(collection);
+      if (this._window) {
+        await this._runFirstWindowQuery(collection);
+        if (this._stopped) return;
+      } else {
+        await this._runInitialSnapshot(collection);
+      }
 
       // Mark ready so _flushPendingWrites lets the queued change events
       // through (it short-circuits when !_isReady to avoid calling
       // multiplexer.changed/removed before ready()).
       this._multiplexer.ready();
       this._isReady = true;
+      // The stream lost its history while the first query ran (see
+      // _resyncAfterHistoryLost): the result may predate writes the stream
+      // will never deliver, so run the query again before anything waiting on
+      // this driver is released.
+      if (this._requeryAgain) {
+        this._requestRequery();
+        while (this._requeryPromise) {
+          await this._requeryPromise;
+        }
+        if (this._stopped) return;
+      }
 
       // Replay change events that arrived during _sendInitialAdds BEFORE
       // committing fence writes. _handleInsert dedups against the multiplexer
@@ -213,7 +298,17 @@ export class ChangeStreamObserveDriver {
       await this._flushWritesToCommit();
 
     } catch (error) {
-      // The constructor reports the failure; this only cleans up.
+      // The constructor reports the failure, or _init hands it to the observe
+      // call; this only cleans up.
+      // A limited cursor has no result to be ready with: an empty window would
+      // take the next change events for its first `limit` documents. Fail the
+      // observe instead. queryError stops the multiplexer, which stops this
+      // driver and commits the fence writes it holds, then rethrows the error
+      // for _init to hand to the observe call.
+      if (this._window && !this._stopped && !this._multiplexer._ready()) {
+        await this._multiplexer.queryError(error);
+        return;
+      }
       // Make sure the multiplexer is ready'd even on failure — without this
       // the publication's _readyPromise never resolves, the subscription
       // never sends `ready` to the client, and any test that polls
@@ -233,6 +328,40 @@ export class ChangeStreamObserveDriver {
     }
   }
 
+  // The first query of a limited cursor, as OplogObserveDriver._runQuery runs
+  // its own: an error document from mongod on a query that has never worked
+  // (a bad selector, say) fails the observe, and anything else (a failover, a
+  // dropped connection) is retried until it succeeds or the driver stops.
+  async _runFirstWindowQuery(collection) {
+    let failures = 0;
+    while (!this._stopped) {
+      try {
+        await this._runInitialSnapshot(collection);
+        return;
+      } catch (error) {
+        if (typeof error?.code === 'number') throw error;
+        console.error(`[ChangeStream ${this._id}] Initial limited query failed, retrying:`, error);
+        failures += 1;
+        await this._sleepUnlessStopped(Math.min(100 * 2 ** (failures - 1), 5000));
+      }
+    }
+  }
+
+  // A retry's backoff. stop() cuts it short, so a fence waiting on this driver
+  // is not held for the rest of the sleep.
+  _sleepUnlessStopped(ms) {
+    if (this._stopped) return Promise.resolve();
+    return new Promise((resolve) => {
+      const wake = () => {
+        clearTimeout(timer);
+        if (this._wakeSleep === wake) this._wakeSleep = null;
+        resolve();
+      };
+      const timer = setTimeout(wake, ms);
+      this._wakeSleep = wake;
+    });
+  }
+
   async _runInitialSnapshot(collection) {
     const snapshot = await this._prepareSnapshotContext(collection);
 
@@ -241,8 +370,13 @@ export class ChangeStreamObserveDriver {
       if (this._stopped) return;
 
       // Events that arrive during this read stay queued until the driver is
-      // ready, then replay against the completed snapshot.
-      await this._sendInitialAdds(collection, snapshot);
+      // ready (or, for a re-query, until it finishes), then replay against
+      // the completed snapshot.
+      if (this._window) {
+        await this._queryWindow(collection, snapshot);
+      } else {
+        await this._sendInitialAdds(collection, snapshot);
+      }
     } finally {
       await this._closeSnapshotSession(snapshot.session);
     }
@@ -418,6 +552,132 @@ export class ChangeStreamObserveDriver {
     }
   }
 
+  // Reads the first 2 * limit matching documents, publishes the first `limit`
+  // and buffers the rest, as OplogObserveDriver._runQuery does.
+  async _queryWindow(collection, snapshot) {
+    if (this._stopped) return;
+
+    const selector = replaceTypes(
+      this._cursorDescription.selector || {},
+      replaceMeteorAtomWithMongo
+    );
+    const { fields, ...cursorOptions } = this._cursorDescription.options;
+    const limit = this._window._limit;
+    const options = {
+      ...cursorOptions,
+      projection: this._sharedProjection,
+      limit: limit * 2,
+    };
+    if (snapshot.session) {
+      options.session = snapshot.session;
+    }
+    if (snapshot.readConcern) {
+      options.readConcern = snapshot.readConcern;
+    }
+
+    // The initial query holds the fence's write until ready, like
+    // _sendInitialAdds. Re-queries are awaited by onBeforeFire instead.
+    if (!this._isReady && !this._heldInitialFenceWrite) {
+      // Once, however many times the query is retried.
+      this._heldInitialFenceWrite = true;
+      const fence = DDPServer._getCurrentFence();
+      if (fence) {
+        this._writesToCommitWhenReady.push(fence.beginWrite());
+      }
+    }
+
+    const newResults = new LocalCollection._IdMap;
+    const newBuffer = new LocalCollection._IdMap;
+    for await (const rawDoc of collection.find(selector, options)) {
+      if (this._stopped) return;
+      const doc = replaceTypes(rawDoc, replaceMongoAtomWithMeteor);
+      doc._id = this._deriveMeteorId(doc);
+      if (newResults.size() < limit) {
+        newResults.set(doc._id, doc);
+      } else {
+        newBuffer.set(doc._id, doc);
+      }
+    }
+    if (this._stopped) return;
+
+    this._window._publishNewResults(newResults, newBuffer);
+  }
+
+  // Called by the window when it can no longer tell which documents come next.
+  // Runs synchronously inside the window's update, so it only flags the
+  // re-query (holding further events, see _flushPendingWrites) and starts it.
+  _requestRequery() {
+    if (this._stopped) return;
+    this._requeryAgain = true;
+    // The initial query is still running; _startWatching runs the re-query
+    // once the driver is ready.
+    if (!this._isReady) return;
+    this._requerying = true;
+    if (this._requeryRunning) return;
+    this._requeryRunning = true;
+    const run = this._runRequeries();
+    this._requeryPromise = run;
+    // Only if no newer run has replaced it: a request made in the tick between
+    // a run ending and this callback starts the next run.
+    const done = () => {
+      if (this._requeryPromise === run) this._requeryPromise = null;
+    };
+    run.then(done, done);
+  }
+
+  async _runRequeries() {
+    let failures = 0;
+    try {
+      while (this._requeryAgain && !this._stopped) {
+        this._requeryAgain = false;
+        // Hold events for every run, not only the first. A request that arrives
+        // while a query is running (a history-lost resync does this) makes the
+        // loop go round again, and the events of that second query must be
+        // held like the first's: applied live, they would be overwritten by a
+        // result read before them.
+        this._requerying = true;
+        try {
+          const collection = this._mongoHandle.rawCollection(
+            this._cursorDescription.collectionName
+          );
+          // Same snapshot boundary as the initial query: events at or before
+          // its operationTime are already in the result and are skipped.
+          await this._runInitialSnapshot(collection);
+        } catch (error) {
+          // The window asked because it no longer knows which documents come
+          // next, and only a successful query can tell it. Keep holding events
+          // and try again, as OplogObserveDriver._runQuery does.
+          console.error(`[ChangeStream ${this._id}] Re-running limited query failed, retrying:`, error);
+          failures += 1;
+          this._requeryAgain = true;
+          await this._sleepUnlessStopped(Math.min(100 * 2 ** (failures - 1), 5000));
+          continue;
+        }
+        failures = 0;
+        if (this._stopped) return;
+        Package['facts-base'] && Package['facts-base'].Facts.incrementServerFact(
+          "mongo-livedata", "changestream-window-requeries", 1);
+        this._requerying = false;
+        // Replay the events held during the query. One of them may ask for
+        // another re-query, which sets _requeryAgain and loops.
+        this._flushPendingWrites();
+      }
+    } finally {
+      // In the same tick as the loop's decision to end, so the next request
+      // starts a new run instead of waiting on this one.
+      this._requeryRunning = false;
+    }
+  }
+
+  // Applies a change to a limited cursor's window. doc is null when the
+  // document is gone (deleted, or deleted again before updateLookup read it).
+  _handleWindowChange(operationType, id, fullDocument) {
+    const doc = operationType === 'delete' || !fullDocument
+      ? null
+      : { ...fullDocument, _id: id };
+    this._window._handleDoc(id, doc);
+  }
+
   // Called by the shared stream for every raw change. The shared stream owns the
   // resume token, so this just advances our processed time, runs the matcher,
   // and flushes pending writes.
@@ -513,13 +773,21 @@ export class ChangeStreamObserveDriver {
     // during the snapshot are not lost — those events sit here until the
     // driver is ready, and _startWatching's tail flush replays them.
     // ObserveMultiplexer.changed / removed throw if called before ready.
-    if (!this._isReady) return;
+    // A limited cursor also holds events while it re-runs its query; they
+    // replay against the new result (_runRequeries).
+    if (!this._isReady || this._requerying) return;
 
     const callbacksToFlush = this._pendingWrites;
     this._pendingWrites = [];
 
     if (callbacksToFlush.length > 0) {
-      for (const callbackData of callbacksToFlush) {
+      for (let i = 0; i < callbacksToFlush.length; i++) {
+        const callbackData = callbacksToFlush[i];
+        // An event below made the window re-run its query: hold the rest.
+        if (this._requerying) {
+          this._pendingWrites = callbacksToFlush.slice(i).concat(this._pendingWrites);
+          break;
+        }
         try {
           const { operationType, id, fullDocument, fullDocumentBeforeChange, change } = callbackData;
 
@@ -528,6 +796,11 @@ export class ChangeStreamObserveDriver {
             this._snapshotCutoffOperationTime &&
             compareOperationTimes(change.clusterTime, this._snapshotCutoffOperationTime) <= 0
           ) {
+            continue;
+          }
+
+          if (this._window) {
+            this._handleWindowChange(operationType, id, fullDocument);
             continue;
           }
 
@@ -686,7 +959,23 @@ export class ChangeStreamObserveDriver {
   // released once the reconcile is done.
   async _resyncAfterHistoryLost(caughtUpTo) {
     if (this._stopped || !this._isReady) {
+      // A limited cursor's first query may have read the collection before
+      // writes the stream then lost. _startWatching runs the query again once
+      // it is ready.
+      if (this._window && !this._stopped) this._requeryAgain = true;
       this._endResyncHold();
+      return;
+    }
+
+    // A limited cursor re-runs its query, which reconciles the whole window.
+    // The query is retried until it succeeds (_runRequeries), so once it
+    // returns the window reflects every write up to caughtUpTo.
+    if (this._window) {
+      this._requestRequery();
+      while (this._requeryPromise) {
+        await this._requeryPromise;
+      }
+      this._endResyncHold(this._stopped ? null : caughtUpTo);
       return;
     }
 
@@ -702,7 +991,8 @@ export class ChangeStreamObserveDriver {
     // reject a genuinely matching doc (the live path never has this problem — it
     // matches the full fullDocument). Field filtering still happens locally via
     // _projectionFn. sort/skip/limit are irrelevant to this unordered, whole-
-    // result reconciliation (skip/limit never reach a change-stream cursor).
+    // result reconciliation (a limited cursor re-ran its query above, and skip
+    // never reaches a change-stream cursor).
     const {
       projection, fields, sort, limit, skip,
       ...options
@@ -921,6 +1211,10 @@ export class ChangeStreamObserveDriver {
     if (this._stopped) return;
 
     this._stopped = true;
+
+    // A re-query waiting to retry gives up now instead of at the end of its
+    // backoff: a fence's onBeforeFire is waiting on it.
+    this._wakeSleep?.();
 
     // Release any fence waiters still parked in _waitUntilCaughtUp before we
     // close the change stream below. Those resolvers are waiting for an event
