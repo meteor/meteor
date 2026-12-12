@@ -1,4 +1,4 @@
-const { DefinePlugin, BannerPlugin, NormalModuleReplacementPlugin } = require('@rspack/core');
+const { DefinePlugin, BannerPlugin, NormalModuleReplacementPlugin, rspackVersion } = require('@rspack/core');
 const fs = require('fs');
 const { inspect } = require('node:util');
 const path = require('path');
@@ -32,6 +32,7 @@ const { extractLocalDependencies } = require('./lib/localDependenciesHelpers.js'
 const { createTestClientNodePolyfillConfig } = require("./lib/testClientNodePolyfills.js");
 const { createOutputTracker } = require('./lib/compilationOutput.js');
 const { keepOutsideContexts } = require('./lib/clean.js');
+const { applyPersistentCacheDefault } = require('./lib/cache.js');
 
 // Safe require that doesn't throw if the module isn't found
 function safeRequire(moduleName) {
@@ -914,6 +915,8 @@ module.exports = async function (inMeteor = {}, argv = {}) {
       statsOverrided = true;
     }
   }
+
+  applyPersistentCacheDefault(config, rspackVersion);
 
   // If the user or an override replaced devServer.onListening, compose
   // so our default runs first (attaches the Windows socket guard and
