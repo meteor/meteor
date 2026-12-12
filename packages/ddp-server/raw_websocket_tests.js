@@ -241,7 +241,7 @@ if (disableSockJS) {
     'stream server - DISABLE_SOCKJS: connection has websocket-raw protocol',
     function (test, onComplete) {
       // In raw WebSocket mode, the server-side connection object should
-      // have protocol 'websocket-raw' (set by RawWebSocketConnection).
+      // have protocol 'websocket-raw'.
       //
       // We verify this by checking the server connection's internal state
       // via the Meteor.onConnection hook.
