@@ -268,7 +268,7 @@ if (cluster.isPrimary) {
 }
 ```
 
-When enabling this, make sure each worker really does receive a unique path: workers sharing one socket path will delete and recreate each other's socket file.
+When enabling this, make sure each worker really does receive a unique path. Workers sharing one socket path can leave the app unreachable through it: each worker deletes any existing socket file when it starts, and the file is not created again once the workers are sharing a single listener.
 
 ## UNIX_SOCKET_PATH
 (_production_)
