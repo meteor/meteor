@@ -15,6 +15,8 @@ In this setup, Meteor produces a native web bundle, transforms it into the Capac
 
 For an existing Cordova application, follow [Migrate from Cordova](#migrate-from-cordova) before creating native projects.
 
+To add an Electron window to the same app, see [Capacitor (desktop)](./capacitor-desktop.md).
+
 ## Quick start
 
 Create Meteor app, then add Capacitor package:

@@ -14,7 +14,8 @@ export interface MeteorCapacitorContext {
   isBundled: boolean;
   isNativeAndroid: boolean;
   isNativeIos: boolean;
-  platform: "android" | "ios" | "";
+  isNativeElectron: boolean;
+  platform: "android" | "ios" | "electron" | "";
   buildContext: string;
   webDir: string;
   rootUrl: string;
@@ -75,7 +76,7 @@ declare global {
   interface Window {
     WebAppLocalServer: {
       startupDidComplete(callback?: () => void): void;
-      checkForUpdates(callback?: () => void): void;
+      checkForUpdates(callback?: () => void, errorCallback?: (error: Error) => void): void;
       onNewVersionReady(callback: (version: string) => void): void;
       switchToPendingVersion(callback?: () => void, errorCallback?: (error: Error) => void): void;
       onError(callback: (error: Error) => void): void;

@@ -28,12 +28,12 @@ process.env.CAPACITOR_BUILD_CONTEXT = CAPACITOR_BUILD_CONTEXT;
  * @param {{ isDevelopment?: boolean, isProduction?: boolean }} [env]
  * @returns {string}
  */
-export function getCapacitorWebDir({ isDevelopment, isProduction } = {}) {
+export function getCapacitorWebDir({ isDevelopment, isProduction, platform } = {}) {
   if (process.env.METEOR_CAPACITOR_WEB_DIR) {
     return process.env.METEOR_CAPACITOR_WEB_DIR;
   }
   const suffix = isDevelopment ? 'dev' : isProduction ? 'prod' : 'dev';
-  return `${CAPACITOR_BUILD_CONTEXT}/native-${suffix}`;
+  return `${CAPACITOR_BUILD_CONTEXT}/${platform === 'electron' ? 'electron' : 'native'}-${suffix}`;
 }
 
 /**
@@ -45,6 +45,8 @@ export function getCapacitorWebDirCandidates() {
   return Array.from(new Set([
     `${CAPACITOR_BUILD_CONTEXT}/native-dev`,
     `${CAPACITOR_BUILD_CONTEXT}/native-prod`,
+    `${CAPACITOR_BUILD_CONTEXT}/electron-dev`,
+    `${CAPACITOR_BUILD_CONTEXT}/electron-prod`,
     ...(process.env.METEOR_CAPACITOR_WEB_DIR ? [process.env.METEOR_CAPACITOR_WEB_DIR] : []),
   ]));
 }
@@ -54,16 +56,20 @@ export function getCapacitorWebDirCandidates() {
  * env var Meteor itself uses to relocate `.meteor/local`); defaults to the
  * standard `.meteor/local` location when unset.
  */
-export const CAPACITOR_CORDOVA_OUTPUT_DIR = `${
-  process.env.METEOR_LOCAL_DIR || '.meteor/local'
-}/build/programs/web.cordova`;
+export function getCordovaOutputDir(appDir) {
+  return path.resolve(appDir, process.env.METEOR_LOCAL_DIR || '.meteor/local', 'build/programs/web.cordova');
+}
 
-export const CAPACITOR_PLATFORMS = ['android', 'ios'];
+export const MOBILE_PLATFORMS = ['android', 'ios'];
+export const CAPACITOR_PLATFORMS = [...MOBILE_PLATFORMS, 'electron'];
+export const ELECTRON_PLATFORM_PACKAGE = '@capawesome/capacitor-electron';
+export const ELECTRON_PLATFORM_VERSION = '0.2.3';
+export const ELECTRON_VERSION = '45.6.0';
 
 export function getCapacitorIgnoreCandidates(nativeProjectDirs = []) {
   return Array.from(new Set([
     ...getCapacitorWebDirCandidates(),
-    ...CAPACITOR_PLATFORMS,
+    ...MOBILE_PLATFORMS,
     ...nativeProjectDirs,
   ]));
 }
@@ -71,6 +77,8 @@ export function getCapacitorIgnoreCandidates(nativeProjectDirs = []) {
 // Minimum accepted and automatically installed Capacitor version within the supported major.
 export const DEFAULT_CAPACITOR_VERSION = '9.0.0';
 export const DEFAULT_METEOR_CAPACITOR_VERSION = '0.2.0-alpha.2';
+// The first companion that includes the Electron plugin and bundle service.
+export const ELECTRON_METEOR_CAPACITOR_VERSION = '0.2.0-alpha.3';
 
 export const GLOBAL_STATE_KEYS = {
   CAPACITOR_BUILD_CONTEXT_PREPARED: 'capacitor.buildContextPrepared',
@@ -168,7 +176,49 @@ export const CORDOVA_JS_STUB = `;(function () {
  * plugin so initial bundled assets and downloaded HCP assets expose the same
  * API.
  */
-export const CAPACITOR_WEB_APP_LOCAL_SERVER_BRIDGE = `<script type="text/javascript">(function() { if (window.WebAppLocalServer) return; var _P; function getPlugin() { if (!_P) _P = ((window.Capacitor || {}).Plugins || {}).CapacitorMeteorWebApp; if (!_P) console.warn("WebAppLocalServer shim: CapacitorMeteorWebApp plugin not available"); return _P; } window.WebAppLocalServer = { startupDidComplete(callback) { var P = getPlugin(); if (!P) return; P.startupDidComplete().then(function() { if (callback) callback(); }).catch(function(error) { console.error("WebAppLocalServer.startupDidComplete() failed:", error); }); }, checkForUpdates(callback) { var P = getPlugin(); if (!P) return; P.checkForUpdates().then(function() { if (callback) callback(); }).catch(function(error) { console.error("WebAppLocalServer.checkForUpdates() failed:", error); }); }, onNewVersionReady(callback) { var P = getPlugin(); if (!P) return; P.addListener("updateAvailable", function(event) { callback(event.version); }); }, switchToPendingVersion(callback, errorCallback) { var P = getPlugin(); if (!P) return; P.reload().then(function() { if (callback) callback(); }).catch(function(error) { console.error("switchToPendingVersion failed:", error); if (typeof errorCallback === "function") errorCallback(error); }); }, onError(callback) { var P = getPlugin(); if (!P) return; P.addListener("error", function(event) { var error = new Error(event.message || "Unknown CapacitorMeteorWebApp error"); callback(error); }); }, localFileSystemUrl(_fileUrl) { throw new Error("Local filesystem URLs not supported by Capacitor"); } }; })();</script>`;
+export const CAPACITOR_WEB_APP_LOCAL_SERVER_BRIDGE = `<script type="text/javascript">(function() {
+  if (window.WebAppLocalServer) return;
+  var _P;
+  function getPlugin() {
+    if (!_P) _P = ((window.Capacitor || {}).Plugins || {}).CapacitorMeteorWebApp;
+    if (!_P) console.warn("WebAppLocalServer shim: CapacitorMeteorWebApp plugin not available");
+    return _P;
+  }
+  window.WebAppLocalServer = {
+    startupDidComplete(callback) {
+      var P = getPlugin(); if (!P) return;
+      P.startupDidComplete().then(function() { if (callback) callback(); }).catch(function(error) {
+        console.error("WebAppLocalServer.startupDidComplete() failed:", error);
+      });
+    },
+    checkForUpdates(callback, errorCallback) {
+      var P = getPlugin();
+      if (!P) {
+        if (errorCallback) errorCallback(new Error("CapacitorMeteorWebApp plugin not available"));
+        return;
+      }
+      P.checkForUpdates().then(callback, errorCallback || console.error);
+    },
+    onNewVersionReady(callback) {
+      var P = getPlugin(); if (!P) return;
+      P.addListener("updateAvailable", function(event) { callback(event.version); });
+    },
+    switchToPendingVersion(callback, errorCallback) {
+      var P = getPlugin(); if (!P) return;
+      P.reload().then(function() { if (callback) callback(); }).catch(function(error) {
+        console.error("switchToPendingVersion failed:", error);
+        if (typeof errorCallback === "function") errorCallback(error);
+      });
+    },
+    onError(callback) {
+      var P = getPlugin(); if (!P) return;
+      P.addListener("error", function(event) {
+        callback(new Error(event.message || "Unknown CapacitorMeteorWebApp error"));
+      });
+    },
+    localFileSystemUrl(_fileUrl) { throw new Error("Local filesystem URLs not supported by Capacitor"); }
+  };
+})();</script>`;
 
 /**
  * Files emitted in web.cordova/ that must NOT be copied into the Capacitor

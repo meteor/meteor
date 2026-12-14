@@ -273,18 +273,17 @@ export function configureMeteorForRspack() {
     '**/node_modules/**',
     ...extraFoldersToIgnore,
   ].filter(Boolean);
-  const rootFilesToIgnore = [
-    ...projectRootFilesAndFolders.files.filter(
-      file =>
-        ![
-          'package.json',
-          '.meteorignore',
-          'tsconfig.json',
-          'postcss.config.js',
-          'scss-config.json',
-        ].includes(file),
-    ),
-  ];
+  // Provider-owned compiler inputs must remain visible to Isobuild even when
+  // Rspack owns the JavaScript entrypoints, including on server-only builds.
+  const rootFilesToKeep = new Set([
+    'package.json',
+    '.meteorignore',
+    'tsconfig.json',
+    'postcss.config.js',
+    'scss-config.json',
+    ...(Plugin.getToolExtensions?.() || []).flatMap(extension => extension.appRootFiles || []),
+  ]);
+  const rootFilesToIgnore = projectRootFilesAndFolders.files.filter(file => !rootFilesToKeep.has(file));
   const rspackOutputFilesToIgnore =
     isMeteorAppDevelopment() && isMeteorAppRun() &&
     (!isMeteorAppNative() || isMeteorAppNativeLivereload())

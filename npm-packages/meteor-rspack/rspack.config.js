@@ -170,7 +170,12 @@ function createSwcConfig({
   };
 }
 
-function createRemoteDevServerConfig() {
+function createRemoteDevServerConfig(isNativeLivereload) {
+  if (isNativeLivereload) {
+    // Rspack's "auto" URL uses the page's protocol, host and port. Meteor
+    // proxies /ws, so the native window needs only the configured server origin.
+    return { client: { webSocketURL: "auto://0.0.0.0:0/ws" } };
+  }
   const rootUrl = process.env.ROOT_URL;
   let hostname;
   let protocol;
@@ -725,7 +730,7 @@ module.exports = async function (inMeteor = {}, argv = {}) {
         : "hidden-source-map",
     ...(isDevEnvironment && {
       devServer: {
-        ...createRemoteDevServerConfig(),
+        ...createRemoteDevServerConfig(isNativeLivereload),
         static: { directory: clientOutputDir, publicPath: "/__rspack__/" },
         hot: true,
         liveReload: true,

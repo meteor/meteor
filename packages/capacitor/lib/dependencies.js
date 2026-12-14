@@ -7,37 +7,47 @@ const semver = require('semver');
 const {
   DEFAULT_CAPACITOR_VERSION,
   DEFAULT_METEOR_CAPACITOR_VERSION,
+  ELECTRON_METEOR_CAPACITOR_VERSION,
   CAPACITOR_PLATFORMS,
+  MOBILE_PLATFORMS,
+  ELECTRON_PLATFORM_PACKAGE,
+  ELECTRON_PLATFORM_VERSION,
 } = require('./constants');
 
 const BASE_DEPENDENCIES = [
   { name: '@capacitor/core', version: DEFAULT_CAPACITOR_VERSION, dev: false },
   { name: '@capacitor/cli', version: DEFAULT_CAPACITOR_VERSION, dev: true },
-  { name: '@meteorjs/capacitor', version: DEFAULT_METEOR_CAPACITOR_VERSION, dev: true },
 ];
 
 const PLATFORM_DEPENDENCIES = {
   android: { name: '@capacitor/android', version: DEFAULT_CAPACITOR_VERSION, dev: false },
   ios: { name: '@capacitor/ios', version: DEFAULT_CAPACITOR_VERSION, dev: false },
+  electron: { name: ELECTRON_PLATFORM_PACKAGE, version: ELECTRON_PLATFORM_VERSION, dev: true, semverCondition: 'eq' },
 };
 
 export function getCapacitorDependenciesForPlatforms(platforms) {
   const selectedPlatforms = platforms
     ? Array.from(new Set(platforms)).filter(platform => CAPACITOR_PLATFORMS.includes(platform))
-    : CAPACITOR_PLATFORMS;
+    : MOBILE_PLATFORMS;
 
   return [
     ...BASE_DEPENDENCIES,
+    {
+      name: '@meteorjs/capacitor',
+      version: selectedPlatforms.includes('electron')
+        ? ELECTRON_METEOR_CAPACITOR_VERSION : DEFAULT_METEOR_CAPACITOR_VERSION,
+      dev: true,
+    },
     ...selectedPlatforms.map(platform => PLATFORM_DEPENDENCIES[platform]),
   ].map(dependency => ({
-    ...dependency,
     // Use the shared minimum-version policy, accepting either dependency section.
     semverCondition: 'gte',
+    ...dependency,
     requireInstalled: true,
   }));
 }
 
-function readInstalledPackage(appDir, name) {
+export function readInstalledPackage(appDir, name) {
   let directory = appDir;
   while (true) {
     const manifest = path.join(directory, 'node_modules', name, 'package.json');

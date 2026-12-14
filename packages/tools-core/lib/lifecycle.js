@@ -5,8 +5,7 @@ import {
   isMeteorAppDebug,
   isMeteorAppDevelopment,
   isMeteorAppNative,
-  isMeteorAppNativeAndroid,
-  isMeteorAppNativeIos,
+  getMeteorAppNativePlatform,
   isMeteorAppProduction,
   isMeteorAppRun,
   isMeteorAppTest,
@@ -16,12 +15,6 @@ import {
 
 function getCurrentCommand() {
   return Package?.meteor?.global?.currentCommand || {};
-}
-
-function getNativePlatform() {
-  if (isMeteorAppNativeAndroid()) return 'android';
-  if (isMeteorAppNativeIos()) return 'ios';
-  return null;
 }
 
 export function createMeteorToolContext(overrides = {}) {
@@ -34,7 +27,7 @@ export function createMeteorToolContext(overrides = {}) {
     options: currentCommand.options || {},
     mobileServerUrl: currentCommand.mobileServerUrl || null,
     provider: undefined,
-    platform: getNativePlatform(),
+    platform: getMeteorAppNativePlatform(overrides.provider),
     isRun: isMeteorAppRun(),
     isBuild: isMeteorAppBuild(),
     isTest: isMeteorAppTest(),

@@ -83,9 +83,10 @@ class Runner {
       ignoredUrls: [HMRPath]
     });
 
-    await buildmessage.capture(async function () {
-      await self.projectContext.resolveConstraints();
-    });
+    // Platform resolution may already have selected and downloaded packages.
+    if (!self.projectContext.packageMap) {
+      await buildmessage.capture(() => self.projectContext.resolveConstraints());
+    }
 
     const packageMap = self.projectContext.packageMap;
     const hasMongoDevServerPackage =

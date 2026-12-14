@@ -19,7 +19,7 @@ const {
 const { Boilerplate } = require('meteor/boilerplate-generator');
 
 const {
-  CAPACITOR_CORDOVA_OUTPUT_DIR,
+  getCordovaOutputDir,
   CORDOVA_JS_STUB,
   CAPACITOR_WEB_APP_LOCAL_SERVER_BRIDGE,
   WEB_APP_LOCAL_SERVER_BUNDLED_SHIM,
@@ -96,7 +96,20 @@ function resolveCordovaOutDir({ appDir, cordovaOutDir }) {
       ? cordovaOutDir
       : path.join(appDir, cordovaOutDir);
   }
-  return path.join(appDir, CAPACITOR_CORDOVA_OUTPUT_DIR);
+  return getCordovaOutputDir(appDir);
+}
+
+function readPublicSettings(settingsFile) {
+  const raw = settingsFile
+    ? fs.readFileSync(settingsFile, 'utf8').replace(/^\uFEFF/, '')
+    : process.env.METEOR_SETTINGS;
+  if (!raw?.trim()) return undefined;
+  try {
+    return JSON.parse(raw).public || {};
+  } catch {
+    // Parser errors can contain fragments of private settings.
+    throw new Error(`Invalid JSON in ${settingsFile || 'METEOR_SETTINGS'}`);
+  }
 }
 
 /**
@@ -139,10 +152,10 @@ export function patchCordovaIndexHtml(html, { hcpMode = getCapacitorHcpMode() } 
  * patches it, and writes to webDir.
  * @returns {Promise<boolean>}
  */
-async function buildIndex({ appDir = getMeteorAppDir(), webDir = resolveWebDir(), cordovaOutDir = null, hcpMode = getCapacitorHcpMode() } = {}) {
+async function buildIndex({ appDir, webDir, cordovaOutDir, hcpMode, publicSettings }) {
   cordovaOutDir = resolveCordovaOutDir({ appDir, cordovaOutDir });
   const programJsonPath = path.join(cordovaOutDir, 'program.json');
-  const targetPath = path.join(appDir, webDir, 'index.html');
+  const targetPath = path.resolve(appDir, webDir, 'index.html');
 
   if (!fs.existsSync(programJsonPath)) {
     logError(`Capacitor: ${path.relative(appDir, programJsonPath)} not found - has the web.cordova arch been built?`);
@@ -159,7 +172,10 @@ async function buildIndex({ appDir = getMeteorAppDir(), webDir = resolveWebDir()
 
   const rootUrl = resolveRootUrl();
   const rootUrlPathPrefix = resolveRootUrlPathPrefix(rootUrl);
-  let runtimeConfig = {
+  publicSettings ??= program.PUBLIC_SETTINGS || {};
+  program = normalizeWebProgramAssetUrls(program, { stripPrefix: '/__cordova/' });
+  program = normalizeWebProgramVersions(program, publicSettings);
+  const runtimeConfig = {
     meteorRelease: 'none',
     ROOT_URL: rootUrl,
     ROOT_URL_PATH_PREFIX: rootUrlPathPrefix,
@@ -167,7 +183,7 @@ async function buildIndex({ appDir = getMeteorAppDir(), webDir = resolveWebDir()
       process.env.MOBILE_DDP_URL ||
       process.env.DDP_DEFAULT_CONNECTION_URL ||
       rootUrl,
-    PUBLIC_SETTINGS: program.PUBLIC_SETTINGS || {},
+    PUBLIC_SETTINGS: publicSettings,
     autoupdate: {
       versions: {
         [CORDOVA_ARCH]: {
@@ -182,24 +198,6 @@ async function buildIndex({ appDir = getMeteorAppDir(), webDir = resolveWebDir()
     meteorEnv: {
       NODE_ENV: process.env.NODE_ENV || 'development',
       TEST_METADATA: process.env.TEST_METADATA || '{}',
-    },
-  };
-  // Match tools/cordova/builder.js and packages/webapp/webapp_server.js:
-  // client HCP hashes include PUBLIC_SETTINGS overrides, not the full runtime
-  // config generated for the page.
-  program = normalizeWebProgramAssetUrls(program, { stripPrefix: '/__cordova/' });
-  program = normalizeWebProgramVersions(program, {});
-  runtimeConfig = {
-    ...runtimeConfig,
-    autoupdate: {
-      versions: {
-        [CORDOVA_ARCH]: {
-          version: program.version,
-          versionRefreshable: program.versionRefreshable,
-          versionNonRefreshable: program.versionNonRefreshable,
-          versionReplaceable: program.versionReplaceable,
-        },
-      },
     },
   };
 
@@ -220,13 +218,14 @@ async function buildIndex({ appDir = getMeteorAppDir(), webDir = resolveWebDir()
     return false;
   }
 
-  const patched = patchCordovaIndexHtml(html, { hcpMode });
+  const patched = process.env.METEOR_CAPACITOR_PLATFORM === 'electron'
+    ? html : patchCordovaIndexHtml(html, { hcpMode });
 
   try {
     fs.mkdirSync(path.dirname(targetPath), { recursive: true });
     fs.writeFileSync(targetPath, patched, 'utf8');
     if (hcpMode === 'webapp') {
-      writeJsonFileReplacing(path.join(appDir, webDir, 'program.json'), program);
+      writeJsonFileReplacing(path.resolve(appDir, webDir, 'program.json'), program);
     }
   } catch (err) {
     logError(`Capacitor: failed to write ${targetPath}: ${err.message}`);
@@ -296,9 +295,9 @@ function ensureCordovaJsStub({ targetDir }) {
  *
  * @returns {boolean}
  */
-function syncBundleFiles({ appDir = getMeteorAppDir(), webDir = resolveWebDir(), cordovaOutDir = null, hcpMode = getCapacitorHcpMode() } = {}) {
+function syncBundleFiles({ appDir = getMeteorAppDir(), webDir = resolveWebDir(), cordovaOutDir = null, hcpMode = getCapacitorHcpMode(), publicSettings } = {}) {
   const sourceDir = resolveCordovaOutDir({ appDir, cordovaOutDir });
-  const targetDir = path.join(appDir, webDir);
+  const targetDir = path.resolve(appDir, webDir);
   const excludedFiles = getCapacitorExcludedFiles(hcpMode);
 
   if (!fs.existsSync(sourceDir)) {
@@ -310,7 +309,7 @@ function syncBundleFiles({ appDir = getMeteorAppDir(), webDir = resolveWebDir(),
     copyTreeFiltered(sourceDir, targetDir, excludedFiles);
     ensureCordovaJsStub({ targetDir });
     if (hcpMode === 'webapp') {
-      normalizeCopiedProgramJson({ targetDir });
+      normalizeCopiedProgramJson({ targetDir, publicSettings });
     }
   } catch (err) {
     logError(`Capacitor: failed to sync bundle files: ${err.message}`);
@@ -320,13 +319,13 @@ function syncBundleFiles({ appDir = getMeteorAppDir(), webDir = resolveWebDir(),
   return true;
 }
 
-function normalizeCopiedProgramJson({ targetDir }) {
+function normalizeCopiedProgramJson({ targetDir, publicSettings }) {
   const programPath = path.join(targetDir, 'program.json');
   if (!fs.existsSync(programPath)) return;
 
   const program = JSON.parse(fs.readFileSync(programPath, 'utf8'));
   const normalized = normalizeWebProgramVersions(
-    normalizeWebProgramAssetUrls(program, { stripPrefix: '/__cordova/' })
+    normalizeWebProgramAssetUrls(program, { stripPrefix: '/__cordova/' }), publicSettings
   );
   writeJsonFileReplacing(programPath, normalized);
 }
@@ -343,9 +342,13 @@ function writeJsonFileReplacing(filePath, data) {
  *
  * @returns {boolean} True if both succeeded.
  */
-export async function runCapacitorTransforms({ appDir = getMeteorAppDir(), webDir = resolveWebDir(), cordovaOutDir = null, verbose = false, hcpMode = getCapacitorHcpMode() } = {}) {
-  const okFiles = syncBundleFiles({ appDir, webDir, cordovaOutDir, hcpMode });
-  const okIndex = await buildIndex({ appDir, webDir, cordovaOutDir, hcpMode });
+export async function runCapacitorTransforms({
+  appDir = getMeteorAppDir(), webDir = resolveWebDir(), cordovaOutDir = null,
+  settingsFile, verbose = false, hcpMode = getCapacitorHcpMode(),
+} = {}) {
+  const options = { appDir, webDir, cordovaOutDir, hcpMode, publicSettings: readPublicSettings(settingsFile) };
+  const okFiles = syncBundleFiles(options);
+  const okIndex = await buildIndex(options);
   if (verbose && okFiles && okIndex) {
     const sourceDir = resolveCordovaOutDir({ appDir, cordovaOutDir });
     logInfo(`[i] Capacitor transform applied: ${path.relative(appDir, sourceDir)} -> ${webDir}`);

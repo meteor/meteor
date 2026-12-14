@@ -40,7 +40,7 @@ const { isYarnProject } = require('meteor/tools-core/lib/npm');
 
 const {
   CAPACITOR_BUILD_CONTEXT,
-  CAPACITOR_CORDOVA_OUTPUT_DIR,
+  getCordovaOutputDir,
   getCapacitorIgnoreCandidates,
 } = require('./lib/constants');
 const { ensureCapacitorInstalled } = require('./lib/dependencies');
@@ -75,6 +75,8 @@ const {
   isCapacitorAddPlatformOptIn,
 } = require('./lib/command');
 const { getCapacitorHcpMode } = require('./lib/hcp');
+const { packageElectron, prepareElectronAssets } = require('./lib/electron');
+require('./lib/electron-compatibility');
 
 if (isMeteorAppUpdate() && Package.meteor.global.currentCommand.options.npm) {
   // Updating npm dependencies must not scaffold projects, sync, or launch a device.
@@ -165,8 +167,17 @@ async function runCapacitorPlugin() {
         }),
         scenario('build', {
           when: isCapacitorBuildOptIn,
-          run: context => {
+          run: async context => {
             const { platforms } = context.state;
+            if (platforms.includes('electron')) {
+              if (!getContextMobileServerUrl(context) && !process.env.MOBILE_ROOT_URL && !process.env.ROOT_URL) {
+                throw new Error('Supply --server for the packaged desktop client.');
+              }
+              // The desktop compatibility inputs must exist before Isobuild
+              // emits the manifest, even on a first build without add-platform.
+              const addCode = await addNativePlatformIfMissing({ appDir: context.appDir, platform: 'electron' });
+              if (addCode !== 0) throw new Error(`cap add electron exited with code ${addCode}`);
+            }
             Plugin.onBuildOutputReady(async buildOutputContext => {
               for (const platform of platforms) {
                 const env = getCapacitorEnv({
@@ -174,20 +185,32 @@ async function runCapacitorPlugin() {
                 });
                 await withProcessEnv(env, async () => {
                   const config = await loadResolvedCapacitorConfig({ appDir: context.appDir }) || {};
-                  const request = getNativeBuildRequest({
+                  const outputDir = path.resolve(context.options.args[0]);
+                  const request = platform !== 'electron' && getNativeBuildRequest({
                     appDir: context.appDir, platform, config, options: context.options,
-                    outputDir: path.resolve(context.options.args[0]),
+                    outputDir,
                   });
-                  const addCode = await addNativePlatformIfMissing({
-                    appDir: context.appDir, platform, nativeDir: request.nativeDir,
-                  });
-                  if (addCode !== 0) throw new Error(`cap add ${platform} exited with code ${addCode}`);
+                  if (platform === 'electron' && (context.state.mode !== 'bundled' || config.server?.url)) {
+                    throw new Error('A packaged desktop app requires bundled mode without server.url.');
+                  }
+                  if (request) {
+                    const addCode = await addNativePlatformIfMissing({
+                      appDir: context.appDir, platform, nativeDir: request.nativeDir,
+                    });
+                    if (addCode !== 0) throw new Error(`cap add ${platform} exited with code ${addCode}`);
+                  }
                   await transformAndSync({
                     appDir: context.appDir, platform,
                     cordovaOutDir: getBuildCordovaOutDir(buildOutputContext),
+                    settingsFile: context.options['mobile-settings'] || context.options.settings,
                     fatal: true, hcpMode: context.state.hcpMode, mode: context.state.mode,
                     mobileServerUrl: getContextMobileServerUrl(context),
                   });
+                  if (platform === 'electron') {
+                    const artifacts = await packageElectron(context.appDir, outputDir);
+                    for (const artifact of artifacts) logSuccess(`=> Capacitor electron artifact: ${artifact}`);
+                    return;
+                  }
                   await prepareNativeArtifacts(request);
                   const signing = request.bundleVariant
                     ? await resolveBundleSigning(request, getNativeProcessEnv({ platform, mode: context.state.mode }))
@@ -210,26 +233,28 @@ async function runCapacitorPlugin() {
             // Auto-bootstrap the native project (`android/` or `ios/`) when the user
             // ran `meteor run android|ios|*-device` without a prior `meteor add-platform`,
             // so a freshly-cloned project just works.
-            await ensureNativePlatformAdded({ appDir: context.appDir });
+            const addCode = await ensureNativePlatformAdded({ appDir: context.appDir, platform: context.platform });
+            if (addCode !== 0) throw new Error(`cap add ${context.platform} exited with code ${addCode}`);
 
-            // Sync once at startup, then schedule Capacitor launch after the Meteor
-            // HTTP index route is actually available. The launch scheduler is not
-            // awaited here because the server starts only after this bundle step
-            // returns.
+            // Start the server-readiness timeout after compilation, which can
+            // itself take minutes on a clean checkout. Do not block server boot.
             if (context.platform) {
-              scheduleCapRunAfterMeteorReady({
+              Plugin.onBuildOutputReady(output => scheduleCapRunAfterMeteorReady({
                 appDir: context.appDir,
                 platform: context.platform,
+                mobileServerUrl: getContextMobileServerUrl(context),
                 beforeRun: () => transformAndSync({
                   appDir: context.appDir,
                   platform: context.platform,
+                  cordovaOutDir: getBuildCordovaOutDir(output),
+                  settingsFile: context.options.settings,
                   mode: context.state.mode,
                   hcpMode: context.state.hcpMode,
                   mobileServerUrl: getContextMobileServerUrl(context),
                 }),
                 mode: context.state.mode,
                 extraArgs: ['--no-sync'],
-              });
+              }));
             }
           },
         }),
@@ -295,11 +320,13 @@ async function withProcessEnv(env, fn) {
  * Runs the cordova-to-build-native transform. Returns false if the
  * transform itself failed (web.cordova/ exists but transforms threw).
  */
-async function runTransform({ appDir, cordovaOutDir = null, hcpMode = getCapacitorHcpMode() }) {
+async function runTransform({ appDir, webDir, cordovaOutDir = null, settingsFile, hcpMode = getCapacitorHcpMode() }) {
   if (isVerbose()) logProgress('=> Capacitor: transforming web.cordova to build-native/');
   const ok = await runCapacitorTransforms({
     appDir,
+    webDir,
     cordovaOutDir,
+    settingsFile,
     verbose: isVerbose(),
     hcpMode,
   });
@@ -350,13 +377,13 @@ async function transformAndSync({
   appDir,
   platform = null,
   cordovaOutDir = null,
+  settingsFile,
   fatal = false,
   hcpMode = getCapacitorHcpMode(),
   mode = getCapacitorRunMode(),
   mobileServerUrl = null,
 }) {
-  const resolvedCordovaOutDir = cordovaOutDir ||
-    path.join(appDir, CAPACITOR_CORDOVA_OUTPUT_DIR);
+  const resolvedCordovaOutDir = cordovaOutDir || getCordovaOutputDir(appDir);
   const displayCordovaOutDir = path.relative(appDir, resolvedCordovaOutDir);
 
   logVerbose(`[i] Capacitor: waiting for ${displayCordovaOutDir}/program.json`);
@@ -371,9 +398,23 @@ async function transformAndSync({
   const capacitorEnv = getCapacitorEnv({ platform, mode, mobileServerUrl });
 
   return withProcessEnv(capacitorEnv, async () => {
-    await writeResolvedConfigSnapshot({ appDir });
+    const config = await loadResolvedCapacitorConfig({ appDir });
+    const webDir = (platform === 'electron' && config?.webDir) || capacitorEnv.METEOR_CAPACITOR_WEB_DIR;
+    if (platform === 'electron') {
+      const directory = path.resolve(appDir, webDir);
+      const relativeApp = path.relative(directory, appDir);
+      if (!path.isAbsolute(relativeApp) && relativeApp !== '..' && !relativeApp.startsWith(`..${path.sep}`)) {
+        throw new Error('The desktop webDir cannot contain the application source root.');
+      }
+      // These two directories are generated by Meteor. A production ZIP must
+      // not retain hashed scripts or public files from a previous build.
+      if (['electron-dev', 'electron-prod'].some(name => directory === path.resolve(appDir, CAPACITOR_BUILD_CONTEXT, name))) {
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
+    }
+    await writeResolvedConfigSnapshot({ appDir, config, webDir });
 
-    if (!(await runTransform({ appDir, cordovaOutDir: resolvedCordovaOutDir, hcpMode }))) {
+    if (!(await runTransform({ appDir, webDir, cordovaOutDir: resolvedCordovaOutDir, settingsFile, hcpMode }))) {
       return handleTransformFailure('Capacitor build sync failed during web.cordova transform.', {
         fatal,
         log: false,
@@ -381,6 +422,9 @@ async function transformAndSync({
     }
 
     try {
+      if (platform === 'electron') {
+        prepareElectronAssets(appDir, webDir, resolvedCordovaOutDir, hcpMode);
+      }
       const exitCode = await runCapSync({ appDir, platform, mode });
       if (exitCode !== 0) {
         throw new Error(`cap sync${platform ? ` ${platform}` : ''} exited with code ${exitCode}`);

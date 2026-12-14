@@ -186,8 +186,8 @@ export async function loadResolvedCapacitorConfig({ appDir = getMeteorAppDir() }
 }
 
 /** Write informational runtime configuration without native signing options. */
-export async function writeResolvedConfigSnapshot({ appDir = getMeteorAppDir() } = {}) {
-  const resolved = await loadResolvedCapacitorConfig({ appDir });
+export async function writeResolvedConfigSnapshot({ appDir = getMeteorAppDir(), config, webDir } = {}) {
+  const resolved = config || await loadResolvedCapacitorConfig({ appDir });
   if (!resolved) return false;
   // Match cap copy: build options belong to the native builder, not the WebView.
   const snapshot = { ...resolved };
@@ -198,11 +198,10 @@ export async function writeResolvedConfigSnapshot({ appDir = getMeteorAppDir() }
     }
   }
 
-  const webDir = getCapacitorWebDir({
+  const targetDir = path.resolve(appDir, webDir || getCapacitorWebDir({
     isDevelopment: isMeteorAppDevelopment(),
     isProduction: isMeteorAppProduction(),
-  });
-  const targetDir = path.join(appDir, webDir);
+  }));
   fs.mkdirSync(targetDir, { recursive: true });
 
   const snapshotPath = path.join(targetDir, 'capacitor.config.json');

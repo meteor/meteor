@@ -419,7 +419,13 @@ export function isMeteorAppNativeIos() {
  * @returns {boolean}
  */
 export function isMeteorAppNative() {
-  return isMeteorAppNativeAndroid() || isMeteorAppNativeIos();
+  return !!getMeteorAppNativePlatform();
+}
+
+export function getMeteorAppNativePlatform(provider) {
+  const targets = Package?.meteor?.global?.currentCommand?.nativeTargets;
+  if (targets) return targets.find(target => !provider || target.provider === provider)?.name || null;
+  return isMeteorAppNativeAndroid() ? 'android' : isMeteorAppNativeIos() ? 'ios' : null;
 }
 
 /**
@@ -457,7 +463,7 @@ export function isMeteorCapacitorProject() {
  * @returns {boolean}
  */
 export function isMeteorAppCapacitor() {
-  return isMeteorCapacitorProject() && isMeteorAppNative();
+  return isMeteorCapacitorProject() && !!getMeteorAppNativePlatform('capacitor');
 }
 
 /**

@@ -55,6 +55,7 @@
     "create-app:e2e": "cd tools/e2e-tests && node scripts/create-app.js",
     "install:native": "cd tools/native-tests && npm install && node scripts/check-maestro.js",
     "test:native": "cd tools/native-tests && npm test --",
+    "test:native:capacitor:electron": "node --test tools/native-tests/electron.test.js",
     "test:native:ios": "cd tools/native-tests && npm test -- --platform=ios",
     "test:native:android": "cd tools/native-tests && npm test -- --platform=android",
     "test:native:capacitor:ios": "cd tools/native-tests && npm test -- --platform=ios --app=capacitor-tests",

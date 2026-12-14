@@ -18,7 +18,9 @@ function hashClientProgram(manifest, includeFilter, runtimeConfig = {}) {
   return hash.digest('hex');
 }
 
-export function normalizeWebProgramVersions(program, runtimeConfig = {}) {
+export function normalizeWebProgramVersions(program, publicSettings = program.PUBLIC_SETTINGS || {}) {
+  // Match WebApp.generateClientProgram, including the empty public settings object.
+  const runtimeConfig = { PUBLIC_SETTINGS: publicSettings };
   const normalized = { ...program };
   const manifest = Array.isArray(normalized.manifest) ? normalized.manifest : [];
   const autoupdateVersion = process.env.AUTOUPDATE_VERSION;
