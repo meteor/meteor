@@ -48,5 +48,5 @@ features:
 
   - title: Pioneering and Reliable
     icon: 🏆
-    details: Developed for over a decade and trusted by industry giants. Alows you to build and scale efficiently.
+    details: Developed for over a decade and trusted by industry giants. Allows you to build and scale efficiently.
 ---
