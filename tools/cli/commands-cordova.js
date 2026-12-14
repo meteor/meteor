@@ -153,7 +153,7 @@ version of Meteor`);
     }
 
     installedPlatforms = _.without(installedPlatforms, ...platformsToRemove);
-    projectContext.platformList.write(installedPlatforms);
+    await projectContext.platformList.write(installedPlatforms);
 
     for (const platform of platformsToRemove) {
       Console.info(`${platform}: removed platform`);
@@ -245,7 +245,7 @@ async function doRemovePlatform(options) {
       }
     }
     await projectContext.platformList.write(
-      installedPlatforms.filter(p => !providerPlatformNames.includes(p))
+      projectContext.platformList.getPlatforms().filter(p => !providerPlatformNames.includes(p))
     );
     for (const result of providerPlatforms) {
       const nativeProjectDir = result.platform.nativeProjectDir || result.platform.name;

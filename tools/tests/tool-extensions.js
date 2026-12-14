@@ -73,12 +73,29 @@ selftest.define('tool-extension add and remove fake platform', async function ()
   );
 });
 
-selftest.define('tool-extension build accepts fake platform', async function () {
+selftest.define('tool-extension removes provider and Cordova platforms together', ['cordova'], async function () {
   const s = new Sandbox();
   await s.init();
   await s.createApp('myapp', 'standard-app');
   s.cd('myapp');
-  writeFakeNativePackage(s, 'web.cordova');
+  writeFakeNativePackage(s);
+  const add = s.run('add', 'fake-native');
+  await add.waitSecs(60);
+  await add.expectExit(0);
+  s.write('.meteor/platforms', 'android\nbrowser\nfake-native\nserver\n');
+
+  const remove = s.run('remove-platform', 'fake-native', 'cordova:android');
+  await remove.waitSecs(120);
+  await remove.expectExit(0);
+  await selftest.expectEqual(s.read('.meteor/platforms'), 'browser\nserver\n');
+});
+
+async function buildFakePlatform(baseArch) {
+  const s = new Sandbox();
+  await s.init();
+  await s.createApp('myapp', 'standard-app');
+  s.cd('myapp');
+  writeFakeNativePackage(s, baseArch);
 
   let run = s.run('add', 'fake-native');
   await run.waitSecs(60);
@@ -88,16 +105,48 @@ selftest.define('tool-extension build accepts fake platform', async function () 
   await run.waitSecs(120);
   await run.expectExit(0);
   const { programs } = JSON.parse(s.read('../out/bundle/star.json'));
-  selftest.expectTrue(programs.some(program => program.arch === 'web.cordova'));
-  selftest.expectFalse(programs.some(program => program.arch === 'web.browser'));
-  const { manifest } = JSON.parse(s.read('../out/bundle/programs/web.cordova/program.json'));
+  selftest.expectTrue(programs.some(program => program.arch === baseArch));
+  const otherArch = baseArch === 'web.browser' ? 'web.cordova' : 'web.browser';
+  selftest.expectFalse(programs.some(program => program.arch === otherArch));
+  const { manifest } = JSON.parse(s.read(`../out/bundle/programs/${baseArch}/program.json`));
   selftest.expectTrue(manifest.some(asset => asset.where === 'client' && asset.type === 'js'));
+  return s;
+}
+
+selftest.define('tool-extension build accepts fake platform with a native base', async function () {
+  await buildFakePlatform('web.cordova');
+});
+
+selftest.define('tool-extension build accepts fake platform', async function () {
+  const s = await buildFakePlatform('web.browser');
 
   // A known fallback platform that is not configured does not perform a
   // mobile build or require a mobile server URL.
-  run = s.run('build', '../out-no-mobile', '--directory', '--platforms=android');
+  const run = s.run('build', '../out-no-mobile', '--directory', '--platforms=android');
   await run.waitSecs(120);
   await run.expectExit(0);
+});
+
+selftest.define('tool-extension server-only build serves Electron updates without a desktop SDK', async function () {
+  const s = new Sandbox();
+  await s.init();
+  await s.createApp('myapp', 'standard-app');
+  s.cd('myapp');
+  const add = s.run('add', 'capacitor');
+  await add.waitSecs(60);
+  await add.expectExit(0);
+  s.write('meteor.electron', '1\n');
+
+  for (const name of ['electron', 'capacitor:electron']) {
+    const run = s.run('build', '../out', '--directory', '--server-only', `--platforms=${name}`);
+    await run.waitSecs(120);
+    await run.expectExit(0);
+    const { manifest } = JSON.parse(s.read('../out/bundle/programs/web.cordova/program.json'));
+    selftest.expectTrue(manifest.some(asset =>
+      asset.where === 'client' && asset.url === '/meteor-electron-compatibility.json'));
+    await selftest.expectEqual(s.readDir('electron'), null);
+    await selftest.expectEqual(s.readDir('../out/electron'), null);
+  }
 });
 
 selftest.define('tool-extension run accepts fake platform as target', async function () {

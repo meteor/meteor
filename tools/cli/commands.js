@@ -280,7 +280,7 @@ to with --mobile-server.`);
 
 export function parseRunTargets(targets) {
   return targets.map((target) => {
-    const targetParts = target.split('-');
+    const targetParts = target.replace(/^cordova:/, '').split('-');
     const platform = targetParts[0];
     const isDevice = targetParts[1] === 'device';
 
@@ -296,7 +296,7 @@ export function parseRunTargets(targets) {
 };
 
 function isCordovaRunTargetName(target) {
-  return ['ios', 'ios-device', 'android', 'android-device'].includes(target);
+  return /^(?:cordova:)?(?:ios|android)(?:-device)?$/.test(target);
 }
 
 function resolveToolPlatformOrExit(registry, platformName) {
@@ -311,7 +311,7 @@ function resolveToolPlatformOrExit(registry, platformName) {
   }
 }
 
-function filterWebArchs(webArchs, excludeArchsOption, appDir, options, providerWebArchs = []) {
+export function filterWebArchs(webArchs, excludeArchsOption, appDir, options, providerWebArchs = []) {
   const platforms = (options.platforms || []);
   const isBuildMode = platforms?.length > 0;
   if (isBuildMode) {
@@ -326,7 +326,7 @@ function filterWebArchs(webArchs, excludeArchsOption, appDir, options, providerW
     }
   } else {
     // Dev & Test Mode
-    const isCordovaDev = (options.args || []).some(arg => ['ios', 'ios-device', 'android', 'android-device'].includes(arg));
+    const isCordovaDev = (options.args || []).some(isCordovaRunTargetName);
     if (!isCordovaDev) {
       const excludeArchsOptions = excludeArchsOption ? excludeArchsOption.trim().split(/\s*,\s*/) : [];
       const hasExcludeArchsOptions = (excludeArchsOptions?.length || 0) > 0;
@@ -589,11 +589,8 @@ async function doRunCommand(options) {
 
     runTargets = parseRunTargets(resolvedRunTargets
       .filter(result => result.resolution.isFallback)
-      .map(result => (
-        isCordovaRunTargetName(result.targetName)
-          ? result.targetName
-          : result.resolution.platform.name
-      )));
+      .map(({ targetName, resolution }) =>
+        resolution.platform.name + (targetName.endsWith('-device') ? '-device' : '')));
     providerRunPlatformNames = resolvedRunTargets
       .filter(result => !result.resolution.isFallback)
       .map(result => result.resolution.platform.name);
