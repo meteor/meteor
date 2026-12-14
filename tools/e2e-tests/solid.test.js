@@ -8,7 +8,7 @@ describe('Solid App Bundling /', () => {
     appName: 'solid',
     port: 3122,
     filePaths: { 
-      client: 'client/main.js', 
+      client: 'imports/ui/App.jsx',
       server: 'server/main.js',
       test: 'tests/main.js'
     },

@@ -20,6 +20,8 @@ module.exports = defineConfig(Meteor => {
             use: [
               {
                 loader: 'babel-loader',
+                // For larger JSX builds, try two Babel workers and compare build times.
+                // parallel: { maxWorkers: 2 },
                 options: {
                   presets: [['solid']],
                   plugins: ['solid-refresh/babel'],

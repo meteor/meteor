@@ -1167,6 +1167,21 @@ export async function buildMeteorApp(tempDir, options = {}) {
   return { buildOutputDir, processResult: result.processResult };
 }
 
+export async function readProgramJavaScript(buildOutputDir, arch, { appOnly = false } = {}) {
+  const programDir = path.join(buildOutputDir, 'bundle', 'programs', arch);
+  const { manifest } = await fs.readJson(path.join(programDir, 'program.json'));
+  const scripts = manifest.filter(file =>
+    file.type === 'js' && (!appOnly || file.path.startsWith('app/'))
+  );
+  expect(scripts.length).toBeGreaterThan(0);
+  const sources = await Promise.all(
+    scripts.map(file =>
+      fs.readFile(path.join(programDir, file.path), 'utf8')
+    )
+  );
+  return sources.join('\n');
+}
+
 /**
  * Ask the OS for a free TCP port on the loopback interface.
  * @returns {Promise<number>}
