@@ -677,6 +677,54 @@ Tinytest.add('check - argument checker', test => {
   }, true, true);
 });
 
+Tinytest.addAsync('check - argument checker - async functions', async test => {
+  const audit = (f, ...args) =>
+    Match._failIfArgumentsAreNotAllChecked(f, {}, args, 'test');
+
+  test.equal(await audit(async x => {
+    check(x, String);
+    return 'checked';
+  }, 'a'), 'checked');
+
+  test.equal(await audit(x => {
+    check(x, String);
+    return { then(resolve) { resolve(x); } };
+  }, 'thenable result'), 'thenable result');
+
+  await test.throwsAsync(
+    () => audit(async () => 'unchecked', 'a'),
+    'Did not check() all arguments during test'
+  );
+
+  // An unhandled rejection ends the server process, so the function's own
+  // rejection has to reach the caller.
+  const rejection = new Error('function rejected');
+  let caught;
+  try {
+    await audit(async () => {
+      throw rejection;
+    }, 'a');
+  } catch (e) {
+    caught = e;
+  }
+  test.equal(caught, rejection);
+
+  if (Meteor.isServer) {
+    test.equal(await audit(x => ({
+      then(resolve) {
+        check(x, String);
+        resolve(x);
+      },
+    }), 'lazy result'), 'lazy result');
+
+    test.equal(await audit(async x => {
+      await null;
+      check(x, String);
+      return 'checked after await';
+    }, 'a'), 'checked after await');
+  }
+});
+
 Tinytest.add('check - Match error path', test => {
   const match = (value, pattern, expectedPath) => {
     try {
