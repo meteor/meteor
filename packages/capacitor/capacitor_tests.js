@@ -7,6 +7,7 @@ import vm from 'vm';
 
 import {
   getCapacitorIgnoreCandidates,
+  CAPACITOR_WEB_APP_LOCAL_SERVER_BRIDGE,
   WEB_APP_LOCAL_SERVER_SHIM,
 } from './lib/constants.js';
 import {
@@ -437,6 +438,25 @@ Tinytest.add('capacitor - HCP none mode keeps build-time WebAppLocalServer shim'
   test.matches(out, /deviceready/);
   test.matches(out, /var WebAppLocalServer/);
   test.notMatches(out, /emitNewVersionReady/);
+});
+
+Tinytest.addAsync('capacitor - manual checks can retry after a plugin error', async test => {
+  const window = {};
+  const source = CAPACITOR_WEB_APP_LOCAL_SERVER_BRIDGE.replace(/^<script[^>]*>|<\/script>$/g, '');
+  vm.runInNewContext(source, { window, console });
+  const check = () => new Promise((resolve, reject) =>
+    window.WebAppLocalServer.checkForUpdates(resolve, reject));
+  test.matches(await check().catch(error => error.message), /plugin not available/);
+  let offline = true;
+  const plugin = {
+    async checkForUpdates() {
+      if (offline) throw new Error('offline');
+    },
+  };
+  window.Capacitor = { Plugins: { CapacitorMeteorWebApp: plugin } };
+  test.equal(await check().catch(error => error.message), 'offline');
+  offline = false;
+  await check();
 });
 
 Tinytest.add('capacitor - web program helper strips configured asset URL prefix', test => {

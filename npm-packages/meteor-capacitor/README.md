@@ -267,7 +267,7 @@ Options:
 
 ### `CapacitorMeteorWebApp`
 
-`CapacitorMeteorWebApp` is the native plugin bridge used by Meteor mobile updates. It exposes methods such as:
+`CapacitorMeteorWebApp` is the native plugin bridge used by Meteor updates on mobile and desktop. It exposes methods such as:
 
 - `startupDidComplete()`
 - `checkForUpdates()`
@@ -276,6 +276,8 @@ Options:
 - `reload()`
 - `addListener('updateAvailable', ...)`
 - `addListener('error', ...)`
+
+In bundled clients, `window.WebAppLocalServer.checkForUpdates(onSuccess, onError)` accepts an optional error callback for manual checks. Clear the busy state on either callback. On mobile a successful call starts the check; listen for `updateAvailable` or `error` for the download outcome. Meteor's automatic checks can still call `checkForUpdates()` without callbacks.
 
 In a plain web environment, the package provides a safe fallback implementation so importing it does not crash outside Capacitor.
 

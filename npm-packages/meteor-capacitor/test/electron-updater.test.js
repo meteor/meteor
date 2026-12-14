@@ -5,9 +5,30 @@ const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { once } = require('node:events');
+const { runInNewContext } = require('node:vm');
 const { createHash } = require('node:crypto');
 const { DesktopUpdater } = require('../electron/dist/updater.cjs');
 const { bridgePath } = require('../electron/dist/bundle.cjs');
+
+test('manual checks report failure and allow retry; automatic checks log failures', async () => {
+  const error = new Error('Update server returned HTTP 503.');
+  let offline = true;
+  const errors = [];
+  const window = {};
+  const plugin = { async checkForUpdates() { if (offline) throw error; } };
+  runInNewContext(fs.readFileSync(require.resolve('../electron/dist/bridge.js'), 'utf8'), {
+    window, capacitorExports: { registerPlugin: () => plugin },
+    console: { error: err => errors.push(err) },
+  });
+  const { checkForUpdates } = window.WebAppLocalServer;
+  const check = () => new Promise((resolve, reject) => checkForUpdates(resolve, reject));
+  await assert.rejects(check(), error);
+  assert.deepEqual(errors, []);
+  await checkForUpdates();
+  assert.deepEqual(errors, [error]);
+  offline = false;
+  await check();
+});
 
 test('only complete compatible bundles activate; confirmed updates and failed boots survive restart', async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'meteor-electron-hcp-'));

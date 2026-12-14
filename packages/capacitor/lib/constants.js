@@ -176,7 +176,49 @@ export const CORDOVA_JS_STUB = `;(function () {
  * plugin so initial bundled assets and downloaded HCP assets expose the same
  * API.
  */
-export const CAPACITOR_WEB_APP_LOCAL_SERVER_BRIDGE = `<script type="text/javascript">(function() { if (window.WebAppLocalServer) return; var _P; function getPlugin() { if (!_P) _P = ((window.Capacitor || {}).Plugins || {}).CapacitorMeteorWebApp; if (!_P) console.warn("WebAppLocalServer shim: CapacitorMeteorWebApp plugin not available"); return _P; } window.WebAppLocalServer = { startupDidComplete(callback) { var P = getPlugin(); if (!P) return; P.startupDidComplete().then(function() { if (callback) callback(); }).catch(function(error) { console.error("WebAppLocalServer.startupDidComplete() failed:", error); }); }, checkForUpdates(callback) { var P = getPlugin(); if (!P) return; P.checkForUpdates().then(function() { if (callback) callback(); }).catch(function(error) { console.error("WebAppLocalServer.checkForUpdates() failed:", error); }); }, onNewVersionReady(callback) { var P = getPlugin(); if (!P) return; P.addListener("updateAvailable", function(event) { callback(event.version); }); }, switchToPendingVersion(callback, errorCallback) { var P = getPlugin(); if (!P) return; P.reload().then(function() { if (callback) callback(); }).catch(function(error) { console.error("switchToPendingVersion failed:", error); if (typeof errorCallback === "function") errorCallback(error); }); }, onError(callback) { var P = getPlugin(); if (!P) return; P.addListener("error", function(event) { var error = new Error(event.message || "Unknown CapacitorMeteorWebApp error"); callback(error); }); }, localFileSystemUrl(_fileUrl) { throw new Error("Local filesystem URLs not supported by Capacitor"); } }; })();</script>`;
+export const CAPACITOR_WEB_APP_LOCAL_SERVER_BRIDGE = `<script type="text/javascript">(function() {
+  if (window.WebAppLocalServer) return;
+  var _P;
+  function getPlugin() {
+    if (!_P) _P = ((window.Capacitor || {}).Plugins || {}).CapacitorMeteorWebApp;
+    if (!_P) console.warn("WebAppLocalServer shim: CapacitorMeteorWebApp plugin not available");
+    return _P;
+  }
+  window.WebAppLocalServer = {
+    startupDidComplete(callback) {
+      var P = getPlugin(); if (!P) return;
+      P.startupDidComplete().then(function() { if (callback) callback(); }).catch(function(error) {
+        console.error("WebAppLocalServer.startupDidComplete() failed:", error);
+      });
+    },
+    checkForUpdates(callback, errorCallback) {
+      var P = getPlugin();
+      if (!P) {
+        if (errorCallback) errorCallback(new Error("CapacitorMeteorWebApp plugin not available"));
+        return;
+      }
+      P.checkForUpdates().then(callback, errorCallback || console.error);
+    },
+    onNewVersionReady(callback) {
+      var P = getPlugin(); if (!P) return;
+      P.addListener("updateAvailable", function(event) { callback(event.version); });
+    },
+    switchToPendingVersion(callback, errorCallback) {
+      var P = getPlugin(); if (!P) return;
+      P.reload().then(function() { if (callback) callback(); }).catch(function(error) {
+        console.error("switchToPendingVersion failed:", error);
+        if (typeof errorCallback === "function") errorCallback(error);
+      });
+    },
+    onError(callback) {
+      var P = getPlugin(); if (!P) return;
+      P.addListener("error", function(event) {
+        callback(new Error(event.message || "Unknown CapacitorMeteorWebApp error"));
+      });
+    },
+    localFileSystemUrl(_fileUrl) { throw new Error("Local filesystem URLs not supported by Capacitor"); }
+  };
+})();</script>`;
 
 /**
  * Files emitted in web.cordova/ that must NOT be copied into the Capacitor

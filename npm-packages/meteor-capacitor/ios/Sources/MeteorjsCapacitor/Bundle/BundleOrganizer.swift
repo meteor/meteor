@@ -165,11 +165,13 @@ public class BundleOrganizer {
                             .catch(function(error) { console.error('WebAppLocalServer.startupDidComplete() failed:', error); });
                         },
 
-                        checkForUpdates(callback) {
-                            var P = getPlugin(); if (!P) return;
-                            P.checkForUpdates()
-                            .then(function() { if (callback) callback(); })
-                            .catch(function(error) { console.error('WebAppLocalServer.checkForUpdates() failed:', error); });
+                        checkForUpdates(callback, errorCallback) {
+                            var P = getPlugin();
+                            if (!P) {
+                                if (errorCallback) errorCallback(new Error('CapacitorMeteorWebApp plugin not available'));
+                                return;
+                            }
+                            P.checkForUpdates().then(callback, errorCallback || console.error);
                         },
 
                         onNewVersionReady(callback) {

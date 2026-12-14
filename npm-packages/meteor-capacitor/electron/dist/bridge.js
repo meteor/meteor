@@ -6,8 +6,10 @@
       const version = window.__meteor_runtime_config__?.autoupdate?.versions?.['web.cordova']?.version;
       return plugin.startupDidComplete({ version }).then(callback);
     },
-    checkForUpdates(callback) {
-      return plugin.checkForUpdates().then(callback).catch(error => console.error(error));
+    checkForUpdates(callback, onError) {
+      // Automatic Meteor checks have no callbacks. Manual checks must settle
+      // even when the update feed is unavailable.
+      return plugin.checkForUpdates().then(callback, onError || console.error);
     },
     onNewVersionReady(callback) {
       return plugin.addListener('updateAvailable', event => callback(event.version));
