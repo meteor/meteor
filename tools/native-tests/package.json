@@ -2,7 +2,7 @@
   "name": "meteor-native-tests",
   "version": "1.0.0",
   "private": true,
-  "description": "Maestro flows verifying Meteor's native mobile shell.",
+  "description": "Native mobile and packaged Electron checks for Meteor.",
   "scripts": {
     "test": "node scripts/run.js",
     "test:capacitor:android:run": "node scripts/run.js --platform=android --app=capacitor-tests",
@@ -19,6 +19,7 @@
   "devDependencies": {
     "execa": "^5.1.1",
     "fs-extra": "^11.3.1",
+    "playwright-core": "1.65.1",
     "wait-on": "^7.0.0"
   }
 }
