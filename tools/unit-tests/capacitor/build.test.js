@@ -1,9 +1,11 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const ignore = require('ignore');
 
 jest.mock('meteor/tools-core/lib/meteor', () => ({
-  getMeteorAppDir: () => process.cwd(),
+  getMeteorAppDir: () => appDir,
+  getMeteorAppPlatforms: () => [],
   isMeteorAppDevelopment: () => false,
   isMeteorAppProduction: () => true,
   isMeteorAppDebug: () => false,
@@ -12,11 +14,11 @@ jest.mock('meteor/tools-core/lib/meteor', () => ({
 jest.mock('meteor/tools-core/lib/log', () => ({ logInfo() {}, logError() {} }), { virtual: true });
 beforeAll(() => { global.Plugin = { projectConfig: require('../../tool-extensions/project-config.cjs') }; });
 afterAll(() => { delete global.Plugin; });
-jest.mock('meteor/tools-core/lib/git', () => ({}), { virtual: true });
-jest.mock('meteor/tools-core/lib/global-state', () => ({}), { virtual: true });
+jest.mock('meteor/tools-core/lib/git', () => ({ addGitignoreEntries() {} }), { virtual: true });
+jest.mock('meteor/tools-core/lib/global-state', () => ({ setGlobalState() {} }), { virtual: true });
 
 const { getNativeBuildPlatforms, getNativeBuildRequest, prepareNativeArtifacts, collectNativeArtifacts } = require('../../../packages/capacitor/lib/build');
-const { loadResolvedCapacitorConfig, writeResolvedConfigSnapshot } = require('../../../packages/capacitor/lib/build-context');
+const { ensureCapacitorBuildContextExists, loadResolvedCapacitorConfig, writeResolvedConfigSnapshot } = require('../../../packages/capacitor/lib/build-context');
 
 let appDir;
 beforeEach(() => { appDir = fs.mkdtempSync(path.join(os.tmpdir(), 'capacitor-build-')); });
@@ -25,6 +27,29 @@ afterEach(() => { fs.rmSync(appDir, { recursive: true, force: true }); });
 function request(platform, config = {}, options = {}) {
   return getNativeBuildRequest({ appDir, platform, config, options, outputDir: path.join(appDir, 'output') });
 }
+
+test('older Meteor releases can ignore generated native HTML without hiding Rspack entrypoints', () => {
+  const previous = global.Package;
+  global.Package = { meteor: { global: { currentCommand: { options: { args: ['android'] } } } } };
+  try {
+    const root = path.join(appDir, '_build');
+    fs.mkdirSync(root);
+    const file = path.join(root, '.meteorignore');
+    fs.writeFileSync(file, 'existing/');
+    ensureCapacitorBuildContextExists();
+    const rules = fs.readFileSync(file, 'utf8');
+    const matcher = ignore().add(rules);
+    expect(matcher.ignores('existing/index.html')).toBe(true);
+    expect(matcher.ignores('native-dev/index.html')).toBe(true);
+    expect(matcher.ignores('native-prod/index.html')).toBe(true);
+    expect(matcher.ignores('main-dev/client-meteor.js')).toBe(false);
+    ensureCapacitorBuildContextExists();
+    expect(fs.readFileSync(file, 'utf8')).toBe(rules);
+  } finally {
+    if (previous === undefined) delete global.Package;
+    else global.Package = previous;
+  }
+});
 
 test('platform selection ignores the build output argument and respects explicit provider aliases', () => {
   expect(getNativeBuildPlatforms({ args: ['ios'] }, ['browser', 'android'])).toEqual(['android']);
