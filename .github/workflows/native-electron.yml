@@ -20,6 +20,7 @@ jobs:
     timeout-minutes: 30
     env:
       DO_NOT_TRACK: 1
+      DEBUG: "pw:browser"
     steps:
       - uses: actions/checkout@v4
         with:

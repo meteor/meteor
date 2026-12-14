@@ -5,6 +5,7 @@ const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
+const { setTimeout: delay } = require("node:timers/promises");
 const execa = require("execa");
 const { _electron } = require("playwright-core");
 const { buildElectronApp } = require("./scripts/build-app");
@@ -15,6 +16,25 @@ async function loopbackPort() {
   const { port } = server.address();
   await server[Symbol.asyncDispose]();
   return port;
+}
+
+async function waitForMeteorWindow(app) {
+  const deadline = Date.now() + 30000;
+  const child = app.process();
+  const observedUrls = new Set();
+  while (Date.now() < deadline) {
+    // Capawesome opens and closes a separate splash window during startup.
+    for (const window of app.windows()) {
+      const url = window.url();
+      if (!window.isClosed() && url.startsWith("capacitor-electron://")) return window;
+      observedUrls.add(url);
+    }
+    if (child.exitCode !== null || child.signalCode !== null) {
+      assert.fail(`Electron exited before loading Meteor: ${child.signalCode ?? child.exitCode}`);
+    }
+    await delay(100);
+  }
+  assert.fail(`Electron did not load a Meteor window. Observed URLs: ${[...observedUrls].join(", ") || "none"}`);
 }
 
 test("packaged Electron installs a Meteor update and reopens it offline", async (t) => {
@@ -32,7 +52,7 @@ test("packaged Electron installs a Meteor update and reopens it offline", async 
       chromiumSandbox: true,
     });
     try {
-      const page = await app.firstWindow({ timeout: 30000 });
+      const page = await waitForMeteorWindow(app);
       page.setDefaultTimeout(30000);
       page.on("pageerror", error => console.error(error));
       await page.getByText("App plugin ready: com.meteor.capacitortests").waitFor();
