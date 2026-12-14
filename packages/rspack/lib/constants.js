@@ -14,6 +14,9 @@ export const DEFAULT_RSPACK_DEV_SERVER_VERSION = '2.2.1';
 /* Published `@meteorjs/rspack` minimum and auto-install version. */
 export const DEFAULT_METEOR_RSPACK_VERSION = '3.0.0';
 
+/* First companion with bundled Blaze client imports and native livereload. */
+export const NATIVE_METEOR_RSPACK_VERSION = '3.1.0-beta.0';
+
 /* Minimum accepted and auto-install version for `@rspack/plugin-react-refresh`. */
 export const DEFAULT_METEOR_RSPACK_REACT_HMR_VERSION = '2.0.2';
 
@@ -45,6 +48,7 @@ export const DEFAULT_RSDOCTOR_RSPACK_PLUGIN_VERSION = '1.6.4';
  * @property {string} BUILD_CONTEXT_FILES_CLEANED - Key for tracking if build context files have been cleaned
  */
 export const GLOBAL_STATE_KEYS = {
+  NATIVE_PROJECT_DIRS: 'rspack.nativeProjectDirs',
   CLIENT_PROCESS: 'rspack.clientProcess',
   SERVER_PROCESS: 'rspack.serverProcess',
   BUILD_PROCESSES: 'rspack.buildProcesses',

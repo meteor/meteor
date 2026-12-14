@@ -52,7 +52,7 @@ function safeRequire(moduleName) {
 function createCacheStrategy(
   mode,
   side,
-  { projectConfigPath, configPath, buildContext } = {},
+  { projectConfigPath, configPath, buildContext, nativeMode } = {},
 ) {
   // Check for configuration files
   const tsconfigPath = path.join(process.cwd(), 'tsconfig.json');
@@ -106,7 +106,7 @@ function createCacheStrategy(
         // between `meteor run` and `meteor build` leaves both caches warm.
         // See meteor/meteor#14568.
         directory: `node_modules/.cache/rspack/${
-          [buildContext, side, mode].filter(Boolean).join('-') || 'default'
+          [buildContext, side, mode, nativeMode].filter(Boolean).join('-') || 'default'
         }`,
       },
       ...(buildDependencies.length > 0 && {
@@ -228,6 +228,15 @@ module.exports = async function (inMeteor = {}, argv = {}) {
   const isTestLike = !!Meteor.isTestLike;
   const swcExternalHelpers = !!Meteor.swcExternalHelpers;
   const isNative = !!Meteor.isNative;
+  const isRspackServe = !!Meteor.RSPACK_SERVE;
+  const nativeMode =
+    Meteor.nativeMode ||
+    process.env.METEOR_NATIVE_MODE ||
+    process.env.METEOR_CAPACITOR_MODE ||
+    '';
+  const isNativeLivereload = isNative && nativeMode === 'livereload';
+  const isClientDevServe =
+    isRspackServe && !!Meteor.isRun && !!Meteor.isClient && !Meteor.isTest;
   const devServerPort = Meteor.devServerPort || 8080;
 
   const projectDir = process.cwd();
@@ -307,21 +316,26 @@ module.exports = async function (inMeteor = {}, argv = {}) {
     ? initialCurrentMode === "development"
     : !!Meteor.isDevelopment || !initialIsProd;
   const initialMode = initialIsProd ? "production" : "development";
+  const initialIsDevEnvironment =
+    (isRun && initialIsDev && !isTest && !arch && (!isNative || isNativeLivereload)) ||
+    (initialIsDev && isClientDevServe && !arch);
 
-  // Initialized with pre-load values so helpers work during the first config load;
-  // reassigned after load once mode is fully resolved.
-  let cacheStrategy = createCacheStrategy(
-    initialMode,
-    arch || (Meteor.isClient && "client") || "server",
-    { projectConfigPath, configPath, buildContext }
-  );
+  // Bundled and livereload clients use different entries and plugins. Restoring
+  // a web compilation's module graph for a native run can panic in Rspack.
+  const cacheSide = arch || (isClient ? "client" : "server");
+  const cacheOptions = {
+    projectConfigPath, configPath, buildContext,
+    nativeMode: isNative && (isNativeLivereload ? 'livereload' : 'bundled'),
+  };
+  // Helpers need a cache strategy even before the user config resolves its mode.
+  let cacheStrategy = createCacheStrategy(initialMode, cacheSide, cacheOptions);
   let swcConfigRule = createSwcConfig({
     isTypescriptEnabled,
     isReactEnabled,
     isJsxEnabled,
     isTsxEnabled,
     externalHelpers: enableSwcExternalHelpers,
-    isDevEnvironment: isRun && initialIsDev && !isTest && !isNative && !arch,
+    isDevEnvironment: initialIsDevEnvironment,
     isClient,
     isLegacy,
     isAngularEnabled,
@@ -401,15 +415,7 @@ module.exports = async function (inMeteor = {}, argv = {}) {
   // Determine output points
   const outputFilename = Meteor.outputFilename;
 
-  cacheStrategy = createCacheStrategy(
-    mode,
-    arch || (Meteor.isClient && "client") || "server",
-    // buildContext must be passed here too: this reassignment is the
-    // effective cache strategy, and omitting it made the cache directory
-    // collide across build contexts (e.g. custom METEOR_LOCAL_DIR setups).
-    // See meteor/meteor#14568.
-    { projectConfigPath, configPath, buildContext }
-  );
+  cacheStrategy = createCacheStrategy(mode, cacheSide, cacheOptions);
 
   // Determine run point
   const runPath = Meteor.runPath || "";
@@ -429,7 +435,6 @@ module.exports = async function (inMeteor = {}, argv = {}) {
   // Additional ignore entries
   const additionalEntries = [
     "**/.meteor/local/**",
-    path.join(projectDir, "dist", "**").replace(/\\/g, "/"),
     ...(isTest && isTestEager
       ? [`**/${buildContext}/**`, "**/.meteor/local/**", "node_modules/**"]
       : []),
@@ -439,6 +444,11 @@ module.exports = async function (inMeteor = {}, argv = {}) {
   const watchOptions = {
     ignored: [
       ...createIgnoreGlobConfig([...meteorIgnoreEntries, ...additionalEntries]),
+      ...['dist', ...JSON.parse(process.env.RSPACK_NATIVE_PROJECT_DIRS || '[]')].map(dir =>
+        // Watchpack treats strings as globs, even the literal app directory.
+        path.resolve(projectDir, dir).split(path.sep).join('/')
+          .replace(/[?*{}[\]]/g, char => '\\x' + char.charCodeAt(0).toString(16))
+      ),
     ],
   };
 
@@ -447,7 +457,19 @@ module.exports = async function (inMeteor = {}, argv = {}) {
     console.log("[i] Meteor flags:", Meteor);
   }
 
-  const isDevEnvironment = isRun && isDev && !isTest && !isNative && !arch;
+  const isDevEnvironment =
+    (isRun && isDev && !isTest && !arch && (!isNative || isNativeLivereload)) ||
+    (isDev && isClientDevServe && !arch);
+  if (Meteor.isDebug || Meteor.isVerbose) {
+    console.log("[i] Rspack serve flags:", {
+      isNative,
+      nativeMode,
+      isNativeLivereload,
+      isRspackServe,
+      isClientDevServe,
+      isDevEnvironment,
+    });
+  }
   swcConfigRule = createSwcConfig({
     isTypescriptEnabled,
     isReactEnabled,
@@ -494,7 +516,7 @@ module.exports = async function (inMeteor = {}, argv = {}) {
     ...(Meteor.isBlazeEnabled && {
       externals: /\.html$/,
       isEagerImport: (module) => module.endsWith(".html"),
-      ...((isProd || arch || (isTest && isClient)) && {
+      ...((isProd || arch || (isTest && isClient) || (isClient && isNative && !isNativeLivereload)) && {
         lastImports: [`./${outputFilename}`],
       }),
     }),
