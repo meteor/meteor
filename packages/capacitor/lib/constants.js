@@ -77,6 +77,8 @@ export function getCapacitorIgnoreCandidates(nativeProjectDirs = []) {
 // Minimum accepted and automatically installed Capacitor version within the supported major.
 export const DEFAULT_CAPACITOR_VERSION = '9.0.0';
 export const DEFAULT_METEOR_CAPACITOR_VERSION = '0.2.0-alpha.2';
+// The first companion that includes the Electron plugin and bundle service.
+export const ELECTRON_METEOR_CAPACITOR_VERSION = '0.2.0-alpha.3';
 
 export const GLOBAL_STATE_KEYS = {
   CAPACITOR_BUILD_CONTEXT_PREPARED: 'capacitor.buildContextPrepared',

@@ -7,6 +7,7 @@ const semver = require('semver');
 const {
   DEFAULT_CAPACITOR_VERSION,
   DEFAULT_METEOR_CAPACITOR_VERSION,
+  ELECTRON_METEOR_CAPACITOR_VERSION,
   CAPACITOR_PLATFORMS,
   MOBILE_PLATFORMS,
   ELECTRON_PLATFORM_PACKAGE,
@@ -16,7 +17,6 @@ const {
 const BASE_DEPENDENCIES = [
   { name: '@capacitor/core', version: DEFAULT_CAPACITOR_VERSION, dev: false },
   { name: '@capacitor/cli', version: DEFAULT_CAPACITOR_VERSION, dev: true },
-  { name: '@meteorjs/capacitor', version: DEFAULT_METEOR_CAPACITOR_VERSION, dev: true },
 ];
 
 const PLATFORM_DEPENDENCIES = {
@@ -32,10 +32,13 @@ export function getCapacitorDependenciesForPlatforms(platforms) {
 
   return [
     ...BASE_DEPENDENCIES,
+    {
+      name: '@meteorjs/capacitor',
+      version: selectedPlatforms.includes('electron')
+        ? ELECTRON_METEOR_CAPACITOR_VERSION : DEFAULT_METEOR_CAPACITOR_VERSION,
+      dev: true,
+    },
     ...selectedPlatforms.map(platform => PLATFORM_DEPENDENCIES[platform]),
-    ...(selectedPlatforms.includes('electron') ? [
-      { name: 'parse5', version: '7.3.0', dev: true, semverCondition: 'eq' },
-    ] : []),
   ].map(dependency => ({
     // Use the shared minimum-version policy, accepting either dependency section.
     semverCondition: 'gte',

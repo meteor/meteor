@@ -120,9 +120,18 @@ describe('Capacitor host dependencies', () => {
   });
 
   test('desktop dependencies are only requested by the Electron target', () => {
+    const companion = platforms => getCapacitorDependenciesForPlatforms(platforms)
+      .find(dep => dep.name === '@meteorjs/capacitor');
+    expect(companion(['android']).version).toBe('0.2.0-alpha.2');
+    expect(companion(['android', 'electron']).version).toBe(
+      require('../../../npm-packages/meteor-capacitor/package.json').version);
+    installFixture('@meteorjs/capacitor', '0.2.0-alpha.2');
+    writeManifest({ devDependencies: { '@meteorjs/capacitor': '^0.2.0-alpha.1' } });
+    expect(detectMissingOrOutdatedDeps([companion(['electron'])])[0].status).toBe('outdated');
     const names = platforms => getCapacitorDependenciesForPlatforms(platforms).map(dep => dep.name);
     expect(names(['electron'])).toContain('@capawesome/capacitor-electron');
     expect(names(['electron'])).not.toContain('@capacitor/android');
+    expect(names(['electron'])).not.toContain('parse5');
     for (const platforms of [undefined, [], ['android', 'ios']]) {
       expect(names(platforms)).not.toContain('@capawesome/capacitor-electron');
       expect(names(platforms)).not.toContain('parse5');
