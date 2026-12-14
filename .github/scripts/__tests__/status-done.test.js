@@ -77,14 +77,26 @@ const markdownCases = [
     '',
     '<!-- Template reminder',
     'Fixes #2',
-  ]],
+  ], [1]],
+  ['ignores an HTML comment that spans multiple Markdown nodes', [
+    'Fixes #1',
+    '',
+    '<div>',
+    '<!-- Template example',
+    '',
+    'Fixes #2',
+    '-->',
+    '</div>',
+    '',
+    'Fixes #3',
+  ], [1, 3]],
   ['keeps the reference between literal comment markers', [
     '`<!--`',
     '',
     'Fixes #1',
     '',
     '`-->`',
-  ]],
+  ], [1]],
   ['ignores closing references in Markdown code examples', [
     'Fixes #1',
     '',
@@ -95,16 +107,16 @@ const markdownCases = [
     '```',
     '',
     '    Fixes #4',
-  ]],
+  ], [1]],
 ];
 
-for (const [name, lines] of markdownCases) {
+for (const [name, lines, expectedIssues] of markdownCases) {
   test(name, async () => {
     const github = githubMock({ issues: { 1: issue([]), 2: issue([]), 3: issue([]), 4: issue([]) } });
 
     await markDone({ github, context: context('closed', lines.join('\n')) });
 
-    assert.deepStrictEqual(github.calls, [['add', 1, 'status: done']]);
+    assert.deepStrictEqual(github.calls, expectedIssues.map((number) => ['add', number, 'status: done']));
   });
 }
 

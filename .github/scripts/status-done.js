@@ -24,19 +24,29 @@ function descriptionWithoutExamples(body) {
   let start = 0;
   parser.configure(GFM).parse(body).iterate({
     enter({ name, from, to }) {
+      if (to <= start) return false;
+      const visibleFrom = Math.max(start, from);
+
       if (CODE_NODES.has(name)) {
         // Keep a boundary so a keyword and an issue number cannot match across code.
-        parts.push(body.slice(start, from), '\n');
-      } else if (HTML_NODES.has(name)) {
-        // An HTML node can contain visible text after or around a comment.
-        const html = body.slice(from, to);
-        const visible = html.replace(/<!--[\s\S]*?(?:-->|$)/g, (comment) => comment.replace(/[^\r\n]/g, ''));
-        parts.push(body.slice(start, from), visible);
-      } else {
-        return;
+        parts.push(body.slice(start, visibleFrom), '\n');
+        start = to;
+        return false;
       }
 
-      start = to;
+      if (!HTML_NODES.has(name)) return;
+
+      for (const opening of body.slice(visibleFrom, to).matchAll(/<!--/g)) {
+        const commentStart = visibleFrom + opening.index;
+        if (commentStart < start) continue;
+
+        // A blank line can end the HTML node before the comment closes.
+        const closing = body.indexOf('-->', commentStart + opening[0].length);
+        const commentEnd = closing === -1 ? body.length : closing + '-->'.length;
+        const lineBreaks = body.slice(commentStart, commentEnd).replace(/[^\r\n]/g, '');
+        parts.push(body.slice(start, commentStart), lineBreaks);
+        start = commentEnd;
+      }
       return false;
     },
   });
