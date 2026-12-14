@@ -10,8 +10,9 @@ stack, including versions 7 and 8. See the [setup guide](../../v3-docs/docs/abou
 
 ## Electron (experimental)
 
-The local desktop preview requires this branch's `@meteorjs/capacitor` npm companion.
-With that package installed in the app, use the same commands as for a phone:
+Follow the [desktop setup](../../v3-docs/docs/about/native-stack/capacitor-desktop.md#prepare-the-app)
+to install the checkout's npm companions. The preview has been tested on macOS
+arm64. With the companions installed in the app:
 
 ```sh
 meteor add-platform electron

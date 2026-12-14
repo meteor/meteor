@@ -142,7 +142,8 @@ The `defineConfig` factory receives a `Meteor` object populated from process env
 | `isNative` | `boolean` | Always `true` inside this helper. |
 | `isNativeAndroid` | `boolean` | True when the active platform is Android. |
 | `isNativeIos` | `boolean` | True when the active platform is iOS. |
-| `platform` | `'android' \| 'ios' \| ''` | Active native platform. |
+| `isNativeElectron` | `boolean` | True when the active platform is Electron. |
+| `platform` | `'android' \| 'ios' \| 'electron' \| ''` | Active native platform. |
 | `mode` | `'bundled' \| 'livereload'` | Capacitor render mode. |
 | `isBundled` | `boolean` | True when the app starts from local bundled assets. |
 | `isLivereload` | `boolean` | True when the app loads directly from the Meteor server. |
