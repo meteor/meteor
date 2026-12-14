@@ -62,6 +62,8 @@ meteor build ../dist --platforms=electron --server=https://app.example.org
 
 Distribute the ZIP from `../dist/electron/` and deploy the Meteor server bundle separately at the URL you supplied. Use HTTPS, or HTTP on loopback for local testing. Leave `server.url` unset in the packaged Capacitor configuration. Include `web.browser` in `--platforms=electron,web.browser` to serve a browser client too. Without a platform filter, Meteor builds all configured platforms.
 
+If you use `Meteor.settings.public`, pass `--settings settings.json` to `meteor run` or `--mobile-settings settings.json` to `meteor build`. Only the `public` section enters the client. Use the same public settings on the deployed server so the first connection doesn't trigger an unnecessary update.
+
 For a web update, build and deploy just the backend from the same app:
 
 ```bash

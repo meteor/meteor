@@ -56,9 +56,9 @@ export function getCapacitorWebDirCandidates() {
  * env var Meteor itself uses to relocate `.meteor/local`); defaults to the
  * standard `.meteor/local` location when unset.
  */
-export const CAPACITOR_CORDOVA_OUTPUT_DIR = `${
-  process.env.METEOR_LOCAL_DIR || '.meteor/local'
-}/build/programs/web.cordova`;
+export function getCordovaOutputDir(appDir) {
+  return path.resolve(appDir, process.env.METEOR_LOCAL_DIR || '.meteor/local', 'build/programs/web.cordova');
+}
 
 export const MOBILE_PLATFORMS = ['android', 'ios'];
 export const CAPACITOR_PLATFORMS = [...MOBILE_PLATFORMS, 'electron'];

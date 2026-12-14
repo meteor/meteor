@@ -100,6 +100,7 @@ Package.onUse(function (api) {
 
 Package.onTest(function (api) {
   api.use(['tinytest', 'ecmascript', 'capacitor', 'tools-core']);
+  api.use('webapp-hashing', 'server');
   api.addFiles(['capacitor_client_tests.js'], 'client');
   api.addFiles(['capacitor_tests.js'], 'server');
 });

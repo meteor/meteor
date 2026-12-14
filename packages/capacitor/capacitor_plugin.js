@@ -40,7 +40,7 @@ const { isYarnProject } = require('meteor/tools-core/lib/npm');
 
 const {
   CAPACITOR_BUILD_CONTEXT,
-  CAPACITOR_CORDOVA_OUTPUT_DIR,
+  getCordovaOutputDir,
   getCapacitorIgnoreCandidates,
 } = require('./lib/constants');
 const { ensureCapacitorInstalled } = require('./lib/dependencies');
@@ -202,6 +202,7 @@ async function runCapacitorPlugin() {
                   await transformAndSync({
                     appDir: context.appDir, platform,
                     cordovaOutDir: getBuildCordovaOutDir(buildOutputContext),
+                    settingsFile: context.options['mobile-settings'] || context.options.settings,
                     fatal: true, hcpMode: context.state.hcpMode, mode: context.state.mode,
                     mobileServerUrl: getContextMobileServerUrl(context),
                   });
@@ -246,6 +247,7 @@ async function runCapacitorPlugin() {
                   appDir: context.appDir,
                   platform: context.platform,
                   cordovaOutDir: getBuildCordovaOutDir(output),
+                  settingsFile: context.options.settings,
                   mode: context.state.mode,
                   hcpMode: context.state.hcpMode,
                   mobileServerUrl: getContextMobileServerUrl(context),
@@ -318,12 +320,13 @@ async function withProcessEnv(env, fn) {
  * Runs the cordova-to-build-native transform. Returns false if the
  * transform itself failed (web.cordova/ exists but transforms threw).
  */
-async function runTransform({ appDir, webDir, cordovaOutDir = null, hcpMode = getCapacitorHcpMode() }) {
+async function runTransform({ appDir, webDir, cordovaOutDir = null, settingsFile, hcpMode = getCapacitorHcpMode() }) {
   if (isVerbose()) logProgress('=> Capacitor: transforming web.cordova to build-native/');
   const ok = await runCapacitorTransforms({
     appDir,
     webDir,
     cordovaOutDir,
+    settingsFile,
     verbose: isVerbose(),
     hcpMode,
   });
@@ -374,13 +377,13 @@ async function transformAndSync({
   appDir,
   platform = null,
   cordovaOutDir = null,
+  settingsFile,
   fatal = false,
   hcpMode = getCapacitorHcpMode(),
   mode = getCapacitorRunMode(),
   mobileServerUrl = null,
 }) {
-  const resolvedCordovaOutDir = cordovaOutDir ||
-    path.resolve(appDir, CAPACITOR_CORDOVA_OUTPUT_DIR);
+  const resolvedCordovaOutDir = cordovaOutDir || getCordovaOutputDir(appDir);
   const displayCordovaOutDir = path.relative(appDir, resolvedCordovaOutDir);
 
   logVerbose(`[i] Capacitor: waiting for ${displayCordovaOutDir}/program.json`);
@@ -411,7 +414,7 @@ async function transformAndSync({
     }
     await writeResolvedConfigSnapshot({ appDir, config, webDir });
 
-    if (!(await runTransform({ appDir, webDir, cordovaOutDir: resolvedCordovaOutDir, hcpMode }))) {
+    if (!(await runTransform({ appDir, webDir, cordovaOutDir: resolvedCordovaOutDir, settingsFile, hcpMode }))) {
       return handleTransformFailure('Capacitor build sync failed during web.cordova transform.', {
         fatal,
         log: false,
