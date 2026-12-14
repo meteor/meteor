@@ -55,7 +55,6 @@ Package.onUse(function (api) {
 
   api.types("ddp-server.d.ts");
 
-  api.addFiles("transports/raw_connection.js", "server");
   api.addFiles("transports/sockjs.js", "server");
   api.addFiles("transports/uws.js", "server");
   api.addFiles("transports/index.js", "server");
