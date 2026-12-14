@@ -1,14 +1,16 @@
-# Meteor desktop with Tauri
+# Meteor desktop and mobile with Tauri
 
-The `tauri` Atmosphere package adds desktop targets to the Meteor CLI. The desktop window loads a Meteor web program from local assets, connects to the configured Meteor backend over DDP and can install a compatible web program through Meteor Hot Code Push (HCP).
+The `tauri` Atmosphere package adds desktop and mobile targets to the Meteor CLI. Each webview loads a Meteor web program from local assets, connects to the configured Meteor backend over DDP and can install a compatible web program through Meteor Hot Code Push (HCP).
 
 | Target | Default artifact | Local validation |
 | --- | --- | --- |
 | `tauri-macos` | `.app` | Intel macOS, development and release |
 | `tauri-windows` | NSIS installer | CLI registration on macOS only |
 | `tauri-linux` | Debian package | Debian 13 x86_64, installed release under Xvfb |
+| `tauri-android` | AAB, or APK with `--debug` | Android 14 x86_64 emulator, development, debug and locally signed optimized APK; AAB built |
+| `tauri-ios` | IPA, or `.app` for simulator targets | iOS 26.2 Intel simulator, development, debug and optimized `.app` |
 
-Run and package each target on its native OS. The commands below use macOS. This first version covers desktop. Code signing, notarization and native application updates belong to the application's distribution process. [Tauri distribution guide](https://v2.tauri.app/distribute/)
+Run and package desktop targets on their native OS. iOS requires macOS. Code signing, notarization and native application updates belong to the application's distribution process. [Tauri distribution guide](https://v2.tauri.app/distribute/)
 
 ## Prepare the checkout and example
 
@@ -58,6 +60,35 @@ The Isobuild and Rspack paths both consume the completed `web.cordova` program. 
 "$METEOR_BIN" add rspack
 "$METEOR_BIN" run tauri-macos --port 3217
 ```
+
+## Android and iOS
+
+Follow [Tauri's platform prerequisites](https://v2.tauri.app/start/prerequisites/) and install the relevant Rust targets before adding the platform. For Android, set `JAVA_HOME`, `ANDROID_HOME` and `NDK_HOME`. For iOS, install Xcode, XcodeGen, CocoaPods and the iOS device tools. Check the app identifier before generating the native projects. From the prepared app directory, select **one** run at a time:
+
+```sh
+rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+"$METEOR_BIN" add-platform tauri-android
+"$METEOR_BIN" run tauri-android --port 3217 --mobile-server=http://10.0.2.2:3217
+```
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+"$METEOR_BIN" add-platform tauri-ios
+METEOR_TAURI_IOS_DEVICE="iPhone 17" "$METEOR_BIN" run tauri-ios --port 3217
+```
+
+`METEOR_TAURI_ANDROID_DEVICE` and `METEOR_TAURI_IOS_DEVICE` pass device names to the Tauri CLI. The default development hosts are `10.0.2.2` (Android emulator) and `127.0.0.1` (iOS simulator). Pass a reachable `--mobile-server` on hardware.
+
+The generated Gradle and Xcode projects live in `src-tauri/gen/android/` and `src-tauri/gen/apple/`. Older scaffolds may ignore all of `gen/`; track these projects when customizing them. The plain `android` and `ios` targets stay available for Capacitor or the Cordova fallback. The mobile app embeds the initial program through Tauri's asset table; the desktop app reads its resource directory. Both use the same local server and update protocol. Keep the loopback permission in the Android release network policy if you customize the manifest.
+
+Stop development before building. For a debug APK and unsigned Intel simulator app:
+
+```sh
+METEOR_TAURI_ANDROID_TARGET=x86_64 "$METEOR_BIN" build ../android-out --directory --debug --platforms=tauri-android --server=http://10.0.2.2:3217
+METEOR_TAURI_IOS_TARGET=x86_64 "$METEOR_BIN" build ../ios-out --directory --debug --platforms=tauri-ios --server=http://127.0.0.1:3217
+```
+
+Use `aarch64-sim` on Apple Silicon. For device distribution remove the simulator overrides and `--debug`, configure signing and use an HTTPS backend. Android accepts `--packageType=apk` or `--packageType=bundle`. Find the artifacts in `tauri-android/` or `tauri-ios/` inside the chosen output directory.
 
 ## Package, launch and verify Hot Code Push
 
@@ -131,21 +162,21 @@ module.exports = defineConfig(({ platform }) => ({
 }));
 ```
 
-Keep the main window's loopback URL and native capability origin aligned, and retain the generated resource mapping. The local address serves client files only. The backend URL comes from `--server` for packaging or `--mobile-server` for development. `MOBILE_ROOT_URL` and `ROOT_URL` are fallbacks. `MOBILE_DDP_URL` or `DDP_DEFAULT_CONNECTION_URL` can override the DDP endpoint at build time. Keep `METEOR_NATIVE_MODE` and `METEOR_CAPACITOR_MODE` unset for bundled desktop development. Applications can use `Meteor.isTauri` for desktop-specific runtime behavior. The shared native web architecture also sets `Meteor.isCordova`. Cordova plugins that expect a Cordova device API need their own Tauri equivalent.
+Keep the main window's loopback URL and native capability origin aligned, and retain the generated resource mapping. The local address serves client files only. The backend URL comes from `--server` for packaging or `--mobile-server` for development. `MOBILE_ROOT_URL` and `ROOT_URL` are fallbacks. `MOBILE_DDP_URL` or `DDP_DEFAULT_CONNECTION_URL` can override the DDP endpoint at build time. Keep `METEOR_NATIVE_MODE` and `METEOR_CAPACITOR_MODE` unset for bundled Tauri development. Check `Meteor.isTauri` before calling Tauri and `Meteor.tauriPlatform` (`macos`, `linux`, `windows`, `android` or `ios`) before using platform-specific APIs. The shared native web architecture also sets `Meteor.isCordova`. Cordova plugins that expect a Cordova device API need their own Tauri equivalent.
 
 Meteor's autoupdate publication announces a new web program. The native adapter requests `/__tauri/manifest.json`, compares the app ID and native compatibility version, downloads the listed files from Meteor's `/__cordova/` endpoint and checks each file's SHA-256 digest. Only a complete bundle becomes available to Meteor's reload migration. Successful Meteor startup confirms the new version on disk. A temporary endpoint outage leaves the current version active while the bridge retries. If a trial fails before acknowledging startup, the next cold launch restores the last confirmed or embedded version and skips the failed version. Repairing the client requires publishing a new web version.
 
 Rebuild and redistribute the native artifact for changes to Rust code, native plugins, permissions, window configuration, icons, baked-in backend endpoints or the native bridge. Set `public.tauriNativeVersion` to a new value when the web app depends on a changed native interface. Use the same public settings for `meteor build --mobile-settings settings.json` and for the backend (`meteor run --settings settings.json` or the deployment's `METEOR_SETTINGS`). The default value is `"1"`. Compatibility is an application-maintained contract. HCP covers compatible HTML, JavaScript, CSS and assets.
 
-The Meteor tool selects the registered target and supplies completed build output. The Atmosphere package owns desktop command behavior, bootstrap generation and the update manifest. The npm companion supplies config composition, the native scaffold and William Reiske's adapted Rust plugin. The plugin serves the local webview and owns update validation, activation and recovery. No Meteor backend is bundled in the desktop app. [Original Meteor contribution](https://github.com/meteor/meteor/pull/14441) · [Native companion contribution](https://github.com/wreiske/meteor-tauri/pull/1) · [Capacitor architectural baseline](https://github.com/meteor/meteor/pull/14633)
+The Meteor tool selects the registered target and supplies completed build output. The Atmosphere package owns Tauri command behavior, bootstrap generation and the update manifest. The npm companion supplies config composition, the native scaffold and William Reiske's adapted Rust plugin. The plugin serves the local webview and owns update validation, activation and recovery. No Meteor backend is bundled in the native app. [Original Meteor contribution](https://github.com/meteor/meteor/pull/14441) · [Native companion contribution](https://github.com/wreiske/meteor-tauri/pull/1) · [Capacitor architectural baseline](https://github.com/meteor/meteor/pull/14633)
 
 ## Focused checks
 
-Run these from the Meteor checkout. The Rust tests use temporary directories and a local HTTP server to exercise update validation and recovery.
+Run these from the Meteor checkout. The Unit Tests workflow covers target selection. The Tauri companion workflow runs the Node and Rust tests, including update validation and recovery against a local HTTP server.
 
 ```sh
 ./meteor npm --prefix tools/unit-tests ci
-./meteor npm --prefix tools/unit-tests test -- --runInBand capacitor tool-extensions hmr-native-reload native-targets
+./meteor npm --prefix tools/unit-tests test -- --runInBand capacitor tool-extensions hmr-native-reload native-targets tauri-targets
 ./meteor npm --prefix npm-packages/meteor-tauri test
 cargo test --locked --manifest-path npm-packages/meteor-tauri/native/Cargo.toml
 packages/test-in-console/run.sh webapp-hashing

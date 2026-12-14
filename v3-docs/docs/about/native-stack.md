@@ -5,21 +5,23 @@ outline:
 
 # Native Stack
 
-**Meteor's native stack** helps you ship web applications inside native mobile shells while keeping Meteor's build, reload, and deployment model.
+**Meteor's native stack** lets you run a Meteor web application in a native mobile or desktop shell. Meteor builds the web client and connects it to your server over DDP.
 
 :::warning
-Capacitor integration is experimental and under active development. Its commands, configuration, native project setup, Hot Code Push behavior, and supported package versions can change before stable release. Evaluate it carefully before using it in production.
+The Capacitor and Tauri integrations are experimental. Commands, native project setup, Hot Code Push behavior, and supported package versions can change before release.
 :::
 
 **The native stack includes:**
 
-1. **Capacitor (mobile).** Capacitor wraps your Meteor web bundle in native iOS and Android projects. Meteor prepares a native web bundle, syncs it into Capacitor, and keeps Hot Code Push available through a native runtime.
+1. **[Capacitor (mobile)](./native-stack/capacitor-mobile.md).** Capacitor wraps your Meteor web bundle in native iOS and Android projects. Meteor prepares a native web bundle, syncs it into Capacitor, and keeps Hot Code Push available through a native runtime.
 
-2. **Cordova (Legacy mobile).** Cordova remains documented for existing apps that already use Meteor's legacy mobile integration. New native mobile work should use Capacitor.
+2. **[Tauri (desktop and mobile)](./native-stack/tauri.md).** Tauri packages a Meteor client for macOS, Linux, Windows, Android or iOS. The Rust runtime serves local assets and installs compatible web updates through Hot Code Push.
+
+3. **[Cordova (Legacy mobile)](./cordova.md).** Cordova remains documented for existing apps that already use Meteor's legacy mobile integration.
 
 ## Quick start
 
-Before running native apps, install the Android and iOS tooling described in [**"Native Pre-Installation"**](./native-stack/pre-installation.md).
+For mobile apps, install the Android or iOS tooling described in [Native Pre-Installation](./native-stack/pre-installation.md).
 
 ### Capacitor (mobile)
 
@@ -48,6 +50,10 @@ By default, `meteor run android` and `meteor run ios` use bundled mode with Mete
 > See the [**"Capacitor (mobile)"** section](./native-stack/capacitor-mobile.md) for requirements, configuration, run modes, HCP behavior, and production build notes.
 
 For an existing Cordova app, follow [Migrate from Cordova](./native-stack/capacitor-mobile.md#migrate-from-cordova) to review plugins, translate mobile configuration and validate the native transition.
+
+### Tauri (desktop and mobile)
+
+Start with the [Tauri checkout setup](./native-stack/tauri.md#quick-start). Install the local npm package, then add and run `tauri-macos`, `tauri-linux`, `tauri-windows`, `tauri-android` or `tauri-ios`. Tauri and Capacitor can be installed together. The unprefixed `android` and `ios` targets still use Capacitor when installed, otherwise Cordova.
 
 ### Cordova (Legacy mobile)
 

@@ -1,9 +1,9 @@
 {
   "name": "@meteorjs/tauri",
   "version": "0.1.0-alpha.0",
-  "description": "Meteor desktop project defaults and Tauri web app runtime",
+  "description": "Meteor desktop and mobile project defaults and Tauri web app runtime",
   "main": "index.cjs",
-  "files": ["index.cjs", "project.cjs", "artifacts.cjs", "skeleton", "native/src", "native/build.rs", "native/Cargo.toml", "native/permissions", "NOTICE"],
+  "files": ["index.cjs", "project.cjs", "mobile.cjs", "artifacts.cjs", "ios-simulator", "skeleton", "native/src", "native/build.rs", "native/Cargo.toml", "native/permissions", "NOTICE"],
   "license": "MIT",
   "scripts": { "test": "node --test test/*.test.cjs" }
 }

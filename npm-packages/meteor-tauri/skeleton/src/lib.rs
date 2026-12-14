@@ -1,8 +1,7 @@
 // Entry point for the Meteor + Tauri application.
 //
-// The meteor-webapp plugin serves the Meteor client bundle from disk and
-// implements Hot Code Push (downloading new client versions and swapping them
-// in), mirroring cordova-plugin-meteor-webapp.
+// The meteor-webapp plugin serves the local Meteor client (desktop resources
+// or embedded mobile assets) and installs Hot Code Push updates on disk.
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {

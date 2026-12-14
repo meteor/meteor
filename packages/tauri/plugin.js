@@ -2,35 +2,29 @@ import fs from 'node:fs/promises';
 import { rmSync } from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { arch, desktopProgram } from './program';
+import { arch, tauriProgram } from './program';
 import { createMeteorToolContext } from 'meteor/tools-core/lib/lifecycle';
 import { getMeteorAppPlatforms, getMeteorAppPort } from 'meteor/tools-core/lib/meteor';
 import { ensurePackageDependencies } from 'meteor/tools-core/lib/deps';
 import { getGlobalState, setGlobalState } from 'meteor/tools-core/lib/global-state';
-import { spawnProcess, stopProcess } from 'meteor/tools-core/lib/process';
+import { sendSignal, spawnProcess } from 'meteor/tools-core/lib/process';
+import { selectTargets, isMobile, resolveServerUrl } from './targets';
 
 const host = { darwin: 'tauri-macos', win32: 'tauri-windows', linux: 'tauri-linux' }[process.platform];
-const targets = ['tauri-macos', 'tauri-windows', 'tauri-linux'];
 const context = createMeteorToolContext({ provider: 'tauri' });
-const { appDir, command, options } = context;
+const { command, options } = context;
+const appDir = options.appDir ? Plugin.convertToOSPath(options.appDir) : context.appDir;
 Plugin.excludeAppDirectories(['src-tauri']);
-const selected = command === 'build'
-  ? (options.platforms ? options.platforms.split(',') : getMeteorAppPlatforms())
-  : command === 'run' ? [context.platform] : (options.args || []);
-const desktop = selected.filter(p => targets.includes(p));
-if (desktop.length && ['add-platform', 'run', 'build'].includes(command) &&
-    !options['server-only'] && !options._bundleOnly) {
-  await prepare();
-}
+const targets = selectTargets({
+  command, options, host,
+  nativeTargets: Package.meteor.global.currentCommand?.nativeTargets || [],
+  platforms: command === 'build' && !options.platforms ? getMeteorAppPlatforms() : [],
+});
+if (targets.length) await prepare();
 
 async function prepare() {
-  if (command !== 'add-platform' && !desktop.includes(host)) {
-    throw new Error('Build or run the selected Tauri desktop target on its native OS.');
-  }
-  if (command !== 'add-platform' && options.platforms && desktop.some(p => p !== host)) {
-    throw new Error('Select only the Tauri target for this host.');
-  }
   const deps = await ensurePackageDependencies({
+    cwd: appDir,
     packageId: 'tauri', packageLabel: 'Tauri',
     dependencies: [
       { name: '@meteorjs/tauri', version: '0.1.0-alpha.0', dev: true, requireInstalled: true },
@@ -39,33 +33,44 @@ async function prepare() {
   });
   if (deps.mode === 'manual-warning') throw new Error('Install the Tauri dependencies listed above.');
   const fromApp = createRequire(path.join(appDir, 'package.json'));
-  const { ensureProject, resolveConfig } = fromApp('@meteorjs/tauri/project.cjs');
+  const { ensureProject, resolveConfig, workspace } = fromApp('@meteorjs/tauri/project.cjs');
+  const root = workspace(appDir);
   const appId = (await fs.readFile(path.join(appDir, '.meteor', '.id'), 'utf8'))
     .split(/\r?\n/).map(line => line.split('#')[0].trim()).find(Boolean);
   ensureProject(appDir, appId);
-  if (command === 'add-platform') return;
-
-  const server = options['mobile-server'] || options.server || process.env.MOBILE_ROOT_URL ||
-    process.env.ROOT_URL || (command === 'run' && 'http://127.0.0.1:' + getMeteorAppPort());
-  if (!server) throw new Error('Supply --server=https://your-backend for a Tauri desktop build.');
-  const url = new URL(server.includes('://') ? server : 'http://' + server);
-  if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
-    throw new Error('The Tauri server URL must be an HTTP(S) backend URL.');
+  for (const platform of targets) {
+    const mobile = isMobile(platform);
+    const os = platform.slice('tauri-'.length);
+    const output = path.join(root, mobile ? os : '');
+    const configPath = path.join(output, command + '.conf.json');
+    let project;
+    if (mobile) {
+      const { ensureMobileProject } = fromApp('@meteorjs/tauri/mobile.cjs');
+      project = await ensureMobileProject(appDir, os, async () => {
+        await fs.mkdir(output, { recursive: true });
+        const buildMode = options.debug || command !== 'build' ? 'development' : 'production';
+        const config = resolveConfig(appDir, { platform, command, buildMode });
+        await fs.writeFile(configPath, JSON.stringify(config, null, 2));
+        await runTauri({ fromApp, platform, configPath, action: 'init' });
+      });
+    }
+    if (command !== 'add-platform') {
+      registerOutput({ fromApp, resolveConfig, appId, platform, output, configPath, project });
+    }
   }
-  if (url.protocol === 'http:' && !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) && command === 'build') {
-    throw new Error('Use HTTPS for desktop updates outside localhost.');
-  }
+}
 
+function registerOutput({ fromApp, resolveConfig, appId, platform, output, configPath, project }) {
+  const serverUrl = resolveServerUrl({ platform, command, options, port: getMeteorAppPort() });
+  const key = `tauri.${platform}.started`;
   Plugin.onBuildOutputReady(async ({ outputPath, buildMode }) => {
-    if (!outputPath || (command === 'run' && getGlobalState('tauri.desktop.started'))) return;
+    if (!outputPath || (command === 'run' && getGlobalState(key))) return;
     const directory = path.join(Plugin.convertToOSPath(outputPath), 'programs', arch);
     const program = JSON.parse(await fs.readFile(path.join(directory, 'program.json')));
     const settingsFile = options['mobile-settings'] || options.settings;
     const settings = settingsFile ? JSON.parse(await fs.readFile(settingsFile)).public : undefined;
-    const serverUrl = url.href;
-    const manifest = await desktopProgram({ program, directory, appId, serverUrl,
+    const manifest = await tauriProgram({ program, directory, appId, serverUrl,
       settings: settings || {}, production: buildMode === 'production' });
-    const output = path.join(appDir, '.meteor', 'local', 'tauri');
     const application = path.join(output, 'application');
     await fs.mkdir(output, { recursive: true });
     const stage = await fs.mkdtemp(path.join(output, 'assets-'));
@@ -83,9 +88,9 @@ async function prepare() {
       const { index, ...metadata } = manifest;
       await fs.writeFile(path.join(stage, 'index.html'), index);
       await fs.writeFile(path.join(stage, 'program.json'), JSON.stringify(metadata));
-      const config = resolveConfig(appDir, { platform: host, buildMode, command });
-      const main = config.app.windows.find(w => (w.label || 'main') === 'main');
-      const origin = new URL(main.url);
+      const config = resolveConfig(appDir, { platform, buildMode, command });
+      const main = config.app?.windows?.find(w => (w.label || 'main') === 'main');
+      const origin = new URL(main?.url || 'about:blank');
       if (origin.protocol !== 'http:' || origin.hostname !== '127.0.0.1' || !origin.port) {
         throw new Error('The main Tauri window needs a fixed http://127.0.0.1:port asset origin.');
       }
@@ -95,58 +100,94 @@ async function prepare() {
       }));
       await fs.rm(application, { recursive: true, force: true });
       await fs.rename(stage, application);
-      const configPath = path.join(output, command + '.conf.json');
       await fs.writeFile(configPath, JSON.stringify(config, null, 2));
       // Keep the live window's initial program immutable if a build is started
       // in the same project while the development app is still running.
-      if (command === 'run') await fs.cp(application, stage, { recursive: true });
-      await runTauri(fromApp, configPath, command === 'run' ? stage : application);
+      if (command === 'run' && !project) await fs.cp(application, stage, { recursive: true });
+      await runTauri({ fromApp, platform, project, configPath, stage, key, action: command });
     } finally {
-      if (command !== 'run' || !getGlobalState('tauri.desktop.started')) {
+      if (command !== 'run' || !getGlobalState(key)) {
         await fs.rm(stage, { recursive: true, force: true });
       }
     }
   });
 }
 
-async function runTauri(fromApp, configPath, application) {
+async function runTauri({ fromApp, platform, project, configPath, stage, key, action }) {
   const cli = path.join(path.dirname(fromApp.resolve('@tauri-apps/cli/package.json')), 'tauri.js');
-  const dev = command === 'run';
-  const args = dev ? ['dev', '--no-watch'] : ['build'];
-  if (!dev && options.debug) args.push('--debug');
+  const dev = action === 'run';
+  const mobile = isMobile(platform);
+  const os = platform.slice('tauri-'.length);
+  const args = mobile
+    ? fromApp('@meteorjs/tauri/mobile.cjs').mobileArgs(os, action, options)
+    : dev ? ['dev', '--no-watch'] : ['build'];
+  if (!mobile && !dev && options.debug) args.push('--debug');
   args.push('--config', configPath);
-  const targetDir = path.join(appDir, '.meteor', 'local', 'tauri', 'target');
-  const profileDir = path.join(targetDir, dev || options.debug ? 'debug' : 'release');
-  const bundleDir = path.join(profileDir, 'bundle');
-  // This is the provider's own build cache. Each collection describes this invocation.
-  if (!dev) await fs.rm(bundleDir, { recursive: true, force: true });
-  await fs.rm(path.join(profileDir, 'application'), { recursive: true, force: true });
-  const env = { CARGO_TARGET_DIR: targetDir };
-  if (dev) env.METEOR_FRONTEND_DIR = application;
-  const proc = spawnProcess(process.execPath, [cli, ...args], { cwd: appDir, env, stdio: 'inherit', detached: dev && process.platform !== 'win32' });
+  const env = {};
+  if (os === 'ios' && process.arch === 'x64' && action !== 'init') {
+    const wrapper = fromApp.resolve('@meteorjs/tauri/ios-simulator/xcodebuild');
+    env.PATH = path.dirname(wrapper) + path.delimiter + process.env.PATH;
+  }
+  let bundleDir;
+  if (!mobile) {
+    const targetDir = path.join(path.dirname(configPath), 'target');
+    const profileDir = path.join(targetDir, dev || options.debug ? 'debug' : 'release');
+    bundleDir = path.join(profileDir, 'bundle');
+    // This is the provider's own build cache. Each collection describes this invocation.
+    if (!dev) await fs.rm(bundleDir, { recursive: true, force: true });
+    await fs.rm(path.join(profileDir, 'application'), { recursive: true, force: true });
+    env.CARGO_TARGET_DIR = targetDir;
+    if (dev) env.METEOR_FRONTEND_DIR = stage;
+  }
+  // With --no-watch the mobile CLI can exit as soon as it deploys, leaving
+  // adb logcat or simctl streaming. Keep the pipes until the last writer
+  // closes so we retain the process group for shutdown and don't redeploy
+  // on the next web-only change.
+  const streamLogs = dev && mobile && process.platform !== 'win32';
+  const proc = spawnProcess(process.execPath, [cli, ...args], {
+    cwd: appDir,
+    env,
+    stdio: streamLogs ? ['inherit', 'pipe', 'pipe'] : 'inherit',
+    detached: dev && process.platform !== 'win32',
+  });
+  if (streamLogs) {
+    proc.stdout.pipe(process.stdout);
+    proc.stderr.pipe(process.stderr);
+  }
   if (dev) {
-    setGlobalState('tauri.desktop.started', true);
+    setGlobalState(key, true);
+    // Meteor re-raises shutdown signals, which can bypass Node's exit event.
+    // Signal the detached group as well as the CLI (adb/simctl stream logs).
+    const events = ['exit', 'SIGINT', 'SIGTERM', 'SIGHUP'];
+    const detach = () => events.forEach(event => process.removeListener(event, onExit));
     const onExit = () => {
-      stopProcess(proc);
-      // Node cannot wait for the child's close event during process exit.
-      try { rmSync(application, { recursive: true, force: true }); }
+      detach();
+      sendSignal(proc, 'SIGTERM');
+      try { rmSync(stage, { recursive: true, force: true }); }
       catch (error) { console.warn(error.message); }
     };
-    process.once('exit', onExit);
+    for (const event of events) process.once(event, onExit);
     proc.on('error', error => console.error('Tauri launch failed:', error.message));
     proc.on('close', code => {
-      process.removeListener('exit', onExit);
-      setGlobalState('tauri.desktop.started', false);
-      fs.rm(application, { recursive: true, force: true }).catch(error => console.warn(error.message));
-      if (code) console.error('Tauri exited with code', code);
+      detach();
+      setGlobalState(key, false);
+      fs.rm(stage, { recursive: true, force: true }).catch(error => console.warn(error.message));
+      if (code) {
+        console.error(`${platform} exited with code ${code}. The native app is not running.`);
+        if (options.once) process.exit(1);
+      }
     });
   } else {
     await new Promise((resolve, reject) => {
       proc.once('error', reject);
-      proc.once('close', code => code === 0 ? resolve() : reject(new Error('Tauri build exited with code ' + code)));
+      proc.once('close', code => code === 0 ? resolve() : reject(new Error(`${platform} ${action} exited with code ${code}`)));
     });
-    const { collectArtifacts } = fromApp('@meteorjs/tauri/artifacts.cjs');
-    const artifacts = await collectArtifacts(bundleDir, path.resolve(options.args[0], host));
-    for (const artifact of artifacts) console.log('Tauri desktop artifact:', artifact);
+    if (action === 'init') return;
+    const { collectArtifacts, collectMobileArtifacts } = fromApp('@meteorjs/tauri/artifacts.cjs');
+    const destination = path.resolve(options.args[0], platform);
+    const artifacts = mobile
+      ? await collectMobileArtifacts(project, destination, os, args)
+      : await collectArtifacts(bundleDir, destination);
+    for (const artifact of artifacts) console.log(`${platform} artifact:`, artifact);
   }
 }

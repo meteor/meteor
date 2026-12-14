@@ -1,12 +1,12 @@
 Package.describe({
-  summary: 'Run and package Meteor desktop applications with Tauri',
+  summary: 'Run and package Meteor desktop and mobile applications with Tauri',
   version: '0.1.0-alpha.0',
 });
 
 Package.registerToolExtension({
   id: 'meteor:tauri', label: 'Tauri', apiVersion: '1.0',
-  platforms: ['macos', 'windows', 'linux'].map(os => ({
-    name: 'tauri-' + os, kind: 'desktop', provider: 'tauri',
+  platforms: ['macos', 'windows', 'linux', 'android', 'ios'].map(os => ({
+    name: 'tauri-' + os, kind: ['android', 'ios'].includes(os) ? 'mobile' : 'desktop', provider: 'tauri',
     buildTargets: ['web.tauri'], nativeProjectDir: 'src-tauri', hcpMode: 'native-runtime',
   })),
   buildTargets: [{

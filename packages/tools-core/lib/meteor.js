@@ -431,7 +431,13 @@ export function isMeteorAppNative() {
  * @returns {string}
  */
 export function getMeteorAppNativeMode(env = process.env) {
-  return env.METEOR_NATIVE_MODE || env.METEOR_CAPACITOR_MODE || '';
+  if (env.METEOR_NATIVE_MODE) return env.METEOR_NATIVE_MODE;
+  const targets = Package?.meteor?.global?.currentCommand?.nativeTargets;
+  // An inherited Capacitor setting must not switch a different provider to
+  // the dev server. Pass an explicit mode so Rspack won't re-read that env.
+  if (env.METEOR_CAPACITOR_MODE && targets?.length &&
+      !targets.some(target => target.provider === 'capacitor')) return 'bundled';
+  return env.METEOR_CAPACITOR_MODE || '';
 }
 
 /**

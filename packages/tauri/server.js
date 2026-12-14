@@ -3,13 +3,13 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { Meteor } from 'meteor/meteor';
 import { WebApp } from 'meteor/webapp';
-import { arch, desktopProgram } from './program';
+import { arch, tauriProgram } from './program';
 
 Meteor.isTauri = false;
 let cached;
 async function updateManifest(program) {
   const directory = path.resolve(__meteor_bootstrap__.serverDir, '..', arch);
-  const manifest = await desktopProgram({ program, directory, appId: __meteor_runtime_config__.appId,
+  const manifest = await tauriProgram({ program, directory, appId: __meteor_runtime_config__.appId,
     settings: Meteor.settings.public, serverUrl: Meteor.absoluteUrl(), production: Meteor.isProduction });
   // Meteor's manifest hash identifies an Isobuild resource. Hash the bytes
   // actually served, which can include a rewritten sourceMappingURL.

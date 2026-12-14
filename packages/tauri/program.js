@@ -4,7 +4,7 @@ import { WebAppHashing } from 'meteor/webapp-hashing';
 
 export const arch = 'web.cordova';
 
-export async function desktopProgram({ program, directory, appId, settings, serverUrl, production }) {
+export async function tauriProgram({ program, directory, appId, settings, serverUrl, production }) {
   const version = process.env.AUTOUPDATE_VERSION ||
     WebAppHashing.calculateClientHash(program.manifest, null, { PUBLIC_SETTINGS: settings });
   const compatibility = 'meteor-tauri/1:' + (settings?.tauriNativeVersion ?? '1');

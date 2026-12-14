@@ -11,6 +11,43 @@ fn web_program(dir: &Path, version: &str) -> AssetBundle {
     AssetBundle::load(dir.into()).unwrap()
 }
 
+#[test]
+fn embedded_program_requires_real_assets_and_switches_to_disk() {
+    fn read(key: &str) -> Option<Vec<u8>> {
+        let json = match key {
+            "/meteor_tauri.json" => serde_json::json!({
+                "assetPort": 3217, "serverUrl": "https://example.test/", "ddpUrl": "https://example.test/"
+            }),
+            "/program.json" => serde_json::json!({
+                "format": "web-program-pre1", "appId": "app", "compatibility": "native/1",
+                "version": "embedded",
+                "manifest": [{"path":"app/main.js","where":"client","url":"/__cordova/main.js?v=1"}]
+            }),
+            "assets/app/main.js" => return Some(b"native".to_vec()),
+            _ => return Some(b"<html>".to_vec()), // Tauri falls back to the index on a miss.
+        };
+        serde_json::to_vec(&json).ok()
+    }
+    let mut keys = std::collections::HashSet::from([
+        "/index.html".into(),
+        "/meteor_tauri.json".into(),
+        "/program.json".into(),
+    ]);
+    assert!(AssetBundle::embedded(keys.clone(), read).is_err());
+    keys.insert("/assets/app/main.js".into());
+    let (bundle, backend) = AssetBundle::embedded(keys, read).unwrap();
+    assert_eq!(backend.asset_port, 3217);
+    let (file, reader) = bundle.file_for_url_path("/main.js").unwrap();
+    assert_eq!(reader.unwrap()(file.to_str().unwrap()).unwrap(), b"native");
+    assert!(bundle.file_for_url_path("/missing.js").is_none());
+    let root = tempfile::tempdir().unwrap();
+    let mut state = Bundles::open(bundle, backend, root.path().join("versions")).unwrap();
+    promote(root.path(), &mut state, "downloaded");
+    let (file, reader) = state.current.file_for_url_path("/room").unwrap();
+    assert!(reader.is_none());
+    assert_eq!(fs::read_to_string(file).unwrap(), "downloaded");
+}
+
 fn open(root: &Path, initial: &str) -> Bundles {
     Bundles::open(
         web_program(&root.join("initial"), initial),
