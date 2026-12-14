@@ -227,6 +227,10 @@ export default defineConfig({
                 link: "/about/native-stack/capacitor-mobile.md",
               },
               {
+                text: "Tauri (desktop and mobile)",
+                link: "/about/native-stack/tauri.md",
+              },
+              {
                 text: "Cordova (Legacy mobile)",
                 link: "/about/cordova",
               },

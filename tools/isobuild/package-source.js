@@ -1102,10 +1102,8 @@ Object.assign(PackageSource.prototype, {
     projectWatchSet.merge(projectContext.meteorConfig.watchSet);
 
     _.each(compiler.ALL_ARCHES, function (arch) {
-      // We don't need to build a Cordova SourceArch if there are no Cordova
-      // platforms.
-      if (arch === 'web.cordova' &&
-          _.isEmpty(projectContext.platformList.getCordovaPlatforms())) {
+      // Native providers can request this client program on desktop as well.
+      if (arch === 'web.cordova' && !projectContext.platformList.getWebArchs().includes(arch)) {
         return;
       }
 

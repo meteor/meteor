@@ -133,7 +133,7 @@ describe('Package.registerToolExtension', () => {
 });
 
 describe('Isopack tool extension metadata', () => {
-  test('discovers local and installed providers before isopacks load', async () => {
+  test.each(['resolved', 'preparing'])('discovers local and installed providers in a %s project', async phase => {
     const local = {
       id: 'test:local',
       apiVersion: '1.0',
@@ -157,8 +157,9 @@ describe('Isopack tool extension metadata', () => {
       fs.writeFileSync(path.join(dir, 'isopack.json'), JSON.stringify({
         'isopack-2': { toolExtensions: [installed] },
       }));
-      const isopackCache = new IsopackCache({ packageMap, tropohouse: { packagePath } });
-      const registry = await createRegistryForProject({ packageMap, isopackCache });
+      const context = { packageMap, tropohouse: { packagePath } };
+      if (phase === 'preparing') context.isopackCache = new IsopackCache(context);
+      const registry = await createRegistryForProject(context);
       expect(registry.resolvePlatform('local')).toMatchObject({
         extension: { packageName: 'local' }, platform: { nativeProjectDir: 'local-app' },
       });

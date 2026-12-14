@@ -1,0 +1,9 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = "Default permissions for the meteor-webapp plugin: allow Hot Code Push update checks and version switching."
+permissions = [
+    "allow-check-for-updates",
+    "allow-startup-did-complete",
+    "allow-switch-pending-version",
+]

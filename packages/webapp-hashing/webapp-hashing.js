@@ -16,14 +16,16 @@ WebAppHashing.calculateClientHash = function (manifest, includeFilter, runtimeCo
 
   // Omit the old hashed client values in the new hash. These may be
   // modified in the new boilerplate.
-  const {
-    autoupdateVersion: _av,
-    autoupdateVersionRefreshable: _avr,
-    autoupdateVersionCordova: _avc,
-    ...runtimeCfgBase
-  } = __meteor_runtime_config__;
-
-  const runtimeCfg = runtimeConfigOverride || runtimeCfgBase;
+  let runtimeCfg = runtimeConfigOverride;
+  if (!runtimeCfg) {
+    const {
+      autoupdateVersion: _av,
+      autoupdateVersionRefreshable: _avr,
+      autoupdateVersionCordova: _avc,
+      ...runtimeCfgBase
+    } = __meteor_runtime_config__;
+    runtimeCfg = runtimeCfgBase;
+  }
 
   hash.update(JSON.stringify(runtimeCfg, "utf8"));
 

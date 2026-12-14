@@ -148,7 +148,7 @@ This is the default command. Simply running `meteor` is the same as `meteor run`
 | `--port`, `-p <port>` | Port to listen on (default: 3000). Also uses port N+1 and a port specified by --app-port. Specify as --port=host:port to bind to a specific interface |
 | `--open`, `-o` | Opens a browser window when the app starts |
 | `--inspect[-brk][=<port>]` | Enable server-side debugging via debugging clients. With --inspect-brk, pauses at startup (default port: 9229) |
-| `--mobile-server <url>` | Location where mobile builds connect (defaults to local IP and port). Can include URL scheme (e.g., https://example.com:443) |
+| `--mobile-server <url>` | Backend for native development. Tauri defaults to `10.0.2.2` on the Android emulator and `127.0.0.1` on desktop and the iOS simulator, using Meteor's port. Use a reachable URL on a physical device. |
 | `--cordova-server-port <port>` | Local port where Cordova will serve content |
 | `--production` | Simulate production mode. Minify and bundle CSS and JS files |
 | `--raw-logs` | Run without parsing logs from stdout and stderr (default: true) |
@@ -1206,7 +1206,7 @@ meteor add-platform [platform1] [platform2] ...
 **Notes:**
 - Multiple platforms can be added with one command
 - After adding, use `meteor run <platform>` to run on that platform
-- Use `meteor build` to build for all added platforms
+- For [Tauri](../about/native-stack/tauri.md#quick-start), use `tauri-android`, `tauri-ios` or the desktop target for the current host. Use `--platforms` to select the native build when multiple targets are configured.
 
 
 ## meteor remove-platform *platform* {#meteor-remove-platform}
@@ -1291,8 +1291,9 @@ The command writes a server bundle and native artifacts for the selected platfor
 - **Server Bundle**: A tarball containing everything needed to run the application server
 - **Android Package**: AAB or APK in `android/`; Cordova builds also include the Android project source
 - **iOS Package**: IPA in `ios/` for Capacitor apps, or Xcode project source for Cordova apps
+- **Tauri Package**: With [Tauri](../about/native-stack/tauri.md#production), a native artifact in `tauri-macos/`, `tauri-linux/`, `tauri-windows/`, `tauri-android/` or `tauri-ios/`.
 
-Apps with the `capacitor` package use Capacitor's native builder. Configure signing,
+For `android` and `ios`, apps with the `capacitor` package use Capacitor's native builder. Configure signing,
 Android flavors, and iOS schemes in your Capacitor configuration and native
 projects. See [Capacitor production builds](../about/native-stack/capacitor-mobile.md#production)
 for setup and current signing limitations.
@@ -1307,9 +1308,9 @@ You can use the server bundle to host a Meteor application on your own infrastru
 |--------|-------------|
 | `--debug` | Build in debug mode (don't minify, preserve source maps) |
 | `--directory` | Write the server bundle as a directory instead of a tarball |
-| `--server-only` | Skip building mobile apps but still build the 'web.cordova' client target for hot code push |
-| `--mobile-settings <file>` | Set the initial value of `Meteor.settings` in mobile apps |
-| `--server <url>` | Server URL for mobile builds; Capacitor also accepts `MOBILE_ROOT_URL` or `ROOT_URL` when omitted |
+| `--server-only` | Skip native packaging but keep the configured `web.cordova` client program for Hot Code Push |
+| `--mobile-settings <file>` | Supply initial public settings for mobile and Tauri apps |
+| `--server <url>` | Server URL for native builds; Capacitor and Tauri also accept `MOBILE_ROOT_URL` or `ROOT_URL` when omitted |
 | `--architecture <arch>` | Build the server for a different architecture than your development machine |
 | `--allow-incompatible-update` | Allow packages to be upgraded/downgraded to potentially incompatible versions |
 | `--platforms <platforms>` | Build only the listed platforms; separate names with commas, such as `android,ios` |
@@ -1345,7 +1346,7 @@ meteor build ../build --directory
 # Debug build (unminified)
 meteor build ../build --debug
 
-# Build only the server (skip mobile apps)
+# Build the server bundle without packaging native apps
 meteor build ../build --server-only
 
 # Build for specific platforms

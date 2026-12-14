@@ -311,7 +311,7 @@ function resolveToolPlatformOrExit(registry, platformName) {
   }
 }
 
-function filterWebArchs(webArchs, excludeArchsOption, appDir, options) {
+function filterWebArchs(webArchs, excludeArchsOption, appDir, options, providerArchs = []) {
   const platforms = (options.platforms || []);
   const isBuildMode = platforms?.length > 0;
   if (isBuildMode) {
@@ -321,13 +321,13 @@ function filterWebArchs(webArchs, excludeArchsOption, appDir, options) {
       webArchs = webArchs.filter(arch => arch !== 'web.browser.legacy');
     }
     const hasCordovaPlatforms = platforms.includes('android') || platforms.includes('ios');
-    if (!hasCordovaPlatforms) {
+    if (!hasCordovaPlatforms && !providerArchs.includes('web.cordova')) {
       webArchs = webArchs.filter(arch => arch !== 'web.cordova');
     }
   } else {
     // Dev & Test Mode
     const isCordovaDev = (options.args || []).some(arg => ['ios', 'ios-device', 'android', 'android-device'].includes(arg));
-    if (!isCordovaDev) {
+    if (!isCordovaDev && !global.currentCommand?.nativeTargets?.length) {
       const excludeArchsOptions = excludeArchsOption ? excludeArchsOption.trim().split(/\s*,\s*/) : [];
       const hasExcludeArchsOptions = (excludeArchsOptions?.length || 0) > 0;
       const hasModernArchsOnlyEnabled = appDir && getMeteorConfig()?.modern?.webArchOnly !== false;
@@ -567,7 +567,8 @@ async function doRunCommand(options) {
   }
 
   let toolExtensionRegistry = null;
-  if (!_.isEmpty(requestedRunTargetNames)) {
+  const configuredPlatforms = projectContext.platformList.getPlatforms();
+  if (requestedRunTargetNames.length || projectContext.platformList.hasCustomPlatforms()) {
     const registryProjectContext = new projectContextModule.ProjectContext({
       projectDir: options.appDir,
       allowIncompatibleUpdate: options['allow-incompatible-update'],
@@ -578,7 +579,7 @@ async function doRunCommand(options) {
       return registryProjectContext.readProjectMetadata();
     });
     await main.captureAndExit("=> Errors while resolving package constraints:", function () {
-      return registryProjectContext.resolveConstraints();
+      return registryProjectContext.downloadMissingPackages();
     });
 
     toolExtensionRegistry = await createRegistryForProject(registryProjectContext);
@@ -590,6 +591,10 @@ async function doRunCommand(options) {
       };
     });
 
+    global.currentCommand.nativeTargets = resolvedRunTargets
+      .map(({ resolution }) => resolution.platform)
+      .filter(({ kind }) => kind === 'mobile' || kind === 'desktop');
+    projectContext.platformList.setProviderTargets(toolExtensionRegistry, configuredPlatforms);
     runTargets = parseRunTargets(resolvedRunTargets
       .filter(result => result.resolution.isFallback)
       .map(result => (
@@ -1758,7 +1763,7 @@ on an OS X system.");
     webArchs = filterWebArchs(baseWebArchs, options['exclude-archs'], options.appDir, {
       ...options,
       platforms: projectContext.platformList.getPlatforms(),
-    });
+    }, projectContext.platformList.providerWebArchs);
   }
 
   // Share selected architectures with compilers, as run and test already do.

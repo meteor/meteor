@@ -419,7 +419,8 @@ export function isMeteorAppNativeIos() {
  * @returns {boolean}
  */
 export function isMeteorAppNative() {
-  return isMeteorAppNativeAndroid() || isMeteorAppNativeIos();
+  const targets = Package?.meteor?.global?.currentCommand?.nativeTargets;
+  return targets ? targets.length > 0 : isMeteorAppNativeAndroid() || isMeteorAppNativeIos();
 }
 
 /**
@@ -430,7 +431,13 @@ export function isMeteorAppNative() {
  * @returns {string}
  */
 export function getMeteorAppNativeMode(env = process.env) {
-  return env.METEOR_NATIVE_MODE || env.METEOR_CAPACITOR_MODE || '';
+  if (env.METEOR_NATIVE_MODE) return env.METEOR_NATIVE_MODE;
+  const targets = Package?.meteor?.global?.currentCommand?.nativeTargets;
+  // An inherited Capacitor setting must not switch a different provider to
+  // the dev server. Pass an explicit mode so Rspack won't re-read that env.
+  if (env.METEOR_CAPACITOR_MODE && targets?.length &&
+      !targets.some(target => target.provider === 'capacitor')) return 'bundled';
+  return env.METEOR_CAPACITOR_MODE || '';
 }
 
 /**
@@ -452,12 +459,14 @@ export function isMeteorCapacitorProject() {
 }
 
 /**
- * Checks if the current Meteor run/build targets Capacitor: the `capacitor`
- * package is added AND a native arg (android|ios|*-device) is present.
+ * Checks whether the resolved CLI target belongs to Capacitor. Older command
+ * contexts use the package list and mobile positional arguments.
  * @returns {boolean}
  */
 export function isMeteorAppCapacitor() {
-  return isMeteorCapacitorProject() && isMeteorAppNative();
+  const targets = Package?.meteor?.global?.currentCommand?.nativeTargets;
+  return targets ? targets.some(target => target.provider === 'capacitor') :
+    isMeteorCapacitorProject() && (isMeteorAppNativeAndroid() || isMeteorAppNativeIos());
 }
 
 /**
