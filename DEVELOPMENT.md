@@ -180,12 +180,11 @@ npm run test:unit
 npm run test:unit -- tools/path/to/file.test.js
 
 # Run tests matching a name pattern
-npm --prefix tools/unit-tests test -- tools/path/to/file.test.js -t "my test name"
+npm run test:unit -- tools/path/to/file.test.js -t "my test name"
 ```
 
-Use the direct `--prefix` invocation for Jest options so the nested npm command
-in `test:unit` does not consume flags such as `-t`. Confirm the intended cases
-ran; the runner allows an empty selection to exit successfully.
+Pass Jest options after `--` when running `npm run test:unit`. Confirm the
+intended cases ran; the runner allows an empty selection to exit successfully.
 
 For `tools/` and `scripts/`, place Jest tests next to their source using the
 `*.test.js` convention. See the [unit-test guide](tools/unit-tests/README.md) and
