@@ -115,6 +115,17 @@ Use this variable to set the SMTP server for sending e-mails.  [Postmark](https:
 
 The `smtp://` form is for mail servers which support encryption via `STARTTLS` or those that do not use encryption at all and is most common for servers on port 587 and _sometimes_ port 25.  On the other hand, the `smtps://` form (the `s` stands for "secure") should be used if the server only supports TLS/SSL (and does not support connection upgrade with `STARTTLS`) and is most common for servers on port 465.
 
+## METEOR_ALLOW_SUPERUSER
+(_development, production_)
+
+By default, the Meteor tool refuses to run as the `root` user on Unix-like systems, because it commonly causes incorrect file permissions in your app directory.
+
+Set `METEOR_ALLOW_SUPERUSER=true` (or pass `meteor --allow-superuser`) to bypass this check.
+
+```bash
+sudo METEOR_ALLOW_SUPERUSER=true meteor run
+```
+
 ## METEOR_DISABLE_OPTIMISTIC_CACHING
 (_production_)
 
@@ -169,7 +180,37 @@ The [Rspack integration](../about/modern-build-stack/rspack-bundler-integration.
 ## METEOR_LOCAL_DIR
 (_development_)
 
-This environment variable allows you to change the location of the `.meteor/local` directory, which Meteor uses to store its build cache and other local state. This is useful for running multiple instances of the same app with different local states or for redirecting the local directory to a different drive or path.
+Overrides the directory Meteor uses for per-project local runtime/build state. By default, this directory is `.meteor/local` inside your app.
+
+`METEOR_LOCAL_DIR` redirects build output and caches managed through Meteor's project-local directory, including `build/`, `isopacks/`, and `plugin-cache/`. Some tools still write directly to `.meteor/local`: the `dev_bundle` link and Rspack test output under `.meteor/local/test` are not redirected.
+
+If you set a relative path, it is resolved relative to your project directory.
+
+The directory must be writable by the user running Meteor. If you run multiple processes concurrently, make sure each process uses a different `METEOR_LOCAL_DIR`.
+
+This is useful if you want to:
+
+- run multiple Meteor processes against the same app without them fighting over `.meteor/local`
+- relocate build caches to a faster disk
+- keep most build output out of your working tree (for example in CI); some setup, such as `meteor test`, can still create `.meteor/local`
+
+Examples:
+
+```bash
+# Use a separate local dir for this run (relative to the project directory)
+METEOR_LOCAL_DIR=.meteor/local-dev meteor run
+
+# Put local state outside the repo
+METEOR_LOCAL_DIR=/tmp/my-app-meteor-local meteor run
+
+# Run two instances of the same app with isolated local state, each in its own terminal.
+# Leave a gap between ports: the development MongoDB uses the app port + 1.
+METEOR_LOCAL_DIR=/tmp/my-app-local-1 meteor run --port 3000
+METEOR_LOCAL_DIR=/tmp/my-app-local-2 meteor run --port 3100
+
+# CI: use an isolated temp directory per job (the app must include meteortesting:mocha)
+METEOR_LOCAL_DIR="$(mktemp -d)" meteor test --once --driver-package meteortesting:mocha
+```
 
 When using the [Rspack bundler integration](../about/modern-build-stack/rspack-bundler-integration.md), `METEOR_LOCAL_DIR` also influences the Rspack build context. It extracts the name of the folder represented in the path and appends it as a suffix to the following Rspack constants:
 - `RSPACK_BUILD_CONTEXT`
@@ -179,6 +220,81 @@ When using the [Rspack bundler integration](../about/modern-build-stack/rspack-b
 For example, if `METEOR_LOCAL_DIR` is set to `/path/to/.meteor/local-custom`, Rspack will use `_build-local-custom`, `build-chunks-local-custom`, and `build-assets-local-custom` as its context directories, ensuring that build artifacts remain isolated for that specific local environment.
 
 For more information, see the [Running Multiple Instances](../about/modern-build-stack/rspack-bundler-integration.md#running-multiple-instances) section in the Rspack documentation.
+
+## METEOR_NO_RELEASE_CHECK
+(_development_)
+
+Skip the background updater, and its new-release banners, during `meteor run` and `meteor test`. Startup still resolves the project's Meteor release and can refresh the package catalog.
+
+This can be useful in automated environments where you want to avoid update prompts.
+
+```bash
+METEOR_NO_RELEASE_CHECK=1 meteor run
+```
+
+## METEOR_OFFLINE_CATALOG
+(_development_)
+
+When set to a truthy value, Meteor initializes the package catalog in "offline" mode (only using locally cached catalog data).
+
+This only stops catalog refreshes. Package builds are still downloaded when they are missing from the local package cache. For a fully offline run, the local catalog must already contain compatible versions of the packages your app needs, along with their dependency metadata, and their builds must already be cached locally.
+
+This is useful if you are offline or operating in an environment that blocks access to Meteor's package services.
+
+```bash
+METEOR_OFFLINE_CATALOG=1 meteor add react-meteor-data
+```
+
+## METEOR_PACKAGE_SERVER_URL
+(_development, production_)
+
+Overrides the package server endpoint (`https://packages.meteor.com` by default) that the Meteor tool connects to over DDP for catalog metadata and publishing. Package builds are downloaded from the URLs in the catalog's build records; to override that download origin, use `METEOR_WAREHOUSE_URLBASE`.
+
+This is primarily useful for custom/internal package servers or testing.
+
+```bash
+METEOR_PACKAGE_SERVER_URL="https://my-packages.example.com" meteor update
+```
+
+## METEOR_PACKAGE_STATS_SERVER_URL
+(_development, production_)
+
+Overrides the server Meteor uses for package usage reporting (defaults to `https://activity.meteor.com`).
+
+Most users will not need this. To disable package usage reporting entirely, see [`DO_NOT_TRACK`](#do-not-track).
+
+## METEOR_PRETTY_OUTPUT
+(_development, production_)
+
+Controls whether the Meteor tool uses "pretty" terminal output (colors, spinners, progress rendering). Set it to a non-empty value other than `0` to force pretty output on, or to `0` to turn it off. Progress bars also require a TTY and a command that shows progress.
+
+This can be useful if you want to force rich output in terminals where auto-detection is unreliable.
+
+## METEOR_PROGRESS_DEBUG
+(_development_)
+
+Enables additional debug output for the tool's progress display.
+
+## METEOR_WATCH_FORCE_POLLING
+(_development_)
+
+Force the Meteor tool's file watching to use polling instead of native file system events.
+
+This can help in environments where native watchers are unreliable (some network filesystems, certain containers/VMs, etc.).
+
+```bash
+METEOR_WATCH_FORCE_POLLING=1 meteor run
+```
+
+## METEOR_WATCH_POLLING_INTERVAL_MS
+(_development_)
+
+Configure the polling interval (in milliseconds) used by the file watcher. By default, the watcher polls paths it has seen change every 500 ms and other paths every 5,000 ms. Setting this variable uses the same interval for both.
+
+## METEOR_WATCH_PRIORITIZE_CHANGED
+(_development_)
+
+Controls whether the file watcher prioritizes paths that have changed at least once during the session (enabled by default). Set to `0` or `false` to give all paths priority.
 
 ## METEOR_PROFILE
 (_development_)
