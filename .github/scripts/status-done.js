@@ -10,10 +10,39 @@
  *   not cover them, so the label goes.
  */
 const DONE = 'status: done';
+const CODE_NODES = new Set(['InlineCode', 'FencedCode', 'CodeBlock']);
+const HTML_NODES = new Set(['Comment', 'CommentBlock', 'HTMLBlock']);
 
 // GitHub's closing keywords, one per issue: `Fixes #10`, `Closes: owner/repo#10`, or an issue URL.
 const CLOSING_REFERENCE =
   /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+(?:https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/|([\w.-]+\/[\w.-]+)?#)(\d+)\b/gi;
+
+function descriptionWithoutExamples(body) {
+  // Only release merges need the parser.
+  const { GFM, parser } = require('@lezer/markdown');
+  const parts = [];
+  let start = 0;
+  parser.configure(GFM).parse(body).iterate({
+    enter({ name, from, to }) {
+      if (CODE_NODES.has(name)) {
+        // Keep a boundary so a keyword and an issue number cannot match across code.
+        parts.push(body.slice(start, from), '\n');
+      } else if (HTML_NODES.has(name)) {
+        // An HTML node can contain visible text after or around a comment.
+        const html = body.slice(from, to);
+        const visible = html.replace(/<!--[\s\S]*?(?:-->|$)/g, (comment) => comment.replace(/[^\r\n]/g, ''));
+        parts.push(body.slice(start, from), visible);
+      } else {
+        return;
+      }
+
+      start = to;
+      return false;
+    },
+  });
+  parts.push(body.slice(start));
+  return parts.join('');
+}
 
 const LINKED_ISSUES = `
   query ($owner: String!, $repo: String!, $number: Int!) {
@@ -52,8 +81,7 @@ module.exports = async ({ github, context }) => {
   for (const issue of repository.pullRequest.closingIssuesReferences.nodes) {
     if (issue.repository.nameWithOwner === thisRepository) issueNumbers.add(issue.number);
   }
-  // Text hidden in an HTML comment, which the reviewer does not see, does not count.
-  const description = (pullRequest.body ?? '').replace(/<!--[\s\S]*?-->/g, '');
+  const description = descriptionWithoutExamples(pullRequest.body ?? '');
   for (const [, urlRepository, shortRepository, number] of description.matchAll(CLOSING_REFERENCE)) {
     if ((urlRepository ?? shortRepository ?? thisRepository).toLowerCase() === thisRepository.toLowerCase()) {
       issueNumbers.add(Number(number));

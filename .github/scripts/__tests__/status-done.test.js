@@ -71,6 +71,43 @@ test('marks the open issues a merged pull request closes as done', async () => {
   ]);
 });
 
+const markdownCases = [
+  ['ignores an HTML comment that continues to the end of the body', [
+    '<!-- Triage example: Fixes #3 --> Fixes #1',
+    '',
+    '<!-- Template reminder',
+    'Fixes #2',
+  ]],
+  ['keeps the reference between literal comment markers', [
+    '`<!--`',
+    '',
+    'Fixes #1',
+    '',
+    '`-->`',
+  ]],
+  ['ignores closing references in Markdown code examples', [
+    'Fixes #1',
+    '',
+    'Example: `Fixes #2`',
+    '',
+    '```text',
+    'Fixes #3',
+    '```',
+    '',
+    '    Fixes #4',
+  ]],
+];
+
+for (const [name, lines] of markdownCases) {
+  test(name, async () => {
+    const github = githubMock({ issues: { 1: issue([]), 2: issue([]), 3: issue([]), 4: issue([]) } });
+
+    await markDone({ github, context: context('closed', lines.join('\n')) });
+
+    assert.deepStrictEqual(github.calls, [['add', 1, 'status: done']]);
+  });
+}
+
 test('marks the issues linked by hand once, from this repository only', async () => {
   const github = githubMock({
     issues: { 1: issue(['status: ready']), 2: issue(['status: confirmed']), 3: issue(['status: ready']) },

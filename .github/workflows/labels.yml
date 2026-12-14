@@ -16,6 +16,8 @@ on:
       - '.github/scripts/relabel.js'
       - '.github/scripts/labels-preview.js'
       - '.github/scripts/inactive-issues.js'
+      - '.github/scripts/package.json'
+      - '.github/scripts/package-lock.json'
       - '.github/scripts/status-done.js'
       - '.github/scripts/__tests__/relabel.test.js'
       - '.github/scripts/__tests__/labels-preview.test.js'
@@ -30,6 +32,8 @@ on:
       - '.github/scripts/relabel.js'
       - '.github/scripts/labels-preview.js'
       - '.github/scripts/inactive-issues.js'
+      - '.github/scripts/package.json'
+      - '.github/scripts/package-lock.json'
       - '.github/scripts/status-done.js'
       - '.github/scripts/__tests__/relabel.test.js'
       - '.github/scripts/__tests__/labels-preview.test.js'
@@ -79,6 +83,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24.x
+
+      - name: Install label script dependencies
+        working-directory: ${{ env.LABEL_SOURCE }}
+        run: npm ci --prefix .github/scripts --ignore-scripts
 
       - name: Test the label scripts
         timeout-minutes: 5
