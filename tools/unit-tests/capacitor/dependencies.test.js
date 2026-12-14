@@ -172,6 +172,42 @@ describe('Capacitor host dependencies', () => {
     expect(detectMissingOrOutdatedDeps(dependency, { cwd: nestedApp })[0].status).toBe('ok');
   });
 
+  test('only Capacitor runs require the native Rspack preview', async () => {
+    const { ensureRspackInstalled } = require('../../../packages/rspack/lib/dependencies');
+    const context = global.Package.meteor.global;
+    context.packageVersionMap = { capacitor: '0.1.0-alpha.0', rspack: '1.4.0' };
+    context.currentCommand.options.args = ['android'];
+    writeManifest({ devDependencies: { '@meteorjs/rspack': '^3.0.0' } });
+    installFixture('@meteorjs/rspack', '3.0.0');
+    await expect(ensureRspackInstalled()).rejects.toThrow(/@meteorjs\/rspack.*3\.1\.0-beta\.0/);
+
+    // Neither browser runs nor Cordova need the preview.
+    context.currentCommand.options.args = [];
+    await ensureRspackInstalled();
+    context.currentCommand.options.args = ['android'];
+    delete context.packageVersionMap.capacitor;
+    await ensureRspackInstalled();
+  });
+
+  test.each(['file:../companion.tgz', '^3.0.0'])(
+    'accepts a hoisted checkout preview installed over %s without replacing it', async spec => {
+      const { ensureRspackInstalled } = require('../../../packages/rspack/lib/dependencies');
+      const { version } = require('../../../npm-packages/meteor-rspack/package.json');
+      const context = global.Package.meteor.global;
+      context.packageVersionMap = { capacitor: '0.1.0-alpha.0', rspack: '1.4.0' };
+      context.currentCommand.options.args = ['ios'];
+      // The examples use --no-save, so the declared range can still point to stable.
+      installFixture('@meteorjs/rspack', version);
+      const app = path.join(appDir, 'app');
+      fs.mkdirSync(app);
+      process.chdir(app);
+      fs.writeFileSync('package.json', JSON.stringify({ devDependencies: { '@meteorjs/rspack': spec } }));
+      await ensureRspackInstalled();
+      const requested = installNpmDependency.mock.calls.flatMap(([specs]) => specs);
+      expect(requested.some(name => name.startsWith('@meteorjs/rspack@'))).toBe(false);
+    },
+  );
+
   test.each(['^7.6.7', '^8.6.3', '>=9.0.0', '^8.0.0 || ^9.0.0', '^10.0.0'])(
     'rejects unsupported declarations (%s) before installing missing dependencies', async version => {
       writeManifest({ dependencies: { '@capacitor/core': version } });

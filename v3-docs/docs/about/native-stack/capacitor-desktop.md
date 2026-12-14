@@ -35,7 +35,7 @@ meteor npm install --no-save "$packs"/*.tgz
 
 Keep temporary `file:` paths out of shared manifests and lockfiles. Repeat the `--no-save` install after a clean npm install.
 
-For this preview, the checkout builds are `@meteorjs/capacitor@0.2.0-alpha.3` and `@meteorjs/rspack@3.0.1`. The earlier mobile companion doesn't include Electron.
+For this preview, use the Electron checkout builds of `@meteorjs/capacitor@0.2.0-alpha.3` and `@meteorjs/rspack@3.1.0-beta.0`. The earlier mobile companion doesn't include Electron.
 
 ## Run a desktop window
 
