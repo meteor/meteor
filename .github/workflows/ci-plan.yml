@@ -52,7 +52,6 @@ jobs:
             args+=(--label "$label")
           done < <(jq -r '.[]' <<< "$LABELS")
 
-          # The files API stops at 3000 files, so the list may be incomplete.
           if [ "$CHANGED_FILES" -ge 3000 ]; then
             echo "The pull request changes $CHANGED_FILES files and the files API returns at most 3000, so this plan is a full run." >> "$GITHUB_STEP_SUMMARY"
             args+=(--label ci:full)

@@ -175,28 +175,24 @@ function loadPackageGraph(repoRoot) {
     return info ? [...info.uses, ...info.pluginUses] : [];
   };
 
-  // Harness packages are recorded but their edges are not followed: tinytest
-  // uses ddp and mongo, so following them would make every package depend on
-  // both. A harness-level break fails every test package, so any one catches it.
-  function closure(seeds, followHarness) {
+  function closure(seeds, stopAt) {
     const seen = new Set();
     const stack = [...seeds];
     while (stack.length > 0) {
       const name = stack.pop();
       if (seen.has(name)) continue;
       seen.add(name);
-      if (!followHarness && HARNESS_PACKAGES.has(name)) continue;
-      stack.push(...runtimeEdges(name));
+      if (!stopAt.has(name)) stack.push(...runtimeEdges(name));
     }
     return seen;
   }
 
   const testClosures = new Map();
-  function testClosure(info) {
+  function testClosureStoppingAtHarness(info) {
     if (!testClosures.has(info.name)) {
       testClosures.set(
         info.name,
-        closure([...info.uses, ...info.pluginUses, ...info.testUses], false),
+        closure([...info.uses, ...info.pluginUses, ...info.testUses], HARNESS_PACKAGES),
       );
     }
     return testClosures.get(info.name);
@@ -219,7 +215,7 @@ function loadPackageGraph(repoRoot) {
       const affected = [];
       for (const info of packages.values()) {
         if (!info.hasTests) continue;
-        if (changedSet.has(info.name) || [...testClosure(info)].some((name) => changedSet.has(name))) {
+        if (changedSet.has(info.name) || [...testClosureStoppingAtHarness(info)].some((name) => changedSet.has(name))) {
           affected.push(info.name);
         }
       }
@@ -227,7 +223,7 @@ function loadPackageGraph(repoRoot) {
     },
 
     runtimeClosure(names) {
-      return closure(names, true);
+      return closure(names, new Set());
     },
   };
 }

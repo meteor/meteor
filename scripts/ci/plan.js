@@ -10,7 +10,6 @@ const { loadPackageGraph, HARNESS_PACKAGES } = require('./package-graph');
 /** @typedef {{ files: string[], baseRef: string, headRef: string, labels: string[] }} Change */
 /** @typedef {{ run: boolean, reasons: string[], packages?: string[]|'all', reactivityOrders?: string[] }} SuiteDecision */
 /** @typedef {{ full: string|null, suites: Record<SuiteName, SuiteDecision>, unclassified: string[] }} Plan */
-/** @typedef {{ graph: PackageGraph, files: string[], changedPackages: string[], decisions: Partial<Record<SuiteName, SuiteDecision>> }} Context */
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 
@@ -50,9 +49,7 @@ const IGNORED_FILES = [
   '.github/labels.yml',
 ];
 
-// Owned by workflows outside the registry, which run on their own filters, or
-// by no workflow at all.
-const OTHER_WORKFLOW_FILES = [
+const FILES_OUTSIDE_SUITES = [
   '.github/workflows/*.yml',
   '.github/scripts/**',
   '.github/labeler.yml',
@@ -97,7 +94,7 @@ function globToRegExp(glob) {
   return globCache.get(glob);
 }
 
-// Same semantics as a workflow `paths:` filter: the last matching pattern wins.
+// Like a workflow `paths:` filter, the last matching pattern wins.
 function matchesFilter(patterns, file) {
   let matched = false;
   for (const pattern of patterns) {
@@ -144,48 +141,52 @@ function cliPackageKinds(graph) {
   return kinds;
 }
 
+const ALL_TEST_PACKAGES = { packages: 'all', reactivityOrders: MONGO_REACTIVITY_ORDERS };
+
+function selectTestPackages({ graph, files, changedPackages }) {
+  const infos = changedPackages.map((name) => graph.packages.get(name));
+  const everything = [
+    ...infos.filter((info) => HARNESS_PACKAGES.has(info.name))
+      .map((info) => `${info.dir} is part of the test harness`),
+    ...infos.filter((info) => info.loadError)
+      .map((info) => `${info.dir}/package.js failed to load: ${info.loadError}`),
+    ...(files.includes(TEST_PACKAGES_WORKFLOW) ? [`${TEST_PACKAGES_WORKFLOW} changed`] : []),
+  ];
+  if (everything.length > 0) {
+    return { run: true, reasons: everything, ...ALL_TEST_PACKAGES };
+  }
+
+  const selected = new Set(graph.affectedTestPackages(changedPackages));
+  const reasons = infos.map((info) => `${info.dir} changed`);
+
+  const harnessReachable = graph.runtimeClosure(HARNESS_PACKAGES);
+  if (selected.size === 0 && changedPackages.some((name) => harnessReachable.has(name))) {
+    selected.add(CANARY_TEST_PACKAGE);
+    reasons.push(`loaded by the test harness, running canary ${CANARY_TEST_PACKAGE}`);
+  } else if (selected.size === 0 && infos.length > 0) {
+    reasons.push('no test package depends on it');
+  }
+
+  const packages = [...selected].sort();
+  if (packages.length === 0) {
+    return { run: false, reasons, packages };
+  }
+  const mongoDependents = new Set(graph.affectedTestPackages(['mongo']));
+  const needsBothOrders = packages.some((name) => mongoDependents.has(name));
+  return {
+    run: true,
+    reasons,
+    packages,
+    reactivityOrders: needsBothOrders ? MONGO_REACTIVITY_ORDERS : [DEFAULT_REACTIVITY_ORDER],
+  };
+}
+
 const TEST_PACKAGES = {
   name: 'test-packages',
   ownFiles: [TEST_PACKAGES_WORKFLOW],
-  whenFull: { packages: 'all', reactivityOrders: MONGO_REACTIVITY_ORDERS },
+  whenFull: ALL_TEST_PACKAGES,
   claims: (file, { graph }) => graph.packageForFile(file) !== null,
-  select(change, { graph, files, changedPackages }) {
-    const infos = changedPackages.map((name) => graph.packages.get(name));
-    const everything = [
-      ...infos.filter((info) => HARNESS_PACKAGES.has(info.name))
-        .map((info) => `${info.dir} is part of the test harness`),
-      ...infos.filter((info) => info.loadError)
-        .map((info) => `${info.dir}/package.js failed to load: ${info.loadError}`),
-      ...(files.includes(TEST_PACKAGES_WORKFLOW) ? [`${TEST_PACKAGES_WORKFLOW} changed`] : []),
-    ];
-    if (everything.length > 0) {
-      return { run: true, reasons: everything, ...TEST_PACKAGES.whenFull };
-    }
-
-    const selected = new Set(graph.affectedTestPackages(changedPackages));
-    const reasons = infos.map((info) => `${info.dir} changed`);
-
-    const harnessReachable = graph.runtimeClosure(HARNESS_PACKAGES);
-    if (selected.size === 0 && changedPackages.some((name) => harnessReachable.has(name))) {
-      selected.add(CANARY_TEST_PACKAGE);
-      reasons.push(`loaded by the test harness, running canary ${CANARY_TEST_PACKAGE}`);
-    } else if (selected.size === 0 && infos.length > 0) {
-      reasons.push('no test package depends on it');
-    }
-
-    const packages = [...selected].sort();
-    if (packages.length === 0) {
-      return { run: false, reasons, packages };
-    }
-    const mongoDependents = new Set(graph.affectedTestPackages(['mongo']));
-    const needsBothOrders = packages.some((name) => mongoDependents.has(name));
-    return {
-      run: true,
-      reasons,
-      packages,
-      reactivityOrders: needsBothOrders ? MONGO_REACTIVITY_ORDERS : [DEFAULT_REACTIVITY_ORDER],
-    };
-  },
+  select: (change, { packageDecision }) => packageDecision,
 };
 
 const DDP_TRANSPORT_FILES = [
@@ -198,8 +199,8 @@ const TEST_DDP_TRANSPORT = {
   name: 'test-ddp-transport',
   ownFiles: DDP_TRANSPORT_FILES,
   claims: () => false,
-  select(change, { decisions }) {
-    const { packages } = decisions['test-packages'];
+  select(change, { packageDecision }) {
+    const { packages } = packageDecision;
     const selected = packages === 'all' ? DDP_TRANSPORT_PACKAGES : DDP_TRANSPORT_PACKAGES.filter((name) => (packages || []).includes(name));
     const reasons = selected.map((name) => `${name} tests are selected`);
     const own = change.files.filter((file) => matchesFilter(DDP_TRANSPORT_FILES, file));
@@ -323,7 +324,6 @@ const DOCS = {
   },
 };
 
-/** One entry per workflow. Order matters: later suites may read earlier decisions. */
 const SUITES = [
   TEST_PACKAGES,
   TEST_DDP_TRANSPORT,
@@ -358,21 +358,22 @@ function planChange(change, graph) {
   const allFiles = [...new Set(change.files.map((file) => file.trim()).filter(Boolean))];
   const files = allFiles.filter((file) => !matchesFilter(IGNORED_FILES, file));
 
-  const unclassified = files.filter((file) => !matchesFilter(OTHER_WORKFLOW_FILES, file)
+  const unclassified = files.filter((file) => !matchesFilter(FILES_OUTSIDE_SUITES, file)
     && !SUITES.some((suite) => matchesFilter(suite.ownFiles, file) || suite.claims(file, { graph })));
 
   const full = fullRunReason(change, allFiles, unclassified);
   const changedPackages = [...new Set(files.map((file) => graph.packageForFile(file)).filter(Boolean))].sort();
 
-  /** @type {Context} */
-  const context = { graph, files, changedPackages, decisions: {} };
+  const packageDecision = selectTestPackages({ graph, files, changedPackages });
+  const context = { graph, files, changedPackages, packageDecision };
+  const suites = {};
   for (const suite of SUITES) {
-    context.decisions[suite.name] = full
+    suites[suite.name] = full
       ? { run: true, reasons: [full], ...suite.whenFull }
       : suite.select({ ...change, files }, context);
   }
 
-  return { full, suites: context.decisions, unclassified };
+  return { full, suites, unclassified };
 }
 
 function renderSummary(plan) {
@@ -462,4 +463,4 @@ if (require.main === module) {
   process.exitCode = main(process.argv.slice(2));
 }
 
-module.exports = { planChange, renderSummary, SUITES, CANARY_TEST_PACKAGE };
+module.exports = { planChange, renderSummary, CANARY_TEST_PACKAGE };
