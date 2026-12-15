@@ -1,15 +1,18 @@
 name: NPM meteor-node-stubs
 
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - 'npm-packages/meteor-node-stubs/**'
+      - 'tools/static-assets/skel-bare/package.json'
       - 'tools/e2e-tests/regressions/meteor-node-stubs.test.js'
       - '.github/workflows/npm-meteor-node-stubs.yml'
   push:
     branches: [devel]
     paths:
       - 'npm-packages/meteor-node-stubs/**'
+      - 'tools/static-assets/skel-bare/package.json'
 
 permissions:
   contents: read
@@ -49,10 +52,29 @@ jobs:
         uses: ./ci-e2e/.github/actions/prepare-e2e
 
       - name: Test the checkout archive in both browser programs
+        if: github.event_name != 'workflow_dispatch'
         working-directory: ci-e2e
         env:
           METEOR_ALLOW_SUPERUSER: '1'
         run: npm run test:e2e:group -- regressions --runTestsByPath regressions/meteor-node-stubs.test.js
+
+      - name: Test the published archive in both browser programs
+        working-directory: ci-e2e
+        env:
+          METEOR_ALLOW_SUPERUSER: '1'
+          METEOR_NODE_STUBS_FROM_REGISTRY: '1'
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          # The bare skeleton's floor moves to the new version after npm publication.
+          if [ "$EVENT_NAME" != workflow_dispatch ] && ! node -e '
+            const { version } = require("./npm-packages/meteor-node-stubs/package.json");
+            const floor = require("./tools/static-assets/skel-bare/package.json").dependencies["meteor-node-stubs"];
+            process.exitCode = floor === "^" + version ? 0 : 1;
+          '; then
+            echo "The bare skeleton has not adopted the checkout version yet. Run this workflow manually after publication."
+            exit 0
+          fi
+          npm run test:e2e:group -- regressions --runTestsByPath regressions/meteor-node-stubs.test.js
 
       - name: Remove E2E checkout
         if: always()

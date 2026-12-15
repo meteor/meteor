@@ -34,7 +34,7 @@ is available; those runs do not execute `afterRunBuiltApp` assertions.
 
 | What is covered | Test |
 |-----------------|------|
-| The checkout’s packed `meteor-node-stubs` matches the source lockfile and supplies the URL polyfill and its bundled `qs` in both modern and legacy Meteor browser programs (#15096) | `regressions/meteor-node-stubs.test.js` |
+| The checkout archive and the corresponding published `meteor-node-stubs` tarball match the source lockfile and supply the URL polyfill and its bundled `qs` in both modern and legacy Meteor browser programs (#15096) | `regressions/meteor-node-stubs.test.js` |
 | Packed `@meteorjs/rspack` consumer uses the React skeleton dependency graph, applies both `npm audit fix` and `npm audit fix --force`, retains compatible Rspack versions and valid peers, excludes the old elliptic polyfill chain, reports zero critical vulnerabilities, and builds and executes a bundle through the Rspack CLI (#14310) | `rspack-audit.test.js` |
 | Fresh `meteor create --package` output completes both client and server Tinytests with the default browser driver and no browser errors, without adding a separate jQuery dependency (#14735) | `regressions/test-in-browser.test.js` |
 

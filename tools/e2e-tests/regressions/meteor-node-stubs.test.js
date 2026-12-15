@@ -23,7 +23,20 @@ function bundledVersions(packages, prefix = '') {
   );
 }
 
-async function installCheckout(tempDir, appDir) {
+async function packStubs(tempDir) {
+  const args = ['pack', '--ignore-scripts', '--json', '--pack-destination', tempDir];
+  if (process.env.METEOR_NODE_STUBS_FROM_REGISTRY === '1') {
+    const { version } = await fs.readJson(path.join(source, 'package.json'));
+    const spec = `meteor-node-stubs@${version}`;
+    const registry = ['--registry=https://registry.npmjs.org/', '--prefer-online'];
+    const { stdout: integrity } = await execa('npm', ['view', spec, 'dist.integrity', ...registry]);
+    const { stdout } = await execa('npm', [...args, spec, ...registry]);
+    const [archive] = JSON.parse(stdout);
+    expect(archive.integrity).toBe(integrity);
+    console.log(`Downloaded ${spec} from the public npm registry`);
+    return archive;
+  }
+
   // Never reuse a developer's installed dependencies or generated entry points.
   const cwd = path.join(tempDir, 'package');
   await fs.copy(source, cwd, {
@@ -31,10 +44,13 @@ async function installCheckout(tempDir, appDir) {
   });
   await execa('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd });
   await execa('npm', ['run', 'prepare'], { cwd });
-  const { stdout } = await execa('npm', [
-    'pack', '--ignore-scripts', '--json', '--pack-destination', tempDir,
-  ], { cwd });
+  const { stdout } = await execa('npm', args, { cwd });
   const [archive] = JSON.parse(stdout);
+  return archive;
+}
+
+async function installStubs(tempDir, appDir) {
+  const archive = await packStubs(tempDir);
   const map = await fs.readJson(path.join(source, 'map.json'));
   expect(archive.files.map(file => file.path)).toEqual(
     expect.arrayContaining(Object.keys(map).map(id => `deps/${id}.js`))
@@ -66,7 +82,7 @@ describe('Regressions / meteor-node-stubs /', () => {
     await fs.copy(path.join(__dirname, '../apps/source-maps'), appDir, {
       filter: file => !['node_modules', 'local', 'package-lock.json'].includes(path.basename(file)),
     });
-    await installCheckout(tempDir, appDir);
+    await installStubs(tempDir, appDir);
 
     // Follow the browser's actual URL import. An app-level qs can have a different version.
     // url.format does not enable allowEmptyArrays. Exercise that option separately (#15096).
