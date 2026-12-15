@@ -7,10 +7,10 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
-const { loadPackageGraph } = require('./package-graph');
-const { planChange, renderSummary, CANARY_TEST_PACKAGE } = require('./plan');
+const { loadPackageGraph } = require('../package-graph');
+const { planChange, renderSummary, CANARY_TEST_PACKAGE } = require('../plan');
 
-const REPO_ROOT = path.resolve(__dirname, '..', '..');
+const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
 const BOTH_ORDERS = ['changeStreams,polling', 'oplog,polling'];
 const ALL_SUITES = [
   'test-packages',
@@ -42,10 +42,13 @@ function makeRepo(packages) {
   return root;
 }
 
-function packageJs(name, { uses = [], tests = [] } = {}) {
+function packageJs(name, { uses = [], weakUses = [], tests = [] } = {}) {
   return `
     Package.describe({ name: '${name}', version: '1.0.0' });
-    Package.onUse((api) => { api.use(${JSON.stringify(uses)}); });
+    Package.onUse((api) => {
+      api.use(${JSON.stringify(uses)});
+      api.use(${JSON.stringify(weakUses)}, { weak: true });
+    });
     ${tests.length > 0 ? `Package.onTest((api) => { api.use(${JSON.stringify(tests)}); });` : ''}
   `;
 }
@@ -182,7 +185,27 @@ test('e2e and unit suites follow their workflow path filters', () => {
   assert.equal(plan(['packages/accounts-base/accounts_common.js']).suites['e2e-accounts'].run, true);
   assert.equal(plan(['packages/facebook-oauth/facebook_server.js']).suites['e2e-accounts'].run, true);
   assert.equal(plan(['packages/mongo/mongo_driver.js']).suites['e2e-accounts'].run, false);
-  assert.equal(plan(['scripts/ci/plan.js']).suites['unit-tests'].run, true);
+});
+
+test('changes to the planner plan a full run', () => {
+  for (const file of ['scripts/ci/plan.js', 'scripts/ci/package-graph.js', '.github/workflows/ci-plan.yml']) {
+    assert.deepEqual(runningSuites(plan([file])), ALL_SUITES, file);
+  }
+  assert.deepEqual(runningSuites(plan(['scripts/ci/__tests__/plan.node-test.js'])), ['unit-tests']);
+});
+
+test('test packages that weakly use a changed package are reported, not planned', () => {
+  const root = makeRepo({
+    autopublish: packageJs('autopublish', { tests: ['tinytest'] }),
+    'accounts-base': packageJs('accounts-base', { weakUses: ['autopublish'], tests: ['tinytest'] }),
+    insecure: packageJs('insecure', { weakUses: ['autopublish'] }),
+  });
+  const fixture = loadPackageGraph(root);
+  const result = plan(['packages/autopublish/autopublish.js'], { graph: fixture });
+  assert.deepEqual(result.suites['test-packages'].packages, ['autopublish']);
+  assert.deepEqual(result.weakDependents, ['accounts-base']);
+  assert.match(renderSummary(result), /Weak dependents not planned.*`accounts-base`/);
+  assert.deepEqual(plan(['packages/autopublish/autopublish.js'], { graph: fixture, labels: ['ci: full'] }).weakDependents, []);
 });
 
 test('the test-packages workflow and harness packages select every package', () => {
@@ -205,7 +228,9 @@ test('a release branch merging into devel runs everything', () => {
 test('a release branch targeting another base is not a full run', () => {
   assert.equal(plan(['packages/base64/base64.js'], { base: 'release-3.7', head: 'fix' }).full, null);
   assert.equal(plan(['packages/base64/base64.js'], { base: 'devel', head: 'my-release-fix' }).full, null);
-  assert.equal(plan(['packages/base64/base64.js'], { base: 'devel', head: 'release-bump-deps' }).full, null);
+  for (const head of ['release-bump-deps', 'release-3.7-fix', 'release-3.6.3-node-26.15.0']) {
+    assert.equal(plan(['packages/base64/base64.js'], { base: 'devel', head }).full, null, head);
+  }
   assert.match(plan(['packages/base64/base64.js'], { base: 'devel', head: 'release-3.6.3' }).full, /release-3\.6\.3/);
 });
 
@@ -288,14 +313,14 @@ test('the summary shows the decision, the table and unclassified files', () => {
 
 test('the CLI reads files from stdin and prints the plan as JSON', () => {
   const result = spawnSync(process.execPath, [
-    path.join(__dirname, 'plan.js'), '--base', 'devel', '--head', 'feature', '--label', 'ci: full', '--files', '-',
+    path.join(__dirname, '..', 'plan.js'), '--base', 'devel', '--head', 'feature', '--label', 'ci: full', '--files', '-',
   ], { input: 'docs/source/index.md\n', encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   assert.match(JSON.parse(result.stdout).full, /ci: full/);
 });
 
 test('the CLI exits with a usage error when arguments are missing', () => {
-  const result = spawnSync(process.execPath, [path.join(__dirname, 'plan.js'), '--base', 'devel'], { encoding: 'utf8' });
+  const result = spawnSync(process.execPath, [path.join(__dirname, '..', 'plan.js'), '--base', 'devel'], { encoding: 'utf8' });
   assert.equal(result.status, 2);
   assert.match(result.stderr, /--head is required/);
 });

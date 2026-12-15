@@ -20,6 +20,7 @@ const PACKAGE_JS_TIMEOUT_MS = 5000;
  *   dir: string,
  *   hasTests: boolean,
  *   uses: Set<string>,
+ *   weakUses: Set<string>,
  *   testUses: Set<string>,
  *   pluginUses: Set<string>,
  *   registersPlugin: boolean,
@@ -32,6 +33,7 @@ const PACKAGE_JS_TIMEOUT_MS = 5000;
  *   packages: Map<string, PackageInfo>,
  *   packageForFile(path: string): string|null,
  *   affectedTestPackages(changed: Iterable<string>): string[],
+ *   weakDependents(changed: Iterable<string>): string[],
  *   runtimeClosure(names: Iterable<string>): Set<string>,
  * }} PackageGraph
  */
@@ -62,7 +64,7 @@ function noopProxy() {
   return new Proxy({}, { get: () => () => {} });
 }
 
-function makeApi(sink) {
+function makeApi(sink, weakSink) {
   return new Proxy({}, {
     get(_, prop) {
       if (prop === 'use') {
@@ -70,9 +72,8 @@ function makeApi(sink) {
           const options = archOrOptions && typeof archOrOptions === 'object' && !Array.isArray(archOrOptions)
             ? archOrOptions
             : maybeOptions || {};
-          if (!options.weak) {
-            packageNames(names).forEach((name) => sink.add(name));
-          }
+          const target = options.weak ? weakSink : sink;
+          if (target) packageNames(names).forEach((name) => target.add(name));
         };
       }
       if (prop === 'imply') {
@@ -90,6 +91,7 @@ function loadPackage(repoRoot, dir) {
     dir,
     hasTests: false,
     uses: new Set(),
+    weakUses: new Set(),
     testUses: new Set(),
     pluginUses: new Set(),
     registersPlugin: false,
@@ -105,7 +107,7 @@ function loadPackage(repoRoot, dir) {
       if (options && options.name) info.name = options.name;
     },
     onUse(callback) {
-      callback(makeApi(info.uses));
+      callback(makeApi(info.uses, info.weakUses));
     },
     onTest(callback) {
       info.hasTests = true;
@@ -220,6 +222,14 @@ function loadPackageGraph(repoRoot) {
         }
       }
       return affected.sort();
+    },
+
+    weakDependents(changed) {
+      const changedSet = new Set(changed);
+      return [...packages.values()]
+        .filter((info) => info.hasTests && [...info.weakUses].some((name) => changedSet.has(name)))
+        .map((info) => info.name)
+        .sort();
     },
 
     runtimeClosure(names) {

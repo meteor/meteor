@@ -9,7 +9,7 @@ const { loadPackageGraph, HARNESS_PACKAGES } = require('./package-graph');
 /** @typedef {'test-packages'|'test-ddp-transport'|'test-tools'|'windows-selftest'|'e2e-tests'|'e2e-accounts'|'unit-tests'|'docs'} SuiteName */
 /** @typedef {{ files: string[], baseRef: string, headRef: string, labels: string[] }} Change */
 /** @typedef {{ run: boolean, reasons: string[], packages?: string[]|'all', reactivityOrders?: string[] }} SuiteDecision */
-/** @typedef {{ full: string|null, suites: Record<SuiteName, SuiteDecision>, unclassified: string[] }} Plan */
+/** @typedef {{ full: string|null, suites: Record<SuiteName, SuiteDecision>, unclassified: string[], weakDependents: string[] }} Plan */
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 
@@ -17,7 +17,7 @@ const CANARY_TEST_PACKAGE = 'base64';
 const DEFAULT_REACTIVITY_ORDER = 'changeStreams,polling';
 const MONGO_REACTIVITY_ORDERS = [DEFAULT_REACTIVITY_ORDER, 'oplog,polling'];
 const FULL_RUN_LABEL = 'ci: full';
-const RELEASE_BRANCH = /^release-\d+\.\d+/;
+const RELEASE_BRANCH = /^release-\d+\.\d+(?:\.\d+)?$/;
 const CORE_TOOLING_PACKAGES = new Set([
   'meteor',
   'meteor-tool',
@@ -35,6 +35,9 @@ const FULL_RUN_FILES = [
   'scripts/build-dev-bundle-common.sh',
   'scripts/generate-dev-bundle.sh',
   'scripts/dev-bundle-*',
+  'scripts/ci/plan.js',
+  'scripts/ci/package-graph.js',
+  '.github/workflows/ci-plan.yml',
 ];
 
 const IGNORED_FILES = [
@@ -369,7 +372,10 @@ function planChange(change, graph) {
       : suite.select({ ...change, files }, context);
   }
 
-  return { full, suites, unclassified };
+  const scheduled = new Set(full || packageDecision.packages === 'all' ? graph.packages.keys() : packageDecision.packages);
+  const weakDependents = graph.weakDependents(changedPackages).filter((name) => !scheduled.has(name));
+
+  return { full, suites, unclassified, weakDependents };
 }
 
 function renderSummary(plan) {
@@ -393,6 +399,11 @@ function renderSummary(plan) {
   }
   if (reactivityOrders && reactivityOrders.length > 0) {
     lines.push('', `**Reactivity orders.** ${reactivityOrders.map((order) => `\`${order}\``).join(', ')}`);
+  }
+
+  if (plan.weakDependents.length > 0) {
+    const names = plan.weakDependents.map((name) => `\`${name}\``).join(', ');
+    lines.push('', `**Weak dependents not planned.** ${names} use a changed package weakly, so the graph skips them. Add \`${FULL_RUN_LABEL}\` if the change can affect them.`);
   }
 
   if (plan.unclassified.length > 0) {

@@ -97,7 +97,7 @@ Set by the Meteor Software team, since it reflects their planning.
 
 ### `ci:` how much CI runs
 
-- `ci: full`: plans every CI suite on a pull request, with all test packages and both reactivity orders, instead of only what the changes affect ([CI Plan](.github/workflows/ci-plan.yml)). Add it when a change can break code the package graph does not see, such as a weak dependency or an environment variable another package reads. Adding or removing it plans again without a push. A pull request from a `release-*` branch into `devel` plans a full run without it.
+- `ci: full`: plans every CI suite on a pull request, with all test packages and both reactivity orders, instead of only what the changes affect ([CI Plan](.github/workflows/ci-plan.yml)). Add it when a change can break code the package graph does not see, such as a weak dependency or an environment variable another package reads. Adding or removing it plans again without a push. A pull request from a `release-X.Y` or `release-X.Y.Z` branch into `devel` plans a full run without it. Other `release-*` branches, such as `release-bump-deps`, need the label.
 
 ### Standalone labels
 

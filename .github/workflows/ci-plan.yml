@@ -6,7 +6,6 @@ on:
 
 permissions:
   contents: read
-  pull-requests: read
 
 # Other label changes get their own group, so they cannot cancel a plan in progress.
 concurrency:
@@ -22,6 +21,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Set up Node.js
@@ -30,23 +30,16 @@ jobs:
           node-version: 22.x
 
       - name: Test the planner
-        run: node --test scripts/ci/plan.test.js
+        run: node --test scripts/ci/__tests__/plan.node-test.js
 
-      - name: Fetch changed files
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          set -euo pipefail
-          gh api --paginate "repos/$REPO/pulls/$PR/files" \
-            --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/changed-files.txt"
+      # HEAD is the merge commit CI tests, so its first parent is the base it merges into.
+      - name: List changed files
+        run: git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed-files.txt"
 
       - name: Plan
         env:
           BASE_REF: ${{ github.base_ref }}
           HEAD_REF: ${{ github.head_ref }}
-          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: |
           set -euo pipefail
@@ -54,11 +47,6 @@ jobs:
           while IFS= read -r label; do
             args+=(--label "$label")
           done < <(jq -r '.[]' <<< "$LABELS")
-
-          if [ "$CHANGED_FILES" -ge 3000 ]; then
-            echo "The pull request changes $CHANGED_FILES files and the files API returns at most 3000, so this plan is a full run." >> "$GITHUB_STEP_SUMMARY"
-            args+=(--label 'ci: full')
-          fi
 
           node scripts/ci/plan.js "${args[@]}" > "$RUNNER_TEMP/plan.json"
           node scripts/ci/plan.js "${args[@]}" --summary >> "$GITHUB_STEP_SUMMARY"
