@@ -73,6 +73,14 @@ export default {
       "url": "https://release-3-4-3.docs-online.meteor.com/"
     },
     {
+      "version": "v3.4.4",
+      "url": "https://release-3-4-4.docs-online.meteor.com/"
+    },
+    {
+      "version": "v3.4.5",
+      "url": "https://release-3-4-5.docs-online.meteor.com/"
+    },
+    {
       "version": "v3.5.0",
       "url": "https://release-3-5-0.docs-online.meteor.com/"
     },
@@ -90,9 +98,29 @@ export default {
     },
     {
       "version": "v3.5.4",
-      "url": "https://release-3-5-4.docs-online.meteor.com/",
+      "url": "https://release-3-5-4.docs-online.meteor.com/"
+    },
+    {
+      "version": "v3.5.5",
+      "url": "https://release-3-5-5.docs-online.meteor.com/"
+    },
+    {
+      "version": "v3.5.6",
+      "url": "https://release-3-5-6.docs-online.meteor.com/"
+    },
+    {
+      "version": "v3.6.0",
+      "url": "https://release-3-6-0.docs-online.meteor.com/"
+    },
+    {
+      "version": "v3.6.1",
+      "url": "https://release-3-6-1.docs-online.meteor.com/"
+    },
+    {
+      "version": "v3.6.2",
+      "url": "https://release-3-6-2.docs-online.meteor.com/",
       "isCurrent": true
     }
   ],
-  "currentVersion": "v3.5.4"
+  "currentVersion": "v3.6.2"
 }
