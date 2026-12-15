@@ -3021,14 +3021,13 @@ Tinytest.addAsync(
   async test => {
     const mongo = defaultMongo();
     const admin = mongo.db.admin;
-    const supported = mongo._supportsChangeStreams;
     const reasons = mongo._changeStreamServerReasons;
     try {
       for (const [version, expected] of [
         ['6.0.8', false], ['6.0.9', true], ['6.0.10', true],
         ['7.0.0', true], ['8.0.0', true], ['unknown', false],
       ]) {
-        mongo._supportsChangeStreams = undefined;
+        mongo._changeStreamServerReasons = undefined;
         mongo.db.admin = function () {
           const result = admin.call(this);
           result.serverInfo = async () => ({ version });
@@ -3044,7 +3043,6 @@ Tinytest.addAsync(
       }
     } finally {
       mongo.db.admin = admin;
-      mongo._supportsChangeStreams = supported;
       mongo._changeStreamServerReasons = reasons;
     }
   }

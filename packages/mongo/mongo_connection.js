@@ -1048,7 +1048,9 @@ MongoConnection.prototype._observeChanges = async function (
           let localMatcher;
           const reasons = [];
 
-          if (this._supportsChangeStreams === undefined) {
+          if (this._changeStreamServerReasons) {
+            reasons.push(...this._changeStreamServerReasons);
+          } else {
             // Concurrent first observers share one check, so the reasons are logged once.
             this._changeStreamSupportCheck ??= (async () => {
               const serverReasons = [];
@@ -1086,26 +1088,19 @@ MongoConnection.prototype._observeChanges = async function (
                     serverReasons.push('Change Streams require ping replies to include operationTime');
                   }
                 }
+                // Not reached when a check throws, so the next observer retries after a temporary error.
+                this._changeStreamServerReasons = serverReasons;
               } catch (error) {
                 Meteor._debug("Error checking Change Stream support:", error);
                 serverReasons.push(`Error checking Change Stream support: ${error.message}`);
               }
 
-              this._changeStreamServerReasons = serverReasons;
-              this._supportsChangeStreams = serverReasons.length === 0;
               if (serverReasons.length) {
                 Meteor._debug(`Change Streams unavailable, using the next reactivity driver: ${serverReasons.join('; ')}`);
               }
+              return serverReasons;
             })().finally(() => { this._changeStreamSupportCheck = null; });
-            await this._changeStreamSupportCheck;
-          }
-
-          if (!this._supportsChangeStreams) {
-            if (this._changeStreamServerReasons?.length) {
-              reasons.push(...this._changeStreamServerReasons);
-            } else {
-              reasons.push('Change Streams not supported by MongoDB deployment');
-            }
+            reasons.push(...await this._changeStreamSupportCheck);
           }
 
           if (ordered) {
