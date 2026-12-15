@@ -16,7 +16,7 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const CANARY_TEST_PACKAGE = 'base64';
 const DEFAULT_REACTIVITY_ORDER = 'changeStreams,polling';
 const MONGO_REACTIVITY_ORDERS = [DEFAULT_REACTIVITY_ORDER, 'oplog,polling'];
-const FULL_RUN_LABEL = 'ci:full';
+const FULL_RUN_LABEL = 'ci: full';
 const CORE_TOOLING_PACKAGES = new Set([
   'meteor',
   'meteor-tool',

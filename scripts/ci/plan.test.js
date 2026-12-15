@@ -207,9 +207,9 @@ test('a release branch targeting another base is not a full run', () => {
   assert.equal(plan(['packages/base64/base64.js'], { base: 'devel', head: 'my-release-fix' }).full, null);
 });
 
-test('the ci:full label runs everything', () => {
-  const result = plan(['packages/base64/base64.js'], { labels: ['bug', 'ci:full'] });
-  assert.match(result.full, /ci:full/);
+test('the ci: full label runs everything', () => {
+  const result = plan(['packages/base64/base64.js'], { labels: ['bug', 'ci: full'] });
+  assert.match(result.full, /ci: full/);
   assert.deepEqual(runningSuites(result), ALL_SUITES);
 });
 
@@ -286,10 +286,10 @@ test('the summary shows the decision, the table and unclassified files', () => {
 
 test('the CLI reads files from stdin and prints the plan as JSON', () => {
   const result = spawnSync(process.execPath, [
-    path.join(__dirname, 'plan.js'), '--base', 'devel', '--head', 'feature', '--label', 'ci:full', '--files', '-',
+    path.join(__dirname, 'plan.js'), '--base', 'devel', '--head', 'feature', '--label', 'ci: full', '--files', '-',
   ], { input: 'docs/source/index.md\n', encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
-  assert.match(JSON.parse(result.stdout).full, /ci:full/);
+  assert.match(JSON.parse(result.stdout).full, /ci: full/);
 });
 
 test('the CLI exits with a usage error when arguments are missing', () => {
