@@ -172,7 +172,12 @@ test('windows runs only on full plans and changes to its own workflow', () => {
 });
 
 test('e2e and unit suites follow their workflow path filters', () => {
-  assert.equal(plan(['tools/e2e-tests/accounts.test.js']).suites['e2e-tests'].run, true);
+  for (const file of ['tools/e2e-tests/accounts.test.js', 'tools/e2e-tests/apps/accounts/server/main.js']) {
+    assert.equal(plan([file]).suites['e2e-tests'].run, false, file);
+    assert.equal(plan([file]).suites['e2e-accounts'].run, true, file);
+  }
+  assert.equal(plan(['tools/e2e-tests/helpers.js']).suites['e2e-tests'].run, true);
+  assert.equal(plan(['tools/e2e-tests/helpers.js']).suites['e2e-accounts'].run, true);
   assert.equal(plan(['tools/static-assets/skel-react/package.json']).suites['e2e-tests'].run, true);
   assert.equal(plan(['packages/accounts-base/accounts_common.js']).suites['e2e-accounts'].run, true);
   assert.equal(plan(['packages/facebook-oauth/facebook_server.js']).suites['e2e-accounts'].run, true);
