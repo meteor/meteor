@@ -179,7 +179,9 @@ async function withDownloadServer(listener, run) {
   }
 }
 
-async function checkInterruptedDownload({ honorRange, maxAttempts, expectedRanges }) {
+async function checkInterruptedDownload({
+  honorRange = true, interrupted503At, maxAttempts, expectedRanges,
+}) {
   const payload = Buffer.from('meteor package contents');
   const ranges = [];
   const partialLengths = [6, 3];
@@ -188,6 +190,12 @@ async function checkInterruptedDownload({ honorRange, maxAttempts, expectedRange
   await withDownloadServer((request, response) => {
     const range = request.headers.range;
     ranges.push(range);
+    if (ranges.length === interrupted503At) {
+      interruptedResponse = response;
+      response.writeHead(503, { 'Content-Length': 22 });
+      response.write('Busy');
+      return;
+    }
     const start = honorRange && range ? Number(/^bytes=(\d+)-$/.exec(range)[1]) : 0;
     response.writeHead(start ? 206 : 200, {
       'Content-Length': payload.length - start,
@@ -231,6 +239,36 @@ selftest.define("resume downloads - server ignores Range", () => checkInterrupte
   maxAttempts: 1,
   expectedRanges: [undefined, 'bytes=6-', 'bytes=3-'],
 }));
+
+selftest.define("resume downloads - interrupted 503 on first request", () => checkInterruptedDownload({
+  interrupted503At: 1,
+  maxAttempts: 1,
+  expectedRanges: [undefined, undefined, 'bytes=3-'],
+}));
+
+selftest.define("resume downloads - interrupted 503 on retry", () => checkInterruptedDownload({
+  interrupted503At: 2,
+  maxAttempts: 1,
+  expectedRanges: [undefined, 'bytes=6-', 'bytes=6-'],
+}));
+
+selftest.define("resume downloads - reject the wrong range", async function () {
+  await withDownloadServer((request, response) => {
+    response.writeHead(206, { 'Content-Range': 'bytes 6-9/10' });
+    response.end('tail');
+  }, async url => {
+    await assert.rejects(httpHelpers.getUrlWithResuming({ url }), /Content-Range/);
+  });
+});
+
+selftest.define("resume downloads - report a complete HTTP error", async function () {
+  await withDownloadServer((request, response) => {
+    response.writeHead(503);
+    response.end('Busy');
+  }, async url => {
+    await assert.rejects(httpHelpers.getUrlWithResuming({ url }), /server returned \[503\]/);
+  });
+});
 
 selftest.define("resume downloads - exhausted retries", async function () {
   let requests = 0;

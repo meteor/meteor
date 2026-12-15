@@ -451,24 +451,37 @@ Object.assign(exports, {
     const outputStream = new ConcatStream();
 
     async function attempt(triesRemaining = maxAttempts, startAt = 0) {
-      const requestOptions = { outputStream, ...options };
+      const requestOptions = { ...options };
       if (startAt > 0) {
         requestOptions.headers = {
           ...options.headers,
           Range: `bytes=${startAt}-`
         };
-        const { onRequest } = options;
-        requestOptions.onRequest = req => {
-          req.once('response', response => {
-            // A server can ignore Range and send the whole file. Drop the
-            // previous prefix before any bytes of that response are piped.
-            if (response.statusCode === 200) {
-              outputStream.reset();
-            }
-          });
-          if (_.isFunction(onRequest)) onRequest(req);
-        };
       }
+
+      // Only package bytes can advance the resume offset. An error response
+      // can itself be interrupted before the request promise settles.
+      let responseError;
+      requestOptions.onRequest = req => {
+        req.once('response', response => {
+          const { statusCode, headers } = response;
+          if (statusCode === 200) {
+            // The server may have ignored Range and sent the whole file.
+            outputStream.reset();
+          } else if (statusCode === 206) {
+            const range = /^bytes (\d+)-/i.exec(headers['content-range']);
+            if (!range || Number(range[1]) !== startAt) {
+              responseError = new Error(`Expected Content-Range starting at byte ${startAt}`);
+              return;
+            }
+          } else {
+            responseError = new Error(`Could not get ${response.request.href}; server returned [${statusCode}]`);
+            return;
+          }
+          req.pipe(outputStream);
+        });
+        if (_.isFunction(options.onRequest)) options.onRequest(req);
+      };
 
       if (masterProgress &&
           masterProgress.addChildTask) {
@@ -478,8 +491,7 @@ Object.assign(exports, {
       }
 
       try {
-        return await httpHelpers.request(requestOptions);
-
+        await httpHelpers.request(requestOptions);
       } catch (e) {
         const size = outputStream.size;
         const madeProgress = size > startAt;
@@ -499,14 +511,12 @@ Object.assign(exports, {
         Console.debug(`Request failed ${maxAttempts} times: failing`);
         return Promise.reject(new files.OfflineError(e));
       }
+
+      // Completed HTTP errors are not transport failures.
+      if (responseError) throw responseError;
     }
 
-    const result = await attempt();
-    const response = result.response;
-    if (response.statusCode >= 400 && response.statusCode < 600) {
-      const href = response.request.href;
-      throw Error(`Could not get ${href}; server returned [${response.statusCode}]`);
-    }
+    await attempt();
 
     // Really end the stream if we got this far.
     outputStream.end(true);
