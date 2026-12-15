@@ -162,6 +162,7 @@ function loadPackageGraph(repoRoot) {
     if (packages.has(info.name)) {
       throw new Error(`duplicate package name ${info.name} in ${packages.get(info.name).dir} and ${dir}`);
     }
+    if (info.name !== 'meteor') info.uses.add('meteor');
     packages.set(info.name, info);
     dirToName.set(dir, info.name);
   }
