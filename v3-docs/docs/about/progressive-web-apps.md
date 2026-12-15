@@ -165,7 +165,7 @@ Open the `https://` URL the tunnel prints on the phone, then use the browser's i
 The development worker sends navigations to the network and never caches the page (see [Development and production](#development-and-production)), so test the offline shell on a production build:
 
 1. Run `meteor run --production`, which registers `/sw.js` instead of `/sw.js?dev=1`.
-2. Open the app and wait until **Application → Service workers** shows the worker as activated.
+2. Open the app and wait until **Application → Service workers** shows `/sw.js` (not `/sw.js?dev=1`) as activated.
 3. Reload the page while the server runs. The first load happened before the worker was installed, so only this reload stores the page and its bundle in the cache.
 4. Stop the Meteor server and reload: the page comes out of the worker's cache.
 
