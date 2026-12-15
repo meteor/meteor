@@ -1,0 +1,69 @@
+name: CI Plan
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+
+      - name: Test the planner
+        run: node --test scripts/ci/plan.test.js
+
+      - name: Fetch changed files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$REPO/pulls/$PR/files" \
+            --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/changed-files.txt"
+
+      - name: Plan
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          set -euo pipefail
+          args=(--base "$BASE_REF" --head "$HEAD_REF" --files "$RUNNER_TEMP/changed-files.txt")
+          while IFS= read -r label; do
+            args+=(--label "$label")
+          done < <(jq -r '.[]' <<< "$LABELS")
+
+          # The files API stops at 3000 files, so the list may be incomplete.
+          if [ "$CHANGED_FILES" -ge 3000 ]; then
+            echo "The pull request changes $CHANGED_FILES files and the files API returns at most 3000, so this plan is a full run." >> "$GITHUB_STEP_SUMMARY"
+            args+=(--label ci:full)
+          fi
+
+          node scripts/ci/plan.js "${args[@]}" > "$RUNNER_TEMP/plan.json"
+          node scripts/ci/plan.js "${args[@]}" --summary >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload plan
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-plan
+          path: ${{ runner.temp }}/plan.json
+          if-no-files-found: error
