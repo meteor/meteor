@@ -1,6 +1,6 @@
 Package.describe({
   name: "dynamic-import",
-  version: '0.8.1',
+  version: '0.8.2',
   summary: "Runtime support for Meteor 1.5 dynamic import(...) syntax",
   documentation: "README.md"
 });
@@ -18,4 +18,11 @@ Package.onUse(function (api) {
 
   api.mainModule("client.js", "client");
   api.mainModule("server.js", "server");
+});
+
+Package.onTest(function (api) {
+  api.use(["tinytest", "modules", "dynamic-import"], "server");
+  // The test boots the middleware with separate server and browser module roots.
+  api.addAssets(["server.js", "common.js", "request-limits.js"], "server");
+  api.mainModule("tests/access-key-routing-tests.js", "server");
 });
