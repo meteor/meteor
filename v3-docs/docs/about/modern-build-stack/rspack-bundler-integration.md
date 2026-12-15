@@ -231,7 +231,7 @@ You can use flags to control the final configuration based on the environment. T
 | `isBuild`           | boolean  | True when building the project with `meteor build`                                                                                |
 | `swcConfigOptions`  | object   | Project-level SWC config available for reusing                                                                                    |
 | `HtmlRspackPlugin`  | function | Custom HtmlRspackPlugin function for extending the config                                                                         |
-| `compileWithMeteor` | function | Forces given npm deps ([Condition](https://rspack.rs/config/module#condition)[]) to be compiled by Meteor                         |
+| `compileWithMeteor` | function | Adds dependencies to Rspack’s [`externals`](https://rspack.rs/config/externals) so the runtime loads them                         |
 | `compileWithRspack` | function | Forces given npm deps ([Condition](https://rspack.rs/config/module#condition)[]) to be compiled by Rspack                         |
 | `configureNativeAddonExternalization` | function | Configures automatic server-side native addon externalization and its package-specific overrides                    |
 | `setCache`          | function | Enables or disables cache. Accepts true (persistent, default), false, or 'memory'                                                 |
@@ -879,9 +879,11 @@ module.exports = defineConfig(Meteor => ({
 
 ### Delegating Dependencies to Meteor
 
-**Meteor.compileWithMeteor(deps: [Condition](https://rspack.rs/config/module#condition)[])**
+**Meteor.compileWithMeteor(deps)**
 
-This helper marks specific npm dependencies as externals, meaning they are skipped by Rspack and instead handled by Meteor/Node at runtime. Meteor externalizes `bcrypt` by default. To detect other installed packages with native binaries or common native runtime loaders, opt in below. You can also configure individual packages with `compileWithMeteor`.
+This helper adds the listed dependencies to Rspack’s [`externals`](https://rspack.rs/config/externals) configuration. Rspack leaves those dependencies out of the bundle. On the Meteor server, Node loads them at runtime using `require()`.
+
+Meteor externalizes `bcrypt` by default. Use `compileWithMeteor` to externalize additional packages by name, or opt in below to detect installed packages with native binaries or common native runtime loaders.
 
 Use this when a dependency:
 
