@@ -7,13 +7,19 @@ import type { Mongo } from "meteor/mongo";
 expectTypeOf(ModuleOffline).toEqualTypeOf<typeof Offline>();
 
 expectTypeOf<Offline.StartOptions>().toEqualTypeOf<{
-  collections?: Mongo.Collection<any>[];
-  methods?: string[];
-  subscriptions?: string[];
+  collections?: readonly Mongo.Collection<any>[];
+  methods?: readonly string[];
+  subscriptions?: readonly string[];
   readyTimeout?: number;
 }>();
 expectTypeOf(Offline.start).parameters.toEqualTypeOf<[options?: Offline.StartOptions]>();
 expectTypeOf(Offline.start).returns.toEqualTypeOf<Promise<void>>();
+
+// Readonly / `as const` tuples are accepted by Offline.start().
+const readonlyMethods = ["links.insert"] as const;
+const readonlySubs = ["links"] as const;
+const readonlyOptions: Offline.StartOptions = { methods: readonlyMethods, subscriptions: readonlySubs };
+expectTypeOf(readonlyOptions).toMatchTypeOf<Offline.StartOptions>();
 
 expectTypeOf<Offline.EventType>().toEqualTypeOf<
   "method.queued" | "method.done" | "method.failed" | "method.dropped" | "ready"
@@ -32,6 +38,17 @@ expectTypeOf<Offline.Event<"ready">>().toEqualTypeOf<{
   documents: number;
 } & { type: "ready" }>();
 
+// Default Offline.Event narrows as a discriminated union on `type`.
+function narrowEvent(event: Offline.Event) {
+  if (event.type === "ready") {
+    expectTypeOf(event.userId).toEqualTypeOf<string | null>();
+    expectTypeOf(event.documents).toEqualTypeOf<number>();
+  } else if (event.type === "method.failed") {
+    expectTypeOf(event.error).toEqualTypeOf<Offline.CallError>();
+  }
+}
+expectTypeOf(narrowEvent).toBeFunction();
+
 expectTypeOf(Offline.on).toBeFunction();
 expectTypeOf(Offline.on).returns.toEqualTypeOf<Offline.Registration>();
 const registration = Offline.on("method.failed", (event) => {
@@ -48,22 +65,17 @@ Offline.on("method.dropped", (event) => {
   // A dropped call is only identified by its id.
   expectTypeOf(event).not.toHaveProperty("name");
 });
-Offline.on("ready", (event) => {
+Offline.on("ready", async (event) => {
   expectTypeOf(event.userId).toEqualTypeOf<string | null>();
   expectTypeOf(event.calls).toEqualTypeOf<number>();
   expectTypeOf(event.documents).toEqualTypeOf<number>();
 });
 
-expectTypeOf(Offline.pending).returns.toEqualTypeOf<Promise<Offline.Call[]>>();
-expectTypeOf(Offline.failed).returns.toEqualTypeOf<Promise<Offline.Call[]>>();
-expectTypeOf<Offline.Call>().toEqualTypeOf<{
-  id: string;
-  name: string;
-  args: unknown[];
-  queuedAt: number;
-  status: "pending" | "failed";
-  error?: Offline.CallError;
-}>();
+expectTypeOf(Offline.pending).returns.toEqualTypeOf<Promise<Offline.PendingCall[]>>();
+expectTypeOf(Offline.failed).returns.toEqualTypeOf<Promise<Offline.FailedCall[]>>();
+expectTypeOf<Offline.PendingCall>().toMatchTypeOf<Offline.Call>();
+expectTypeOf<Offline.FailedCall>().toMatchTypeOf<Offline.Call>();
+expectTypeOf<Offline.FailedCall["error"]>().toEqualTypeOf<Offline.CallError>();
 expectTypeOf<Offline.CallError>().toEqualTypeOf<{
   error?: unknown;
   reason?: string;

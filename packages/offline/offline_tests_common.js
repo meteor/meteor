@@ -51,6 +51,7 @@ Meteor.methods({
   },
   // A sync stub, for Meteor.apply.
   'offline_test.ping'(_id) {
+    if (typeof _id !== 'string') throw new Meteor.Error('offline-test-bad-id', 'the id must be a string');
     if (Meteor.isServer) executions.set(_id, (executions.get(_id) || 0) + 1);
   },
 });

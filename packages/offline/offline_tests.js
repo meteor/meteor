@@ -35,12 +35,18 @@ const started = () => {
 };
 
 Tinytest.addAsync('offline - start loads the copy, then the connection comes back', async function (test) {
+  await test.throwsAsync(() => Offline.pending(), /Offline\.start\(\) must be called first/);
+  await test.throwsAsync(() => Offline.start({ readyTimeout: 0 }), /readyTimeout must be a positive/);
+  await test.throwsAsync(
+    () => Offline.start({ collections: [new Mongo.Collection(null)] }),
+    /named Mongo\.Collection/,
+  );
   const events = [];
   const ready = collect('ready', events);
   try {
     await started();
     await until(() => Meteor.status().connected, 'the connection after start');
-    test.isTrue(events.length <= 1, 'ready is reported at most once per start');
+    test.equal(events.length, 1, 'ready is reported once on start');
     await test.throwsAsync(() => Offline.start(), /already been called/);
   } finally {
     ready.stop();
@@ -666,21 +672,231 @@ Tinytest.addAsync('offline - a subscription the server answered is not given up 
 Tinytest.addAsync('offline - the wait starts once only the copy holds the data back', async function (test) {
   await started();
   await held();
-  // Checks every second: a check falls between the end of the slow call and
-  // the publication's answer, which comes before the wait counted from there.
-  const previous = Offline._setReadyTimeout(2000);
+  // A check falls between the end of the slow call and the publication's
+  // answer, which comes well before the wait counted from there.
+  const previous = Offline._setReadyTimeout(3000);
   const messages = counting('[offline] no answer from');
   let handle;
   Meteor.disconnect();
   try {
-    handle = Meteor.subscribe('offline_test.ready_after', 1500);
+    handle = Meteor.subscribe('offline_test.ready_after', 1000);
     await until(() => handle.ready(), 'the subscription to be ready from the copy');
     Meteor.reconnect();
     // Sent before the subscription, run first on the server: the publication
-    // starts once the call is over, 3 seconds after the socket opens.
-    await within(Meteor.callAsync('offline_test.sleep', 3000), 'the slow call');
+    // starts once the call is over, 3.5 seconds after the socket opens.
+    await within(Meteor.callAsync('offline_test.sleep', 3500), 'the slow call');
     test.equal(messages.seen.length, 0, 'the publication had not started: not given up on');
     test.isTrue(handle.ready());
+  } finally {
+    Meteor.reconnect();
+    messages.stop();
+    Offline._setReadyTimeout(previous);
+    if (handle) handle.stop();
+  }
+});
+
+Tinytest.addAsync('offline - replay skips calls already in flight in this page', async function (test) {
+  await started();
+  const _id = Random.id();
+  Meteor.disconnect();
+  try {
+    const call = Meteor.callAsync('offline_test.insert', { _id, value: 'in-flight' });
+    await until(async () => (await Offline.pending()).length === 1, 'the call to be recorded');
+    test.equal(await replay(), 0, 'already handed to Meteor: not replayed a second time');
+    Meteor.reconnect();
+    await call;
+    await until(async () => (await Offline.pending()).length === 0, 'the record to be cleared');
+  } finally {
+    Meteor.reconnect();
+  }
+  test.equal(await Meteor.callAsync('offline_test.executions', _id), 1);
+});
+
+Tinytest.addAsync('offline - queue edge cases: null options, noRetry, onResultReceived, drop in flight, sync throwStubExceptions', async function (test) {
+  await started();
+  const events = [];
+  const doneStop = collect('method.done', events);
+  try {
+    // options === null must not throw and must settle cleanly.
+    const pingId = Random.id();
+    await new Promise((resolve, reject) =>
+      Meteor.apply('offline_test.ping', [pingId], null, (error) => (error ? reject(error) : resolve())),
+    );
+    await until(async () => (await Offline.pending()).length === 0, 'null-options call to clear');
+
+    // Caller's own onResultReceived must still run.
+    let callerSawResult = false;
+    await new Promise((resolve, reject) =>
+      Meteor.apply(
+        'offline_test.ping',
+        [Random.id()],
+        {
+          onResultReceived() {
+            callerSawResult = true;
+          },
+        },
+        (error) => (error ? reject(error) : resolve()),
+      ),
+    );
+    test.isTrue(callerSawResult, 'caller onResultReceived invoked');
+
+    // noRetry calls are not persisted for reload replay.
+    Meteor.disconnect();
+    const noRetryCall = new Promise((resolve) =>
+      Meteor.apply('offline_test.ping', [Random.id()], { noRetry: true }, () => resolve()),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    test.equal((await Offline.pending()).length, 0, 'noRetry call not persisted');
+
+    // Dropping a pending call while in flight suppresses method.done when answered.
+    const droppedPing = Random.id();
+    const pendingCall = Meteor.callAsync('offline_test.ping', droppedPing);
+    await until(async () => (await Offline.pending()).length === 1, 'pending call written');
+    const [{ id: droppedId }] = await Offline.pending();
+    events.length = 0;
+    await Offline.drop(droppedId);
+    Meteor.reconnect();
+    await Promise.all([noRetryCall, pendingCall]);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    test.equal(events.filter((event) => event.id === droppedId).length, 0, 'dropped call does not emit method.done');
+
+    // Sync Meteor.apply with throwStubExceptions settles as failed (never left pending).
+    test.throws(
+      () => Meteor.apply('offline_test.ping', [42], { throwStubExceptions: true }),
+      /must be a string/,
+    );
+    await until(async () => (await Offline.failed()).length === 1, 'sync stub error recorded as failed');
+    const [failedRecord] = await Offline.failed();
+    test.equal(failedRecord.error.error, 'offline-test-bad-id');
+    test.equal((await Offline.pending()).length, 0);
+    await Offline.drop(failedRecord.id);
+  } finally {
+    Meteor.reconnect();
+    doneStop.stop();
+  }
+});
+
+Tinytest.addAsync('offline - unreadable EJSON rows are skipped instead of breaking hydrate, pending or replay', async function (test) {
+  await started();
+  const Local = new Mongo.Collection(`offline_test_corrupt_${Random.id()}`, { connection: null });
+  const badDocKey = `${Local._name}:"bad"`;
+  const goodDocKey = `${Local._name}:"good"`;
+  const badCallId = Random.id();
+  await db.put('documents', {
+    key: badDocKey,
+    collection: Local._name,
+    doc: '{"_id":"bad","x":{"$type":"OfflineRemovedType","$value":1}}',
+  });
+  await db.put('documents', {
+    key: goodDocKey,
+    collection: Local._name,
+    doc: JSON.stringify({ _id: 'good', value: 'ok' }),
+  });
+  await db.put('calls', {
+    id: badCallId,
+    name: 'offline_test.ping',
+    args: '[{"$type":"OfflineRemovedType","$value":1}]',
+    queuedAt: Date.now(),
+    status: 'pending',
+  });
+  try {
+    Meteor._suppress_log(3);
+    test.equal(await hydrate(Local), 1, 'valid document loaded despite bad neighbor');
+    test.equal(Local.findOne('good').value, 'ok');
+    const pendingList = await Offline.pending();
+    test.isTrue(pendingList.some((record) => record.id === badCallId), 'pending() still lists record so app can inspect it');
+    test.equal(await replay(), 0, 'bad call dropped during replay without throwing');
+    await until(async () => (await Offline.pending()).length === 0, 'bad call removed');
+  } finally {
+    await db.remove('documents', badDocKey);
+    await db.remove('documents', goodDocKey);
+    await db.remove('calls', badCallId);
+  }
+});
+
+Tinytest.addAsync('offline - mirror stop cancels pending batch and mismatched db writes are ignored', async function (test) {
+  await started();
+  const Local = new Mongo.Collection(`offline_test_stop_${Random.id()}`, { connection: null });
+  const handle = mirror(Local);
+  Local.insert({ _id: 'cancelled', value: 1 });
+  // Stopping synchronously in the same turn cancels the microtask batch.
+  handle.stop();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const rows = await db.allBy('documents', 'collection', Local._name);
+  test.equal(rows, [], 'stopped mirror did not flush pending writes');
+
+  const written = await db.put(
+    'documents',
+    { key: `${Local._name}:"wrong-db"`, collection: Local._name, doc: '{"_id":"wrong-db"}' },
+    'meteor-offline:someone-else',
+  );
+  test.isFalse(written, 'write scoped to another database is skipped');
+  test.equal(await db.allBy('documents', 'collection', Local._name), []);
+});
+
+Tinytest.addAsync('offline - destroy does not deadlock when another connection holds the database open', async function (test) {
+  await started();
+  const tempName = `meteor-offline:blocked-${Random.id()}`;
+  const otherConn = await new Promise((resolve, reject) => {
+    const req = indexedDB.open(tempName, 1);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  try {
+    // Without closing otherConn, deleteDatabase fires onblocked; destroy() must resolve.
+    await within(db.destroy(tempName), 'blocked destroy to resolve', 5_000);
+  } finally {
+    otherConn.close();
+  }
+});
+
+Tinytest.addAsync('offline - nested subscribe inside onReady is not ready synchronously', async function (test) {
+  await started();
+  await held();
+  const handles = [];
+  Meteor.disconnect();
+  try {
+    let innerSyncReady = null;
+    let innerHandle;
+    const outerReady = new Promise((resolve) => {
+      handles.push(
+        Meteor.subscribe('offline_test.items', 'nested-outer', {
+          onReady() {
+            innerHandle = Meteor.subscribe('offline_test.items', 'nested-inner');
+            handles.push(innerHandle);
+            innerSyncReady = innerHandle.ready();
+            resolve();
+          },
+        }),
+      );
+    });
+    await outerReady;
+    test.isFalse(innerSyncReady, 'nested subscribe inside onReady waits for its own microtask');
+    await until(() => innerHandle.ready(), 'nested subscribe to become ready in the next microtask');
+  } finally {
+    Meteor.reconnect();
+    handles.forEach((handle) => handle.stop());
+  }
+});
+
+Tinytest.addAsync('offline - giving up handles a subscription removed from _subscriptions while still revived', async function (test) {
+  await started();
+  await held();
+  const previous = Offline._setReadyTimeout(300);
+  const messages = counting('[offline] no answer from');
+  const tag = Random.id();
+  let handle;
+  Meteor.disconnect();
+  try {
+    handle = Meteor.subscribe('offline_test.never_ready', tag);
+    await until(() => handle.ready(), 'subscription ready from copy');
+    const subId = handle.subscriptionId;
+    Meteor.reconnect();
+    await until(() => Object.prototype.hasOwnProperty.call(Meteor.connection._subsBeingRevived, subId), 'sub to enter _subsBeingRevived');
+    // Simulate handle.stop() while the server has not yet sent nosub.
+    delete Meteor.connection._subscriptions[subId];
+    await until(() => !Object.prototype.hasOwnProperty.call(Meteor.connection._subsBeingRevived, subId), 'giveUp to clear stopped revived sub');
+    test.equal(messages.seen.length, 1);
   } finally {
     Meteor.reconnect();
     messages.stop();

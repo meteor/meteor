@@ -20,10 +20,13 @@ function emit(type, payload) {
 }
 
 const currentUserId = () => (typeof Meteor.userId === 'function' ? Meteor.userId() : null);
+const monotonicNow = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
+const hasOwn = Object.prototype.hasOwnProperty;
 
 let collections = [];
 let handles = [];
 let started = false;
+let listening = false;
 let listed = new Set(); // publication names
 let readyTimeout = 30_000;
 
@@ -52,7 +55,11 @@ const holdsDocuments = () => collections.some((collection) => collection.find({}
 function readyFromCopy() {
   if (!loaded) return;
   const held = holdsDocuments();
-  made.forEach((id) => {
+  // Snapshot and clear before calling user onReady callbacks so any nested
+  // Meteor.subscribe() inside onReady waits for its own microtask.
+  const ids = Array.from(made);
+  made.clear();
+  ids.forEach((id) => {
     const record = Meteor.connection._subscriptions[id];
     if (!held || !record || record.ready || isGivenUp(record)) return;
     // What the server's ready message does. The callback is the app's: its
@@ -71,7 +78,6 @@ function readyFromCopy() {
     }
     record.readyDeps.changed();
   });
-  made.clear();
 }
 
 // The status says connected as soon as the socket opens, a round trip before
@@ -105,11 +111,20 @@ Meteor.subscribe = subscribing(Meteor.subscribe);
 // sent, before the server has withdrawn them, so the anonymous copy starts
 // empty and fills from the next changes and the next start.
 async function activate(userId, { boot }) {
-  await db.use(userId);
+  // Stop previous observers before switching databases so changes arriving
+  // while the new database opens cannot write into the new user's copy.
   handles.forEach((handle) => handle.stop());
+  handles = [];
+  if (!boot && userId === null) made.clear();
+  await db.use(userId);
   let documents = 0;
   if (boot) {
     for (const collection of collections) documents += await hydrate(collection);
+  } else if (userId !== null) {
+    // Discard any stale copy left from an earlier session whose logout delete
+    // did not finish; mirror({ initial: true }) writes the current Minimongo
+    // snapshot right below.
+    await db.clearStore('documents', db.currentName());
   }
   const calls = await queue.replay();
   handles = collections.map((collection) => mirror(collection, { initial: !boot && userId !== null }));
@@ -127,8 +142,10 @@ const names = (connection, ids) => {
 
 // The server's answers: a subscription it answered is not given up on.
 function listenForAnswers(connection) {
+  if (listening) return;
+  listening = true;
   connection._stream.on('message', (raw) => {
-    if (fromCopy.size === 0 || typeof raw !== 'string' || !/"msg":"(ready|nosub)"/.test(raw)) return;
+    if (fromCopy.size === 0 || typeof raw !== 'string' || !/"msg"\s*:\s*"(ready|nosub)"/.test(raw)) return;
     let msg;
     try {
       msg = JSON.parse(raw);
@@ -155,17 +172,19 @@ function giveUp(connection, ids) {
   );
   ids.forEach((id) => {
     const record = connection._subscriptions[id];
-    record.ready = false;
-    record.readyDeps.changed();
-    givenUp.push({ name: record.name, params: record.params });
+    if (record) {
+      record.ready = false;
+      record.readyDeps.changed();
+      givenUp.push({ name: record.name, params: record.params });
+    }
     fromCopy.delete(id);
   });
   connection._stopWaitingForSubscriptions(ids).catch((error) => Meteor._debug('[offline] could not stop waiting', error));
 }
 
-// Checks every half readyTimeout while connected. The wait starts at the
-// first check that finds only subscriptions made ready from the copy holding
-// the data back: the Methods sent before them (replayed calls, the resume
+// Checks while connected until every revived / from-copy subscription is
+// settled. The wait starts once only subscriptions made ready from the copy
+// hold the data back: the Methods sent before them (replayed calls, the resume
 // login) and the other subscriptions run first on the server.
 function watchConnection(connection, copyHeld) {
   let connected = false;
@@ -175,26 +194,36 @@ function watchConnection(connection, copyHeld) {
   let copyChecked = false;
   let aloneSince = null;
   const arm = () => {
-    timer = readyTimeout === Infinity ? null : setTimeout(check, Math.min(readyTimeout / 2, 2 ** 31 - 1));
+    timer = readyTimeout === Infinity ? null : setTimeout(check, Math.max(1, Math.min(readyTimeout / 4, 2 ** 31 - 1)));
   };
 
   const check = () => {
     timer = null;
-    // A disconnection the autorun has not seen yet: nothing to give up on.
-    if (!Tracker.nonreactive(() => connection.status().connected)) return;
-    const now = Date.now();
+    // A disconnection the autorun has not seen yet: mark disconnected so a
+    // fast bounce back to connected still re-arms the watcher.
+    if (!Tracker.nonreactive(() => connection.status().connected)) {
+      connected = false;
+      return;
+    }
+    const now = monotonicNow();
+    // Retain ids still sitting in _subsBeingRevived even after handle.stop(),
+    // so a stopped sub awaiting a hanging nosub can still be given up on.
     fromCopy.forEach((id) => {
-      if (!connection._subscriptions[id]) fromCopy.delete(id);
+      if (!connection._subscriptions[id] && !hasOwn.call(connection._subsBeingRevived, id)) {
+        fromCopy.delete(id);
+      }
     });
     const waiting = Object.keys(connection._subsBeingRevived);
-    const alone =
-      waiting.length > 0 &&
-      waiting.every((id) => fromCopy.has(id)) &&
-      Object.keys(connection._methodsBlockingQuiescence).length === 0;
+    const methodsBlocking = Object.keys(connection._methodsBlockingQuiescence).length > 0;
+    const stuckRevived = waiting.length > 0 && waiting.every((id) => fromCopy.has(id)) && !methodsBlocking;
+    // Also cover a mid-session offline subscription when the server resumed the
+    // previous session (so DDP did not add it to _subsBeingRevived).
+    const stuckResumed = !connection._resetStoresOnConnect && waiting.length === 0 && fromCopy.size > 0 && !methodsBlocking;
+    const alone = stuckRevived || stuckResumed;
     aloneSince = alone ? (aloneSince ?? now) : null;
     if (alone && now - aloneSince >= readyTimeout) {
       aloneSince = null;
-      giveUp(connection, waiting);
+      giveUp(connection, stuckRevived ? waiting : Array.from(fromCopy));
     }
     if (Meteor.isDevelopment) {
       if (!copyChecked) {
@@ -212,7 +241,9 @@ function watchConnection(connection, copyHeld) {
         Meteor._debug(`[offline] still waiting for ${names(connection, stillWaiting)} after ${readyTimeout} ms`);
       }
     }
-    arm();
+    if (fromCopy.size > 0 || Object.keys(connection._subsBeingRevived).length > 0) {
+      arm();
+    }
   };
 
   Tracker.autorun(() => {
@@ -223,7 +254,7 @@ function watchConnection(connection, copyHeld) {
     timer = null;
     aloneSince = null;
     if (!connected) return;
-    connectedAt = Date.now();
+    connectedAt = monotonicNow();
     warned = false;
     arm();
   });
@@ -238,20 +269,37 @@ export const Offline = {
     if (typeof timeout !== 'number' || !(timeout > 0)) {
       throw new Error('readyTimeout must be a positive number of milliseconds, or Infinity');
     }
+    for (const collection of mirrored) {
+      if (!collection || typeof collection._name !== 'string' || collection._name.length === 0) {
+        throw new Error('collections must contain named Mongo.Collection instances');
+      }
+    }
     started = true;
-    collections = mirrored;
+    collections = Array.from(mirrored);
     listed = new Set(subscriptions);
     readyTimeout = timeout;
     queue.configure(methods, emit);
     const connection = Meteor.connection;
     listenForAnswers(connection);
-    connection.disconnect();
+    const wasOffline = Tracker.nonreactive(() => connection.status().status === 'offline');
+    if (!wasOffline) connection.disconnect();
+    const bootUserId = currentUserId();
     activating = true;
+    let booted = false;
     try {
-      await activate(currentUserId(), { boot: true });
+      await activate(bootUserId, { boot: true });
+      booted = true;
     } finally {
       activating = false;
-      if (!loaded) made.clear();
+      const copyHeld = holdsDocuments();
+      if (!booted) {
+        made.clear();
+        started = false;
+        collections = [];
+        listed = new Set();
+        queue.configure([], () => {});
+        db.close();
+      }
       // The copy is replaced by the server's documents the way a reconnection
       // replaces the previous session's: on the `connected` message, the
       // stores are reset together with the data of the subscriptions made
@@ -262,15 +310,14 @@ export const Offline = {
       // keep the documents deleted while the app was away. Nothing to replace
       // when the stores are empty; whatever they hold is replaced, even if the
       // start failed halfway.
-      const copyHeld = holdsDocuments();
       if (copyHeld) connection._resetStoresOnConnect = true;
-      connection.reconnect();
-      watchConnection(connection, copyHeld);
+      if (!wasOffline) connection.reconnect();
+      if (booted) watchConnection(connection, copyHeld);
     }
     // Another user means another copy; the previous one is deleted. Changes
     // are applied one after the other, so a quick A, logout, A again cannot
     // delete the copy being reopened.
-    let known = currentUserId();
+    let known = bootUserId;
     let switching = Promise.resolve();
     Tracker.autorun(() => {
       const userId = currentUserId();
@@ -278,8 +325,15 @@ export const Offline = {
       const previous = db.nameFor(known);
       known = userId;
       switching = switching
-        .then(() => activate(userId, { boot: false }))
-        .then(() => (db.currentName() === previous ? undefined : db.destroy(previous)))
+        .then(async () => {
+          try {
+            await activate(userId, { boot: false });
+          } finally {
+            if (db.currentName() !== previous) {
+              await db.destroy(previous).catch(db.warn);
+            }
+          }
+        })
         .catch(db.warn);
     });
   },

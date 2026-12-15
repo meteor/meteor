@@ -13,6 +13,10 @@ let allowed = new Set();
 let emit = () => {};
 let replaying = null; // id of the record being re-issued by replay()
 let lastQueuedAt = 0;
+// Record ids already handed to Meteor in this page: replay() skips them so a
+// call made while Offline.start() or a user switch is still running is not
+// issued a second time.
+const inFlight = new Set();
 
 export function configure(methods, onEvent) {
   allowed = new Set(methods);
@@ -28,7 +32,8 @@ function inSimulation() {
 
 // A re-issued call keeps its record whatever the list says now: a Method the
 // app no longer lists is still answered once, then forgotten.
-const recorded = (name) => (allowed.has(name) || replaying !== null) && !inSimulation();
+const recorded = (name, options) =>
+  (allowed.has(name) || replaying !== null) && !(options && options.noRetry) && !inSimulation();
 
 const recordedApply = (apply) =>
   function (name, args, options, callback) {
@@ -36,7 +41,8 @@ const recordedApply = (apply) =>
       callback = options;
       options = {};
     }
-    if (!recorded(name)) return apply.call(this, name, args, options, callback);
+    options = options || {};
+    if (!recorded(name, options)) return apply.call(this, name, args, options, callback);
     const record = track(name, args);
     try {
       return apply.call(this, name, args, recording(record, options), callback);
@@ -53,10 +59,11 @@ const recordedApplyAsync = (applyAsync) =>
       callback = options;
       options = {};
     }
-    if (!recorded(name)) return applyAsync.call(this, name, args, options, callback);
+    options = options || {};
+    if (!recorded(name, options)) return applyAsync.call(this, name, args, options, callback);
     const record = track(name, args);
     const promise = applyAsync.call(this, name, args, recording(record, options), callback);
-    if (options && options.throwStubExceptions) {
+    if (options.throwStubExceptions) {
       // serverPromise is a separate promise object: handling it here leaves
       // the caller's own rejection handling untouched.
       promise.serverPromise.then(null, (error) => settle(record, error));
@@ -78,9 +85,10 @@ Meteor.applyAsync = recordedApplyAsync(Meteor.applyAsync);
 // The options that settle the record on the server's answer, keeping the
 // caller's own onResultReceived if any.
 function recording(record, options = {}) {
-  const { onResultReceived } = options;
+  const safeOptions = options || {};
+  const { onResultReceived } = safeOptions;
   return {
-    ...options,
+    ...safeOptions,
     onResultReceived(error, result) {
       settle(record, error);
       if (onResultReceived) onResultReceived(error, result);
@@ -89,24 +97,46 @@ function recording(record, options = {}) {
 }
 
 function track(name, args) {
-  if (replaying) return { id: replaying, name, stored: Promise.resolve() };
+  const dbName = db.currentName();
+  if (replaying) return { id: replaying, name, dbName, stored: Promise.resolve(true) };
   const id = Random.id();
+  const normalizedArgs = args == null ? [] : Array.from(args);
   // Strictly increasing: calls made in the same millisecond replay in order.
   lastQueuedAt = Math.max(Date.now(), lastQueuedAt + 1);
-  const record = { id, name, args: EJSON.stringify(args), queuedAt: lastQueuedAt, status: 'pending' };
-  const stored = db.put('calls', record).catch(db.warn);
+  const record = { id, name, args: EJSON.stringify(normalizedArgs), queuedAt: lastQueuedAt, status: 'pending' };
+  inFlight.add(id);
+  const stored = db.put('calls', record, dbName).catch((error) => {
+    db.warn(error);
+    return false;
+  });
   emit('method.queued', { id, name });
-  return { id, name, stored };
+  return { id, name, dbName, stored };
+}
+
+function cloneStorable(value) {
+  if (value === undefined) return undefined;
+  try {
+    const cloned = EJSON.clone(value);
+    if (typeof structuredClone === 'function') structuredClone(cloned);
+    return cloned;
+  } catch {
+    // Left out: the copy must stay storable in IndexedDB.
+    return undefined;
+  }
 }
 
 function errorToJSON(error) {
-  const json = { error: error.error, reason: error.reason, message: error.message };
+  if (!error || typeof error !== 'object') {
+    return { message: String(error) };
+  }
+  const json = {
+    error: cloneStorable(error.error),
+    reason: typeof error.reason === 'string' ? error.reason : undefined,
+    message: typeof error.message === 'string' ? error.message : String(error),
+  };
   if (error.details !== undefined) {
-    try {
-      json.details = EJSON.clone(error.details);
-    } catch {
-      // Left out: the copy must stay storable.
-    }
+    const details = cloneStorable(error.details);
+    if (details !== undefined) json.details = details;
   }
   return json;
 }
@@ -114,24 +144,39 @@ function errorToJSON(error) {
 function settle(record, error) {
   if (record.settled) return;
   record.settled = true;
-  const { id, name, stored } = record;
+  const { id, name, dbName, stored } = record;
+  inFlight.delete(id);
   stored
-    .then(async () => {
+    .then(async (written) => {
+      if (!written) return;
+      const existing = await db.get('calls', id, dbName);
+      if (!existing) return; // dropped by the app or user switched in the meantime
       if (!error) {
-        await db.remove('calls', id);
-        emit('method.done', { id, name });
+        const removed = await db.remove('calls', id, dbName);
+        if (removed) emit('method.done', { id, name });
         return;
       }
-      const stored = await db.get('calls', id);
-      if (!stored) return; // dropped by the app in the meantime
-      await db.put('calls', { ...stored, status: 'failed', error: errorToJSON(error) });
-      emit('method.failed', { id, name, error });
+      const updated = await db.put('calls', { ...existing, status: 'failed', error: errorToJSON(error) }, dbName);
+      if (updated) emit('method.failed', { id, name, error });
     })
     .catch(db.warn);
 }
 
+function parseArgs(record) {
+  const parsed = EJSON.parse(record.args);
+  if (!Array.isArray(parsed)) throw new Error('recorded call args must be an array');
+  return parsed;
+}
+
 const byQueueOrder = (a, b) => a.queuedAt - b.queuedAt;
-const withArgs = (record) => ({ ...record, args: EJSON.parse(record.args) });
+const withArgs = (record) => {
+  try {
+    return { ...record, args: parseArgs(record) };
+  } catch (error) {
+    Meteor._debug(`[offline] unreadable args for recorded call ${record.name} (${record.id})`, error);
+    return { ...record, args: [] };
+  }
+};
 
 async function records(status) {
   return (await db.all('calls')).filter((record) => record.status === status).sort(byQueueOrder);
@@ -142,26 +187,49 @@ async function records(status) {
 // at a time: a call started while another stub is still running would be taken
 // for a nested stub call and never reach the server.
 export async function replay(connection = Meteor.connection) {
+  const dbName = db.currentName();
   const pendingRecords = await records('pending');
   for (const record of pendingRecords) {
+    if (typeof record.queuedAt === 'number' && record.queuedAt > lastQueuedAt) {
+      lastQueuedAt = record.queuedAt;
+    }
+  }
+  let replayed = 0;
+  for (const record of pendingRecords) {
+    if (inFlight.has(record.id)) continue;
+    let args;
+    try {
+      args = parseArgs(record);
+    } catch (error) {
+      Meteor._debug(`[offline] dropping unreadable recorded call ${record.name} (${record.id})`, error);
+      await db.remove('calls', record.id, dbName).catch(db.warn);
+      continue;
+    }
+    inFlight.add(record.id);
     replaying = record.id;
     let promise;
     try {
-      promise = connection.callAsync(record.name, ...EJSON.parse(record.args));
+      promise = connection.callAsync(record.name, ...args);
+    } catch (error) {
+      inFlight.delete(record.id);
+      Meteor._debug(`[offline] could not replay ${record.name} (${record.id})`, error);
+      continue;
     } finally {
       replaying = null;
     }
+    replayed += 1;
     // The failure, if any, is recorded and reported by settle().
     promise.catch(() => {});
     await promise.stubPromise.catch(() => {});
   }
-  return pendingRecords.length;
+  return replayed;
 }
 
 export const pending = async () => (await records('pending')).map(withArgs);
 export const failed = async () => (await records('failed')).map(withArgs);
 
 export async function drop(id) {
+  inFlight.delete(id);
   await db.remove('calls', id);
   emit('method.dropped', { id });
 }

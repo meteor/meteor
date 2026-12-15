@@ -4,19 +4,19 @@ import type { Mongo } from "meteor/mongo";
 export namespace Offline {
   interface StartOptions {
     /** Collections whose Minimongo contents are copied to the device and loaded back on the next start. */
-    collections?: Mongo.Collection<any>[];
+    collections?: readonly Mongo.Collection<any>[];
     /** Names of the Methods whose calls are recorded until the server answers. They must be idempotent. */
-    methods?: string[];
+    methods?: readonly string[];
     /**
      * Names of the publications whose subscriptions are ready from the copy while the connection is down. They must always
      * become ready: return a cursor or `[]`, or call `this.ready()`, `this.stop()` or `this.error()`.
      */
-    subscriptions?: string[];
+    subscriptions?: readonly string[];
     /** How long, in milliseconds, a subscription made ready from the copy is waited for once the connection is back. Defaults to 30000; `Infinity` waits forever. */
     readyTimeout?: number;
   }
 
-  /** The server's error as stored on the device, and the shape of the error a listener receives (a `Meteor.Error` fits). */
+  /** The error as stored on the device, and the shape of the error a listener receives (a `Meteor.Error` or `Error` fits). */
   interface CallError {
     error?: unknown;
     reason?: string;
@@ -24,17 +24,25 @@ export namespace Offline {
     details?: unknown;
   }
 
-  interface Call {
+  interface CallBase {
     id: string;
     name: string;
     /** Parsed back from the EJSON copy. */
     args: unknown[];
     /** Milliseconds since the Unix epoch, strictly increasing: calls made in the same millisecond keep their order. */
     queuedAt: number;
-    status: "pending" | "failed";
-    /** Only on failed calls. */
-    error?: CallError;
   }
+
+  interface PendingCall extends CallBase {
+    status: "pending";
+  }
+
+  interface FailedCall extends CallBase {
+    status: "failed";
+    error: CallError;
+  }
+
+  type Call = PendingCall | FailedCall;
 
   interface CallEvent {
     id: string;
@@ -46,7 +54,7 @@ export namespace Offline {
     "method.queued": CallEvent;
     /** The server answered without error; the record is gone. */
     "method.done": CallEvent;
-    /** The server rejected the call; the record is kept with its error. */
+    /** The server rejected the call (or its stub threw with `throwStubExceptions`); the record is kept with its error. */
     "method.failed": CallEvent & { error: CallError };
     /** The app dropped a recorded call. */
     "method.dropped": { id: string };
@@ -56,7 +64,7 @@ export namespace Offline {
 
   type EventType = keyof EventMap;
 
-  type Event<T extends EventType = EventType> = EventMap[T] & { type: T };
+  type Event<T extends EventType = EventType> = { [K in T]: EventMap[K] & { type: K } }[T];
 
   interface Registration {
     stop(): void;
@@ -65,13 +73,13 @@ export namespace Offline {
   /** Call once at client startup, before subscribing. Resolves once the copy is in Minimongo. */
   function start(options?: StartOptions): Promise<void>;
 
-  function on<T extends EventType>(type: T, listener: (event: Event<T>) => void): Registration;
+  function on<T extends EventType>(type: T, listener: (event: Event<T>) => unknown): Registration;
 
   /** Recorded calls the server has not answered yet, oldest first. */
-  function pending(): Promise<Call[]>;
+  function pending(): Promise<PendingCall[]>;
 
-  /** Recorded calls the server rejected, oldest first. */
-  function failed(): Promise<Call[]>;
+  /** Recorded calls that failed (rejected by the server or thrown by a stub with `throwStubExceptions`), oldest first. */
+  function failed(): Promise<FailedCall[]>;
 
   /** Forgets a recorded call. A call still in flight is not cancelled, only not replayed after a reload. */
   function drop(id: string): Promise<void>;
