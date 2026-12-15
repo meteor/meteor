@@ -239,14 +239,6 @@ const TEST_TOOLS = {
 };
 
 const WINDOWS_SELFTEST = filterSuite('windows-selftest', '.github/workflows/windows-selftest.yml', [
-  'meteor',
-  'meteor.bat',
-  'tools/**',
-  '!tools/e2e-tests/**',
-  'packages/babel-compiler/**',
-  'packages/dynamic-import/**',
-  'packages/meteor/**',
-  'packages/meteor-tool/**',
   '.github/workflows/windows-selftest.yml',
 ]);
 
@@ -358,7 +350,7 @@ function planChange(change, graph) {
   const allFiles = [...new Set(change.files.map((file) => file.trim()).filter(Boolean))];
   const files = allFiles.filter((file) => !matchesFilter(IGNORED_FILES, file));
 
-  const unclassified = files.filter((file) => !matchesFilter(FILES_OUTSIDE_SUITES, file)
+  const unclassified = files.filter((file) => !matchesFilter([...FILES_OUTSIDE_SUITES, ...FULL_RUN_FILES], file)
     && !SUITES.some((suite) => matchesFilter(suite.ownFiles, file) || suite.claims(file, { graph })));
 
   const full = fullRunReason(change, allFiles, unclassified);

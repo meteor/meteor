@@ -145,7 +145,7 @@ test('a CLI change runs the tooling suites without package tests', () => {
   const result = plan(['tools/cli/commands.js']);
   assert.equal(result.full, null);
   assert.equal(result.suites['test-tools'].run, true);
-  assert.equal(result.suites['windows-selftest'].run, true);
+  assert.equal(result.suites['windows-selftest'].run, false);
   assert.equal(result.suites['unit-tests'].run, true);
   assert.equal(result.suites['test-packages'].run, false);
   assert.deepEqual(result.suites['test-packages'].packages, []);
@@ -164,10 +164,14 @@ test('a package used by a build plugin runs test-tools', () => {
   assert.equal(result.suites['test-tools'].run, true);
 });
 
-test('windows, e2e and unit suites follow their workflow path filters', () => {
-  assert.equal(plan(['packages/meteor/server_environment.js']).suites['windows-selftest'].run, true);
-  assert.equal(plan(['packages/mongo/mongo_driver.js']).suites['windows-selftest'].run, false);
-  assert.equal(plan(['tools/e2e-tests/accounts.test.js']).suites['windows-selftest'].run, false);
+test('windows runs only on full plans and changes to its own workflow', () => {
+  assert.equal(plan(['packages/meteor/server_environment.js']).suites['windows-selftest'].run, false);
+  assert.equal(plan(['tools/isobuild/bundler.js']).suites['windows-selftest'].run, false);
+  assert.equal(plan(['.github/workflows/windows-selftest.yml']).suites['windows-selftest'].run, true);
+  assert.equal(plan(['meteor.bat']).suites['windows-selftest'].run, true);
+});
+
+test('e2e and unit suites follow their workflow path filters', () => {
   assert.equal(plan(['tools/e2e-tests/accounts.test.js']).suites['e2e-tests'].run, true);
   assert.equal(plan(['tools/static-assets/skel-react/package.json']).suites['e2e-tests'].run, true);
   assert.equal(plan(['packages/accounts-base/accounts_common.js']).suites['e2e-accounts'].run, true);
@@ -208,6 +212,7 @@ test('changes to the launcher or the dev bundle scripts run everything', () => {
   for (const file of ['meteor', 'meteor.bat', 'scripts/generate-dev-bundle.sh', 'scripts/dev-bundle-tool-package.js']) {
     const result = plan([file]);
     assert.ok(result.full, file);
+    assert.deepEqual(result.unclassified, [], file);
     assert.deepEqual(runningSuites(result), ALL_SUITES, file);
   }
 });
