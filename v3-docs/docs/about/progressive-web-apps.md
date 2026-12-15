@@ -7,7 +7,7 @@ outline:
 
 `meteor create --pwa` scaffolds a Blaze app that browsers recognize as an installable Progressive Web App: a web app manifest, icons, a dependency-free service worker and an offline fallback page, on top of the standard Blaze skeleton. This guide covers what the skeleton contains, how the service worker behaves in development and in production, how installation works, and how to take the app further.
 
-The skeleton is an installability baseline. It caches the app shell and static assets so the installed app opens without a network. It does not keep Meteor data on the device and does not replay writes made while offline. See [Offline data](#offline-data) for the options.
+The skeleton is an installability baseline. In production, it caches visited pages and static assets so the installed app opens without a network (falling back to `offline.html` for pages not yet cached). It does not keep Meteor data on the device and does not replay writes made while offline. See [Offline data](#offline-data) for the options.
 
 ## Quick start
 
@@ -63,10 +63,10 @@ In production (`/sw.js`) the worker applies the strategies below.
 | Request | Strategy |
 |---|---|
 | `manifest.webmanifest`, `offline.html`, the icons | Precached when the worker installs, served from the cache |
-| Navigations | Network first with a 3-second timeout, then the cached copy of that page, then `offline.html` |
-| `__meteor__/`, `__rspack__/`, `.js` and `.css` files | Stale-while-revalidate: the cached file is served and refreshed in the background. Bundle URLs are content-hashed, so a cached file is never wrong |
-| Images | Cache first, kept 30 days |
-| Fonts | Cache first, kept 90 days |
+| Navigations | Network first with a 3-second timeout; on network failure or timeout, the cached copy of that page, then `offline.html` |
+| `__meteor__/`, `__rspack__/`, `.js` and `.css` files | Stale-while-revalidate: the cached file is served and refreshed in the background. Hashed bundle URLs are never stale; unhashed `.js`/`.css` files under `public/` serve the cached copy until refreshed |
+| Images | Cache first, refreshed after 30 days (stale copy served if offline) |
+| Fonts | Cache first, refreshed after 90 days (stale copy served if offline) |
 | Anything else on the same origin | The precache, then the network |
 
 Three kinds of requests never go through the worker: non-GET requests, cross-origin requests (third-party CDNs, browser extension URLs) and DDP traffic under `/sockjs/` and `/websocket`, which the browser handles directly so the connection and its fallbacks are never served from a cache.
@@ -173,14 +173,14 @@ The DevTools **Offline** checkbox is not enough on its own, because an open DDP 
 
 ## Offline data
 
-The worker caches files, not Meteor data. Opened without a network, the installed app shows its pages and runs its code, but Minimongo stays empty until the connection is back, and Methods called meanwhile wait in memory for the reconnection and are lost if the page reloads. Two options exist today:
+The worker caches files, not Meteor data. Opened without a network, a production build shows its cached pages and runs its code, but Minimongo stays empty until the connection is back, and Methods called meanwhile wait in memory for the reconnection and are lost if the page reloads. Two options exist today:
 
-- The community package [`jam:offline`](/community-packages/offline) keeps Minimongo data in IndexedDB, queues Methods while offline and replays them on reconnect.
+- The community package [`jam:offline`](/community-packages/offline) keeps Minimongo data in IndexedDB, and replays offline Methods queued via `queueMethod` (or `jam:method`) on reconnect.
 - The `notes-offline` example (`meteor create my-app --example notes-offline`) is a complete offline-first app built with React, the `jam:*` packages and a Workbox-generated service worker.
 
 ## Workbox instead of the hand-written worker
 
-The skeleton's worker is deliberately dependency-free. If you prefer a generated worker with a revisioned precache and cache expiration, Rspack runs `workbox-webpack-plugin` as part of the build: see the [Service Worker section](/about/modern-build-stack/rspack-bundler-integration#service-worker) of the Rspack guide and the `notes-offline` example. Replace `public/sw.js` with the generated worker and adjust the registration in `client/main.js`; the manifest, the icons and the install button stay as they are.
+The skeleton's worker is deliberately dependency-free. If you prefer a generated worker with a revisioned precache and cache expiration, install `workbox-webpack-plugin` and configure `GenerateSW` in `rspack.config.js` — see the [Service Worker section](/about/modern-build-stack/rspack-bundler-integration#service-worker) of the Rspack guide and the `notes-offline` example. Then remove `public/sw.js` so the generated worker takes its place and adjust the registration in `client/main.js`; the manifest, the icons and the install button stay as they are.
 
 ## Limitations
 
