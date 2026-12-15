@@ -2099,6 +2099,61 @@ Tinytest.addAsync('livedata connection - _stopWaitingForSubscriptions applies th
   test.equal(results, ['done'], 'the callback ran once the data was visible');
 });
 
+Tinytest.addAsync('livedata connection - first connect with a ready subscription tracks blocking methods without reset', async function (test) {
+  const stream = new StubStream();
+  const conn = newConnection(stream);
+  const sub = conn.subscribe('my_data');
+  conn._subscriptions[sub.subscriptionId].ready = true;
+  conn.call('slow_method');
+
+  stream.sent.length = 0;
+  await stream.reset();
+  const connectMsg = JSON.parse(stream.sent.shift());
+  test.equal(connectMsg.msg, 'connect');
+  const methodMsg = JSON.parse(stream.sent.shift());
+  test.equal(methodMsg.msg, 'method');
+  await stream.receive({ msg: 'connected', session: SESSION_ID });
+  test.isFalse(conn._resetStores);
+  test.equal(Object.keys(conn._subsBeingRevived), [sub.subscriptionId]);
+  test.equal(Object.keys(conn._methodsBlockingQuiescence), [methodMsg.id]);
+});
+
+Tinytest.addAsync('livedata connection - _stopWaitingForSubscriptions keeps quiescence while draining buffered messages', async function (test) {
+  const stream = new StubStream();
+  const conn = newConnection(stream);
+  const collName = Random.id();
+  const coll = new Mongo.Collection(collName, { connection: conn });
+  const sub = conn.subscribe('never_ready');
+  conn._subscriptions[sub.subscriptionId].ready = true;
+  conn._resetStoresOnConnect = true;
+
+  stream.sent.length = 0;
+  await stream.reset();
+  await stream.receive({ msg: 'connected', session: SESSION_ID });
+  await stream.receive({ msg: 'added', collection: collName, id: 'a', fields: { step: 1 } });
+
+  // Interleave a changed message while the drain is awaiting _process_added:
+  // _waitingForQuiescence must stay true so the changed message buffers and
+  // applies after the added message in order.
+  const originalProcessAdded = conn._process_added.bind(conn);
+  let sawQuiescenceDuringDrain = false;
+  let injected = false;
+  conn._process_added = async (msg, updates) => {
+    sawQuiescenceDuringDrain = conn._waitingForQuiescence();
+    if (!injected) {
+      injected = true;
+      await stream.receive({ msg: 'changed', collection: collName, id: 'a', fields: { step: 2 } });
+    }
+    return originalProcessAdded(msg, updates);
+  };
+
+  await conn._stopWaitingForSubscriptions([sub.subscriptionId]);
+  test.isTrue(sawQuiescenceDuringDrain, 'quiescence stayed active during async drain');
+  test.isFalse(conn._waitingForQuiescence(), 'quiescence cleared once drain finished');
+  const doc = await coll.findOneAsync('a');
+  test.equal(doc && doc.step, 2, 'interleaved changed message applied after added');
+});
+
 Tinytest.addAsync(
   'livedata connection - version negotiation requires renegotiating',
   function (test, onComplete) {

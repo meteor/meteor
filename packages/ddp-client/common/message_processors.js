@@ -89,7 +89,7 @@ export class MessageProcessors {
     // reconnect don't matter, and any "wait" methods sent on the new connection
     // that we drop here will be restored by the loop below.
     self._methodsBlockingQuiescence = Object.create(null);
-    if (self._resetStores) {
+    if (self._resetStores || !isEmpty(self._subsBeingRevived)) {
       const invokers = self._methodInvokers;
       Object.keys(invokers).forEach(id => {
         const invoker = invokers[id];
@@ -116,6 +116,7 @@ export class MessageProcessors {
       });
     }
 
+    self._drainingBufferedMessages = false;
     self._messagesBufferedUntilQuiescence = [];
 
     // If we're not waiting on any methods or subs, we can reset the stores and
@@ -137,14 +138,30 @@ export class MessageProcessors {
    */
   async _processBufferedMessages() {
     const self = this._connection;
-    const bufferedMessages = self._messagesBufferedUntilQuiescence;
-    for (const bufferedMessage of Object.values(bufferedMessages)) {
-      await this._processOneDataMessage(
-        bufferedMessage,
-        self._bufferedWrites
-      );
+    if (self._drainingBufferedMessages) return;
+    self._drainingBufferedMessages = true;
+    const session = self._lastSessionId;
+    try {
+      while (
+        self._messagesBufferedUntilQuiescence.length > 0 &&
+        self._lastSessionId === session &&
+        isEmpty(self._subsBeingRevived) &&
+        isEmpty(self._methodsBlockingQuiescence)
+      ) {
+        const bufferedMessages = self._messagesBufferedUntilQuiescence;
+        self._messagesBufferedUntilQuiescence = [];
+        for (const bufferedMessage of bufferedMessages) {
+          await this._processOneDataMessage(
+            bufferedMessage,
+            self._bufferedWrites
+          );
+        }
+      }
+    } finally {
+      if (self._lastSessionId === session) {
+        self._drainingBufferedMessages = false;
+      }
     }
-    self._messagesBufferedUntilQuiescence = [];
   }
 
   /**
@@ -178,9 +195,12 @@ export class MessageProcessors {
       }
 
       // No methods or subs are blocking quiescence!
-      // We'll now process and all of our buffered messages, reset all stores,
+      // We'll now process all of our buffered messages, reset all stores,
       // and apply them all at once.
       await this._processBufferedMessages();
+      if (self._waitingForQuiescence()) {
+        return;
+      }
     } else {
       await this._processOneDataMessage(msg, self._bufferedWrites);
     }

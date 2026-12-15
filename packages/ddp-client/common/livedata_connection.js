@@ -189,6 +189,9 @@ export class Connection {
     // The following fields are used for this "quiescence" process.
 
     // This buffers the messages that aren't being processed yet.
+    // If true, _processBufferedMessages is draining _messagesBufferedUntilQuiescence
+    // across awaits; keep _waitingForQuiescence() true until the drain finishes.
+    self._drainingBufferedMessages = false;
     self._messagesBufferedUntilQuiescence = [];
     // Map from method ID -> true. Methods are removed from this when their
     // "data done" message is received, and we will not quiesce until it is
@@ -1147,7 +1150,8 @@ export class Connection {
   _waitingForQuiescence() {
     return (
       ! isEmpty(this._subsBeingRevived) ||
-      ! isEmpty(this._methodsBlockingQuiescence)
+      ! isEmpty(this._methodsBlockingQuiescence) ||
+      this._drainingBufferedMessages
     );
   }
 
@@ -1164,6 +1168,7 @@ export class Connection {
     });
     if (this._waitingForQuiescence()) return;
     await this._messageProcessors._processBufferedMessages();
+    if (this._waitingForQuiescence()) return;
     await this._flushBufferedWrites();
   }
 
