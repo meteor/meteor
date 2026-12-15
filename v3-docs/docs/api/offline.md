@@ -51,6 +51,11 @@ server replaces the copy in one batch, the way a reconnection does. `start`
 returns a promise that resolves once the copy is in Minimongo; waiting for it
 is optional.
 
+Documents and recorded calls are stored as EJSON: dates, binaries,
+`Mongo.ObjectID`s and custom types registered with `EJSON.addType` survive the
+round trip. Register any custom EJSON type before calling `Offline.start`, which
+loads the copy.
+
 ### The copy follows the subscriptions
 
 On the first data from the server, the documents that the current
@@ -71,8 +76,8 @@ screen that reads "ready and no document" as "not found" would be wrong.
 
 Without a listed subscription when the connection is up, the copy is replaced
 without waiting for any subscription, and its documents come back with their
-subscriptions. In development, the package says so in the console once the
-connection has been up for half of `readyTimeout`.
+subscriptions. In development, the package logs a note in the console shortly
+after connecting.
 
 ### A listed publication always becomes ready
 
@@ -110,7 +115,7 @@ are reverted by Meteor, as for any failed call.
 const waiting = await Offline.pending();
 // [{ id, name, args, queuedAt, status: 'pending' }]
 const rejected = await Offline.failed();
-// same, with status: 'failed' and error: { error, reason, message }
+// same, with status: 'failed' and error: { error, reason, message, details? }
 await Offline.drop(id);
 // forgets the record; a call this page already handed to Meteor is not
 // cancelled and is still sent on reconnect
@@ -123,9 +128,12 @@ package after a reload. A listed Method has to be safe to run twice: generate
 the `_id` on the client and insert only when absent, prefer `$set` to `$inc`.
 
 ```js
+import { check } from 'meteor/check';
+
 Meteor.methods({
-  async 'links.insert'({ _id, title, url }) {
-    check(_id, String);
+  async 'links.insert'(link) {
+    check(link, { _id: String, title: String, url: String });
+    const { _id, title, url } = link;
     await Links.upsertAsync({ _id }, { $setOnInsert: { title, url, createdAt: new Date() } });
   },
 });
@@ -138,7 +146,7 @@ Each event carries its `type`.
 
 ```js
 Offline.on('method.failed', ({ name, error }) => {
-  notify(`${name} was rejected: ${error.reason}`);
+  notify(`${name} was rejected: ${error.reason || error.message}`);
 });
 ```
 
@@ -146,7 +154,7 @@ Offline.on('method.failed', ({ name, error }) => {
 | --- | --- | --- |
 | `method.queued` | a call to a listed Method has been recorded | `id`, `name` |
 | `method.done` | the server answered without error; the record is gone | `id`, `name` |
-| `method.failed` | the server rejected the call; the record is kept with its error | `id`, `name`, `error` |
+| `method.failed` | the server rejected the call (or its stub threw with `throwStubExceptions`); the record is kept with its error | `id`, `name`, `error` |
 | `method.dropped` | the app dropped a record | `id` |
 | `ready` | the copy is loaded and the recorded calls are queued, on start and on user change | `userId`, `calls`, `documents` |
 
@@ -154,8 +162,10 @@ Offline.on('method.failed', ({ name, error }) => {
 
 The copy belongs to the user it was published to: one database per
 `Meteor.userId()`, deleted when that user logs out or another one logs in.
-Without a known session when the app starts offline, there is no copy. Nothing
-that was not published to the user is ever kept.
+Without a logged-in user (`Meteor.userId()` is `null`), the anonymous copy is
+used (which starts empty after a logout until public data is published). A
+logged-in user's copy is loaded offline only when their session is already known
+at startup. Nothing that was not published to the user is ever kept.
 
 A session the server refuses when the app comes back (an expired token, or a
 password changed on another device) is a logout: the copy is deleted with the

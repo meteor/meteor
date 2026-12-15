@@ -35,8 +35,7 @@ usual. The subscriptions to the other publications always wait for the server:
 their data is not in the copy. Without a listed subscription when the
 connection is up, the copy is replaced without waiting for any subscription and
 its documents come back with their subscriptions; in development, the package
-says so in the console once the connection has been up for half of
-`readyTimeout`.
+logs a note in the console shortly after connecting.
 
 A listed publication must always become ready: return a cursor or `[]`, or call
 `this.ready()`, `this.stop()` or `this.error()`, never a bare `return` (write
@@ -58,15 +57,16 @@ call stays in the record with the server's error, the stub's writes are
 reverted by Meteor as for any failed call, and the app is told.
 
 ```js
-Offline.on('method.failed', ({ name, error }) => notify(`${name}: ${error.reason}`));
-const waiting = await Offline.pending(); // [{ id, name, args, queuedAt, status }]
-const rejected = await Offline.failed(); // same, plus error
+Offline.on('method.failed', ({ name, error }) => notify(`${name}: ${error.reason || error.message}`));
+const waiting = await Offline.pending(); // [{ id, name, args, queuedAt, status: 'pending' }]
+const rejected = await Offline.failed(); // same, with status: 'failed' and error
 await Offline.drop(id);                  // forget one record
 await Offline.clear();                   // empty the current user's copy
 ```
 
 Events: `method.queued`, `method.done`, `method.failed`, `method.dropped` and
-`ready` (the copy is loaded; `calls` and `documents` carry the counts).
+`ready` (the copy is loaded; `userId`, `calls` and `documents` carry the user
+and counts).
 
 The copy belongs to one user: a database per `Meteor.userId()`, deleted when
 that user logs out or another one logs in. A session the server refuses when
@@ -80,8 +80,12 @@ never answered, and so does this package after a reload: generate the `_id` on
 the client and insert only if absent, prefer `$set` to `$inc`.
 
 ```js
+import { check } from 'meteor/check';
+
 Meteor.methods({
-  async 'links.insert'({ _id, title, url }) {
+  async 'links.insert'(link) {
+    check(link, { _id: String, title: String, url: String });
+    const { _id, title, url } = link;
     await Links.upsertAsync({ _id }, { $setOnInsert: { title, url, createdAt: new Date() } });
   },
 });
@@ -91,4 +95,5 @@ Limits of this version: documents only, not files; one tab replays the
 recorded calls, two tabs of the same app replay them twice; `wait` and the
 other `Meteor.apply` options are not kept for the replay; `drop` forgets a
 record but does not cancel a call this page already handed to Meteor, which is
-still sent on reconnect.
+still sent on reconnect; the copy lives in IndexedDB under the browser's storage
+quota and without encryption, so keep sensitive data off shared devices.

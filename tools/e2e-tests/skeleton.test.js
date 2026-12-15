@@ -718,6 +718,7 @@ describe('Meteor Skeletons /', () => {
       console.log('✅ Link and pending call survived a reload with the server down');
 
       await startProduction();
+      await page.evaluate(() => Meteor.reconnect());
       await waitForStatus('Online');
       const links = await (await page.request.get(`${origin}${LINKS_PATH}`)).json();
       expect(links.map((link) => link.title)).toEqual(['Meteor']);

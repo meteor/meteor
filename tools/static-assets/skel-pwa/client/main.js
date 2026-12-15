@@ -14,11 +14,16 @@ import './main.html';
 // offline reaches the server once the connection is back. Started before the
 // first subscription, as the `offline` package requires; the `links`
 // subscription is ready from the device copy while the connection is down.
-Offline.start({ collections: [Links], methods: ['links.insert'], subscriptions: ['links'] });
+Offline.start({ collections: [Links], methods: ['links.insert'], subscriptions: ['links'] }).catch((error) =>
+  console.error('[offline] start failed', error),
+);
 Meteor.subscribe('links');
 
 const pendingCalls = new ReactiveVar(0);
-const countPendingCalls = () => Offline.pending().then((calls) => pendingCalls.set(calls.length));
+const countPendingCalls = () =>
+  Offline.pending()
+    .then((calls) => pendingCalls.set(calls.length))
+    .catch(() => {});
 ['ready', 'method.queued', 'method.done', 'method.failed', 'method.dropped'].forEach((type) =>
   Offline.on(type, countPendingCalls),
 );
