@@ -3050,6 +3050,40 @@ Tinytest.addAsync(
   }
 );
 
+Tinytest.addAsync(
+  'changestream - the next observer retries a support check that threw (#14895)',
+  async test => {
+    const remote = new MongoInternals.RemoteCollectionDriver(process.env.MONGO_URL);
+    const { db } = remote.mongo;
+    const dbCommand = db.command;
+    let failNextPing = true;
+    db.command = async function (command, options) {
+      if (command?.ping && failNextPing) {
+        failNextPing = false;
+        throw new Error('simulated temporary ping failure');
+      }
+      return dbCommand.call(this, command, options);
+    };
+    const observeNewCollection = () =>
+      new Mongo.Collection('changestream_test_' + Random.id(), { _driver: remote })
+        .find({})
+        .observeChanges({ added() {} });
+    const handles = [];
+    try {
+      handles.push(await observeNewCollection());
+      test.isFalse(isChangeStreamDriver(handles[0]), 'the observer whose check threw falls back');
+      handles.push(await observeNewCollection());
+      test.isTrue(isChangeStreamDriver(handles[1]), 'the next observer uses Change Streams once the check succeeds');
+    } finally {
+      try {
+        for (const handle of handles) await handle.stop();
+      } finally {
+        await remote.mongo.close();
+      }
+    }
+  }
+);
+
 // Every test below consumes real server-generated fragments. A batch size of
 // one lets us interrupt delivery between fragments rather than only between
 // complete events in one getMore batch.
