@@ -50,7 +50,8 @@ const IGNORED_FILES = [
   '.github/labels.yml',
 ];
 
-// Owned by workflows outside the registry, which run on their own filters.
+// Owned by workflows outside the registry, which run on their own filters, or
+// by no workflow at all.
 const OTHER_WORKFLOW_FILES = [
   '.github/workflows/*.yml',
   '.github/scripts/**',
@@ -58,9 +59,16 @@ const OTHER_WORKFLOW_FILES = [
   '.github/actionlint.yaml',
   '.github/dependabot.yml',
   '.github/CODEOWNERS',
+  '.coderabbit.yaml',
+  '.fmtignore',
+  '.oxlintignore',
+  '.oxlintrc.json',
+  'tsconfig*.json',
+  'npm-packages/cordova-plugin-meteor-webapp/**',
   'npm-packages/eslint-plugin-meteor/**',
   'npm-packages/meteor-babel/**',
   'npm-packages/meteor-installer/**',
+  'npm-packages/meteor-node-stubs/**',
 ];
 
 const globCache = new Map();

@@ -213,7 +213,7 @@ test('changes to the launcher or the dev bundle scripts run everything', () => {
 });
 
 test('files that no rule claims force a full run', () => {
-  for (const file of ['some-new-root-file.txt', 'packages/not-a-package/index.js', 'npm-packages/meteor-node-stubs/index.js']) {
+  for (const file of ['some-new-root-file.txt', 'packages/not-a-package/index.js', 'npm-packages/some-new-package/index.js']) {
     const result = plan(['docs/source/index.md', file]);
     assert.equal(result.full, 'unclassified files', file);
     assert.deepEqual(result.unclassified, [file]);
