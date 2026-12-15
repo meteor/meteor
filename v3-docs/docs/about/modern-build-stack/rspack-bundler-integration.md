@@ -904,9 +904,15 @@ module.exports = defineConfig(Meteor => ({
 
 **Meteor.configureNativeAddonExternalization(options)**
 
-Native addon detection is opt-in. Meteor checks installed server packages for indicators such as `binding.gyp`, `gypfile: true`, compiled `.node` files, and common native runtime loaders. A package can contain one of these indicators while exposing a JavaScript-only entry point that should still be processed by Rspack.
+Native addon detection is opt-in. Meteor checks installed server packages for indicators such as `binding.gyp`, `gypfile: true`, compiled `.node` files, and common native runtime loaders.
 
-Enable detection on the server and use `compileWithRspack` for dependencies that still need to go through Rspack.
+::: tip When a native addon fails to bundle
+If Rspack fails to parse a `.node` file or resolve a native binding, try `Meteor.compileWithMeteor(['package-name'])` for the affected dependency. To try automatic detection across server dependencies, enable it below and verify that the production bundle starts in a clean deployment directory.
+:::
+
+Node resolves detected packages through `require()` at runtime. A package with an `import`-only export can still build successfully and then fail when the server loads it. Keep packages that rely on Rspack resolution or loaders in the bundle using `compileWithRspack` or `forceBundle`.
+
+This config enables detection for the server and keeps one package in the bundle.
 
 ```js
 const { defineConfig } = require('@meteorjs/rspack');
