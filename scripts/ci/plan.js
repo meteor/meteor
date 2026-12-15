@@ -17,6 +17,7 @@ const CANARY_TEST_PACKAGE = 'base64';
 const DEFAULT_REACTIVITY_ORDER = 'changeStreams,polling';
 const MONGO_REACTIVITY_ORDERS = [DEFAULT_REACTIVITY_ORDER, 'oplog,polling'];
 const FULL_RUN_LABEL = 'ci: full';
+const RELEASE_BRANCH = /^release-\d+\.\d+/;
 const CORE_TOOLING_PACKAGES = new Set([
   'meteor',
   'meteor-tool',
@@ -331,7 +332,7 @@ const SUITES = [
 ];
 
 function fullRunReason(change, files, unclassified) {
-  if (change.baseRef === 'devel' && matchesFilter(['release-*'], change.headRef)) {
+  if (change.baseRef === 'devel' && RELEASE_BRANCH.test(change.headRef)) {
     return `${change.headRef} merges into devel`;
   }
   if (change.labels.includes(FULL_RUN_LABEL)) {

@@ -205,6 +205,8 @@ test('a release branch merging into devel runs everything', () => {
 test('a release branch targeting another base is not a full run', () => {
   assert.equal(plan(['packages/base64/base64.js'], { base: 'release-3.7', head: 'fix' }).full, null);
   assert.equal(plan(['packages/base64/base64.js'], { base: 'devel', head: 'my-release-fix' }).full, null);
+  assert.equal(plan(['packages/base64/base64.js'], { base: 'devel', head: 'release-bump-deps' }).full, null);
+  assert.match(plan(['packages/base64/base64.js'], { base: 'devel', head: 'release-3.6.3' }).full, /release-3\.6\.3/);
 });
 
 test('the ci: full label runs everything', () => {
