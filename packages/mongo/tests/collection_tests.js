@@ -59,14 +59,14 @@ Tinytest.addAsync('collection - allow and deny with defineMutationMethods=false'
     var collectionName = 'nomethodsrules' + test.id;
     var collection = new Mongo.Collection(collectionName, {defineMutationMethods: false});
 
-    collection.deny({insert: () => false, update: () => false, transform: null});
+    collection.deny({insert: () => true, update: () => false, transform: null});
     collection.allow({insert: () => true, update: () => true, fetch: ['_id']});
 
     test.equal(collection._connection[handlerPropName]['/' + collectionName + '/insert'], undefined);
     test.equal(collection._validators.insert.deny.length, 1);
     test.equal(collection._validators.insert.allow.length, 1);
     if (Meteor.isServer) {
-      // The rules guard nothing: the server writes directly, and there are no client methods to check.
+      // The deny rule rejects every insert, but rules only guard client methods: the server writes directly.
       const id = await collection.insertAsync({ a: 1 });
       test.equal(await collection.find(id).countAsync(), 1);
     }
