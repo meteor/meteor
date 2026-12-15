@@ -149,6 +149,7 @@ test('a CLI change runs the tooling suites without package tests', () => {
   assert.equal(result.suites['unit-tests'].run, true);
   assert.equal(result.suites['test-packages'].run, false);
   assert.deepEqual(result.suites['test-packages'].packages, []);
+  assert.equal(result.suites['test-packages'].reactivityOrders, undefined);
   assert.match(result.suites['test-tools'].reasons.join('\n'), /tools\/cli\/commands\.js changed/);
 });
 

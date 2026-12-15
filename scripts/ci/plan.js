@@ -166,10 +166,13 @@ const TEST_PACKAGES = {
     }
 
     const packages = [...selected].sort();
+    if (packages.length === 0) {
+      return { run: false, reasons, packages };
+    }
     const mongoDependents = new Set(graph.affectedTestPackages(['mongo']));
     const needsBothOrders = packages.some((name) => mongoDependents.has(name));
     return {
-      run: packages.length > 0,
+      run: true,
       reasons,
       packages,
       reactivityOrders: needsBothOrders ? MONGO_REACTIVITY_ORDERS : [DEFAULT_REACTIVITY_ORDER],
