@@ -81,6 +81,7 @@
 ### [hot-module-replacement](https://github.com/meteor/meteor/tree/devel/packages/hot-module-replacement) {#hot-module-replacement}
 ### [id-map](https://github.com/meteor/meteor/tree/devel/packages/id-map) {#id-map}
 ### [insecure](https://github.com/meteor/meteor/tree/devel/packages/insecure) {#insecure}
+### [instrumentation](https://github.com/meteor/meteor/tree/devel/packages/instrumentation) {#instrumentation}
 ### [inter-process-messaging](https://github.com/meteor/meteor/tree/devel/packages/inter-process-messaging) {#inter-process-messaging}
 ### [launch-screen](https://github.com/meteor/meteor/tree/devel/packages/launch-screen) {#launch-screen}
 ### [localstorage](https://github.com/meteor/meteor/tree/devel/packages/localstorage) {#localstorage}
