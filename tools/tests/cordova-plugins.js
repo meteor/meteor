@@ -485,15 +485,22 @@ selftest.define("cordova builds with several local plugins", ["cordova"], async 
     await run.expectExit(0);
   }
 
+  // Apps often mix local plugins with published ones.
+  run = s.run("add", "cordova:cordova-plugin-device@3.0.0");
+  await run.expectExit(0);
+
+  const pluginModules = Object.fromEntries(pluginIds.map(id => [id, 'www/index.js']));
+  pluginModules['cordova-plugin-device'] = 'www/device.js';
+
   const buildWithPlugins = async (outputDir) => {
     run = s.run("build", outputDir, "--server", "localhost:3000");
     run.waitSecs(90);
     await run.expectExit(0);
 
-    for (const id of pluginIds) {
+    for (const [id, module] of Object.entries(pluginModules)) {
       await checkCordovaPluginExists(s, id);
       selftest.expectTrue(files.exists(files.pathJoin(s.cwd, outputDir,
-        `android/project/app/src/main/assets/www/plugins/${id}/www/index.js`)));
+        `android/project/app/src/main/assets/www/plugins/${id}/${module}`)));
     }
   };
 
