@@ -1,0 +1,9 @@
+{
+  "name": "rspack-native-false-positive",
+  "version": "1.0.0",
+  "type": "module",
+  "exports": { "import": "./index.js" },
+  "scripts": {
+    "install": "node -e \"process.exit(0)\""
+  }
+}
