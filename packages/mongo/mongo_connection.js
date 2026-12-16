@@ -194,21 +194,6 @@ MongoConnection.prototype._maybeBeginWrite = function () {
   }
 };
 
-// Record the clusterTime of a write on the current DDP write fence so the
-// ChangeStreamObserveDriver can wait for that exact timestamp instead of
-// polling the server for a "current" time that may not be echoed by the
-// stream until the next heartbeat (~1s).
-//
-// The target is per-collection: each change stream driver watches a single
-// collection and will only observe clusterTimes from events in that
-// collection. A fence may cover writes across multiple collections (e.g.
-// creating a card also writes to activities), so picking a single "max ts"
-// for the whole fence would stall drivers whose collection never sees
-// that specific ts. We therefore keep the max ts per collection.
-//
-// It is also per-connection: see fenceWriteTsKey. A single fence can span
-// writes to several MongoConnections, and clusterTimes from different clusters
-// are not comparable, so the connection has to be part of the key.
 // The window of a sorted, limited cursor orders documents with
 // Minimongo.Sorter while MongoDB orders the query's result, and the two parse
 // a sort specifier differently outside the forms Meteor documents:
@@ -241,6 +226,21 @@ export function sortReadsTheSameInMinimongo(sort) {
     directions.every((direction) => direction === 1 || direction === -1);
 }
 
+// Record the clusterTime of a write on the current DDP write fence so the
+// ChangeStreamObserveDriver can wait for that exact timestamp instead of
+// polling the server for a "current" time that may not be echoed by the
+// stream until the next heartbeat (~1s).
+//
+// The target is per-collection: each change stream driver watches a single
+// collection and will only observe clusterTimes from events in that
+// collection. A fence may cover writes across multiple collections (e.g.
+// creating a card also writes to activities), so picking a single "max ts"
+// for the whole fence would stall drivers whose collection never sees
+// that specific ts. We therefore keep the max ts per collection.
+//
+// It is also per-connection: see fenceWriteTsKey. A single fence can span
+// writes to several MongoConnections, and clusterTimes from different clusters
+// are not comparable, so the connection has to be part of the key.
 function _annotateFenceWithWriteTs(fence, connection, collectionName, writeTs) {
   if (!fence || !writeTs || !collectionName || !connection) return;
   const map = fence._csTargetTsByCollection = fence._csTargetTsByCollection || {};

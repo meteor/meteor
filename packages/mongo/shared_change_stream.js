@@ -1,6 +1,11 @@
 import { Meteor } from 'meteor/meteor';
 import { MongoDB } from './mongo_common';
 
+// Events after which the collection no longer holds the documents its drivers
+// publish: it was dropped or renamed away (alone or with its database), or the
+// server is invalidating the cursor for one of those reasons.
+const COLLECTION_GONE_OPERATIONS = ['drop', 'rename', 'dropDatabase', 'invalidate'];
+
 /**
  * SharedChangeStream — one MongoDB change stream shared per collection.
  *
@@ -17,11 +22,6 @@ import { MongoDB } from './mongo_common';
  * fresh start time, and reconciles each driver with the collection for the events
  * lost during the gap (see _restart / _resyncDrivers).
  */
-// Events after which the collection no longer holds the documents its drivers
-// publish: it was dropped or renamed away (alone or with its database), or the
-// server is invalidating the cursor for one of those reasons.
-const COLLECTION_GONE_OPERATIONS = ['drop', 'rename', 'dropDatabase', 'invalidate'];
-
 export class SharedChangeStream {
   constructor(mongoHandle, collectionName, onEmpty) {
     this._mongoHandle = mongoHandle;
