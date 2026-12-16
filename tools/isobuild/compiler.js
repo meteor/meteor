@@ -129,6 +129,7 @@ compiler.compile = Profile(function (packageSource, options) {
     if (packageSource.packageNodeModulesPath &&
         files.exists(packageSource.packageNodeModulesPath)) {
       nodeModulesPath = packageSource.packageNodeModulesPath;
+      devNodeModulesPath = packageSource.packageNodeModulesPath;
     }
   } else {
     if (packageSource.npmCacheDirectory) {

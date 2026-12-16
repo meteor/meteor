@@ -175,6 +175,7 @@ Object.assign(ProjectContext.prototype, {
       options.projectDir;
     self._explicitlyAddedLocalPackageDirs =
       options.explicitlyAddedLocalPackageDirs;
+    self._npmCatalogProjectDir = options.npmCatalogProjectDir;
 
     // Used to override the directory that Meteor's build process
     // writes to; used by `meteor test` so that you can test your
@@ -896,7 +897,7 @@ Object.assign(ProjectContext.prototype, {
           }
 
           await self.npmCatalog.initialize({
-            projectDir: self.projectDir
+            projectDir: self._npmCatalogProjectDir || self.projectDir
           });
 
           if (buildmessage.jobHasMessages()) {

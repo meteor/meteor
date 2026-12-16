@@ -294,6 +294,9 @@ export async function startMockNpmRegistry(
     url: baseUrl,
     close: () =>
       new Promise<void>((resolve, reject) => {
+        if (typeof server.closeAllConnections === "function") {
+          server.closeAllConnections();
+        }
         server.close((err) => (err ? reject(err) : resolve()));
       }),
   };

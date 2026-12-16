@@ -27,6 +27,11 @@ var {
   TYPES_BUILD_DIR,
   usePrebuiltTypeScriptDeclarations
 } = require('../packaging/typescript-declarations');
+const {
+  isNpmPackageSpecifier,
+  installNpmMeteorPackage,
+  writeNpmManifestForPackage,
+} = require('../packaging/npm-package-cli');
 
 import {
   ensureDevBundleDependencies,
@@ -378,14 +383,55 @@ main.registerCommand({
     // accidentally put their personal packages in the top level namespace.
     'top-level': { type: Boolean },
     // An option to publish despite linting errors
-    'no-lint': { type: Boolean }
+    'no-lint': { type: Boolean },
+    // Generate/validate npm package.json metadata instead of publishing to Atmosphere
+    'npm': { type: Boolean },
+    'npm-name': { type: String },
+    'dry-run': { type: Boolean },
   },
   requiresPackage: true,
   // We optimize the workflow by using up-to-date package data to weed out
   // obviously incorrect submissions before they ever hit the wire.
-  catalogRefresh: new catalog.Refresh.OnceAtStart({ ignoreErrors: false }),
+  // Allow --npm to work offline without contacting Atmosphere.
+  catalogRefresh: new catalog.Refresh.OnceAtStart({ ignoreErrors: true }),
   'allow-incompatible-update': { type: Boolean }
 }, async function (options) {
+  if (options.npm) {
+    const PackageSource = require('../isobuild/package-source.js');
+    const packageSource = new PackageSource();
+    await main.captureAndExit("=> Errors while initializing package:", async function () {
+      await packageSource.initFromPackageDir(options.packageDir, {
+        usePackageNodeModules: true,
+      });
+    });
+
+    const manifestResult = writeNpmManifestForPackage(options.packageDir, {
+      npmName: options['npm-name'] || null,
+      dryRun: Boolean(options['dry-run']),
+      packageSource,
+    });
+    if (!manifestResult.ok) {
+      Console.error(manifestResult.error);
+      return 1;
+    }
+
+    if (options['dry-run']) {
+      Console.info(JSON.stringify(manifestResult.packageJson, null, 2));
+    } else {
+      Console.info(
+        `Generated npm manifest at ${manifestResult.packageJsonPath} ` +
+        `(${manifestResult.packageJson.name}@${manifestResult.packageJson.version} -> ` +
+        `${manifestResult.descriptor.packageName}).`
+      );
+    }
+    return 0;
+  }
+
+  if (catalog.refreshFailed) {
+    Console.printError(catalog.refreshError);
+    Console.error("This command requires an up-to-date package catalog.  Exiting.");
+    return 1;
+  }
   if (options.create && options['existing-version']) {
     // Make up your mind!
     Console.error(
@@ -2586,8 +2632,18 @@ main.registerCommand({
   let exitCode = 0;
 
   // Split arguments into Cordova plugins and packages
-  const { plugins: pluginsToAdd, packages: packagesToAdd } =
+  const { plugins: pluginsToAdd, packages: rawPackagesToAdd } =
     splitPluginsAndPackages(options.args);
+
+  const npmSpecsToAdd = [];
+  const packagesToAdd = [];
+  for (const pkgArg of rawPackagesToAdd) {
+    if (isNpmPackageSpecifier(pkgArg)) {
+      npmSpecsToAdd.push(pkgArg);
+    } else {
+      packagesToAdd.push(pkgArg);
+    }
+  }
 
   if (!_.isEmpty(pluginsToAdd)) {
     function cordovaPluginAdd() {
@@ -2620,6 +2676,25 @@ main.registerCommand({
 
     await ensureDevBundleDependencies();
     await cordovaPluginAdd();
+  }
+
+  if (!_.isEmpty(npmSpecsToAdd)) {
+    for (const npmSpec of npmSpecsToAdd) {
+      const installResult = await installNpmMeteorPackage(options.appDir, npmSpec);
+      if (!installResult.ok) {
+        Console.error(installResult.error);
+        return 1;
+      }
+      Console.info(
+        `Installed ${installResult.npmName}@${installResult.version} ` +
+        `as Meteor package ${installResult.packageName}.`
+      );
+      packagesToAdd.push(installResult.packageName);
+    }
+
+    await main.captureAndExit("=> Errors while scanning installed npm packages:", async function () {
+      await projectContext.npmCatalog.initialize({ projectDir: options.appDir });
+    });
   }
 
   if (_.isEmpty(packagesToAdd)) {
@@ -2663,6 +2738,10 @@ main.registerCommand({
           // package is 1.1.0 as long as 1.0.0 exists.)
           var versionRecord = await projectContext.localCatalog.getVersion(
               constraint.package, subConstr.versionString);
+          if (! versionRecord && projectContext.npmCatalog) {
+            versionRecord = projectContext.npmCatalog.getVersion(
+                constraint.package, subConstr.versionString);
+          }
           if (! versionRecord) {
             // XXX #2846 here's an example of something that might require a
             // refresh

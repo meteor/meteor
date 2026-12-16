@@ -573,10 +573,23 @@ Object.assign(PackageSource.prototype, {
 
     const pkgJsonPath = files.pathJoin(self.sourceRoot, 'package.json');
     const pkgJsonStat = optimisticStatOrNull(pkgJsonPath);
+    let hasNpmMeteorManifest = false;
     if (pkgJsonStat &&
         pkgJsonStat.isFile()) {
       packageFileHashes[pkgJsonPath] =
         optimisticHashOrNull(pkgJsonPath);
+      try {
+        const parsedPkgJson = JSON.parse(
+          optimisticReadFile(pkgJsonPath).toString('utf8')
+        );
+        hasNpmMeteorManifest = Boolean(
+          parsedPkgJson &&
+            typeof parsedPkgJson.meteor === 'object' &&
+            parsedPkgJson.meteor !== null
+        );
+      } catch (e) {
+        // Ignore invalid package.json here; NpmCatalog validates it separately.
+      }
     }
 
     function watchPackageFiles(watchSet) {
@@ -822,12 +835,18 @@ Object.assign(PackageSource.prototype, {
     // ancestor of the latter, so that a build plugin does NOT see the
     // package's node_modules.  XXX maybe there should be separate NPM
     // dirs for use vs test?
-    if (options.usePackageNodeModules) {
+    const packageNodeModulesDir =
+      files.pathResolve(files.pathJoin(self.sourceRoot, 'node_modules'));
+    const usePackageNodeModules = Boolean(
+      options.usePackageNodeModules ||
+        (hasNpmMeteorManifest && files.exists(packageNodeModulesDir))
+    );
+
+    if (usePackageNodeModules) {
       self.usePackageNodeModules = true;
       self.npmCacheDirectory = null;
       self.npmDevCacheDirectory = null;
-      self.packageNodeModulesPath =
-        files.pathResolve(files.pathJoin(self.sourceRoot, 'node_modules'));
+      self.packageNodeModulesPath = packageNodeModulesDir;
     } else {
       self.usePackageNodeModules = false;
       self.npmCacheDirectory =
