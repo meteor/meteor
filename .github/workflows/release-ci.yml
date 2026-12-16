@@ -2,30 +2,90 @@ name: Release CI
 
 on:
   workflow_dispatch:
+    inputs:
+      suites:
+        description: "Jobs to run: all, or a comma-separated list such as test-tools,windows-selftest"
+        type: string
+        default: all
 
 permissions:
   contents: read
 
 jobs:
+  suites:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      all: ${{ steps.select.outputs.all }}
+      selected: ${{ steps.select.outputs.selected }}
+    steps:
+      - id: select
+        env:
+          SUITES: ${{ inputs.suites }}
+        run: |
+          set -euo pipefail
+          known=(unit-tests test-tools windows-selftest test-packages test-ddp-transport e2e-tests e2e-accounts type-coverage check-code-style check-syntax upstream-services)
+          selected=()
+          if [ "${SUITES// /}" != all ]; then
+            IFS=',' read -ra requested <<< "${SUITES// /}"
+            for name in "${requested[@]}"; do
+              [ -n "$name" ] || continue
+              if [[ " ${known[*]} " != *" $name "* ]]; then
+                echo "::error::Unknown suite '$name'. Use all or any of: ${known[*]}"
+                exit 1
+              fi
+              selected+=("$name")
+            done
+            if [ "${#selected[@]}" -eq 0 ]; then
+              echo "::error::No suites given. Use all or any of: ${known[*]}"
+              exit 1
+            fi
+          fi
+          echo "all=$([ "${#selected[@]}" -eq 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "selected=$(jq -cn '$ARGS.positional' --args -- "${selected[@]}")" >> "$GITHUB_OUTPUT"
+          echo "Suites: ${selected[*]:-all}" >> "$GITHUB_STEP_SUMMARY"
+
   unit-tests:
+    needs: suites
+    if: needs.suites.outputs.all == 'true' || contains(fromJSON(needs.suites.outputs.selected), 'unit-tests')
     uses: ./.github/workflows/unit-tests.yml
   test-tools:
+    needs: suites
+    if: needs.suites.outputs.all == 'true' || contains(fromJSON(needs.suites.outputs.selected), 'test-tools')
     uses: ./.github/workflows/test-tools.yml
   windows-selftest:
+    needs: suites
+    if: needs.suites.outputs.all == 'true' || contains(fromJSON(needs.suites.outputs.selected), 'windows-selftest')
     uses: ./.github/workflows/windows-selftest.yml
   test-packages:
+    needs: suites
+    if: needs.suites.outputs.all == 'true' || contains(fromJSON(needs.suites.outputs.selected), 'test-packages')
     uses: ./.github/workflows/test-packages.yml
   test-ddp-transport:
+    needs: suites
+    if: needs.suites.outputs.all == 'true' || contains(fromJSON(needs.suites.outputs.selected), 'test-ddp-transport')
     uses: ./.github/workflows/test-ddp-transport.yml
   e2e-tests:
+    needs: suites
+    if: needs.suites.outputs.all == 'true' || contains(fromJSON(needs.suites.outputs.selected), 'e2e-tests')
     uses: ./.github/workflows/e2e-tests.yml
   e2e-accounts:
+    needs: suites
+    if: needs.suites.outputs.all == 'true' || contains(fromJSON(needs.suites.outputs.selected), 'e2e-accounts')
     uses: ./.github/workflows/e2e-accounts.yml
   type-coverage:
+    needs: suites
+    if: needs.suites.outputs.all == 'true' || contains(fromJSON(needs.suites.outputs.selected), 'type-coverage')
     uses: ./.github/workflows/type-coverage.yml
   check-code-style:
+    needs: suites
+    if: needs.suites.outputs.all == 'true' || contains(fromJSON(needs.suites.outputs.selected), 'check-code-style')
     uses: ./.github/workflows/check-code-style.yml
   check-syntax:
+    needs: suites
+    if: needs.suites.outputs.all == 'true' || contains(fromJSON(needs.suites.outputs.selected), 'check-syntax')
     uses: ./.github/workflows/check-syntax.yml
   upstream-services:
+    needs: suites
+    if: needs.suites.outputs.all == 'true' || contains(fromJSON(needs.suites.outputs.selected), 'upstream-services')
     uses: ./.github/workflows/upstream-services.yml
