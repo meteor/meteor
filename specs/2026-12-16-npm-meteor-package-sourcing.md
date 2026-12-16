@@ -1,5 +1,5 @@
 ---
-status: implemented
+status: implementing
 project: meteor
 project-root: /Users/leonardo/Repositories/meteor
 created: 2026-12-16
@@ -49,6 +49,7 @@ Open decisions (unresolved before Phase 3/4 sign-off):
 - **Phase 2:** Add authoring and CLI support (`meteor add` with npm specifiers and an npm publish metadata generator).
 - **Phase 3:** Publish core packages and `METEOR@x.y.z` release pin maps to npm, and support optional `package.json` auto-activation.
 - **Phase 4:** Gate `RemoteCatalog` and SQLite catalog sync behind a legacy opt-in flag, then remove Atmosphere and Troposphere package fetching.
+- **Phase 5:** Replace compiled C/C++ native addons in `dev_bundle` (`sqlite3`, `kexec`, `pathwatcher`, `vscode-nsfw`) with built-in Node APIs and retain prebuilt N-API `@parcel/watcher` so `meteor-tool` builds and installs without Python, `node-gyp`, or a C++ compiler.
 
 ### Non-goals
 
@@ -56,6 +57,7 @@ Open decisions (unresolved before Phase 3/4 sign-off):
 - Changing runtime `packages/modules*` loaders or `import "meteor/<name>"` application syntax in Phases 0–3.
 - Removing Atmosphere before Phases 1–3 complete and pass acceptance checks.
 - Redesigning Cordova plugin distribution.
+- Replacing `@parcel/watcher` (already prebuilt via N-API) with `fs.watch` in Phase 5; defer full watcher consolidation until cross-platform recursive watching matches `@parcel/watcher` parity.
 
 ## Contracts
 
@@ -122,6 +124,13 @@ An npm-sourced Meteor package declares a `"meteor"` object in its `package.json`
 - **`meteor test-packages` for local and npm packages:** Running `meteor test-packages` against a local npm-formatted package directory continues through `explicitlyAddedLocalPackageDirs` and resolves `Package.onTest` plus the package's `devDependencies` from its own `node_modules`. Running `meteor test-packages` against a package installed via `NpmCatalog` executes `Package.onTest` without Atmosphere access.
 - **Offline automated simulation:** Automated tests simulate npm packages without a live registry using generated temporary `node_modules` fixtures, local `npm pack` tarballs, and an in-process local mock HTTP registry.
 
+### 7. Zero-compile `dev_bundle` tool dependencies
+
+- **SQLite replacement:** Replace `sqlite3` in [dev-bundle.js](../tools/cli/dev-bundle.js) and [catalog-remote.js](../tools/packaging/catalog/catalog-remote.js) with Node's built-in `node:sqlite` (`DatabaseSync`), keeping identical schema queries (`releaseVersions` in `v2.0.1/packages.data.db` and legacy remote catalog cache reads when Atmosphere opt-in is enabled).
+- **Process replacement:** Remove `kexec` from [dev-bundle-tool-package.js](../scripts/dev-bundle-tool-package.js) and update `springboard` / `oldSpringboard` in [main.js](../tools/cli/main.js) to spawn child Meteor processes via `child_process.spawn` with stdio inheritance, signal forwarding (`SIGINT`, `SIGTERM`, `SIGHUP`), and exit code propagation on all platforms.
+- **File watcher cleanup:** Remove `pathwatcher` and `vscode-nsfw` from [dev-bundle-tool-package.js](../scripts/dev-bundle-tool-package.js) and [safe-watcher-legacy.ts](../tools/fs/safe-watcher-legacy.ts); keep prebuilt N-API `@parcel/watcher` in [safe-watcher.ts](../tools/fs/safe-watcher.ts) and fall back directly to built-in `fs.watch` / `fs.watchFile`.
+- **Bundle script update:** Remove `sqlite3` from [dev-bundle-tool-package.js](../scripts/dev-bundle-tool-package.js) and delete the stale `sqlite3/deps` cleanup step in [generate-dev-bundle.sh](../scripts/generate-dev-bundle.sh) so `npm install` of `dev_bundle` tool dependencies requires zero native compilation.
+
 ## Design
 
 ```text
@@ -166,6 +175,15 @@ Only five areas outside `tools/packaging/` require behavioral updates:
 - **Unit tests (Jest):** Generate temporary directory trees with `package.json`, `node_modules/@scope/pkg/package.json`, `package.js`, and symlinks to simulate npm, Yarn, and pnpm store layouts.
 - **Self-tests and E2E (End-to-End) tests:** Install local `npm pack` `.tgz` tarballs via `file:` specs to test real archive layouts and non-symlinked caching. Run an in-process mock HTTP npm registry in `tools/tests/` bound to `127.0.0.1` on an ephemeral port, register teardown hooks to close it, and pass its URL via `npm_config_registry` so `meteor add <npm-spec>` and `npm install` run fully offline.
 
+### Phase 5: Zero-compile `dev_bundle` touchpoints
+
+- [dev-bundle-tool-package.js](../scripts/dev-bundle-tool-package.js): Drop `kexec`, `sqlite3`, `pathwatcher`, and `vscode-nsfw`; retain prebuilt `@parcel/watcher`.
+- [generate-dev-bundle.sh](../scripts/generate-dev-bundle.sh): Remove `sqlite3/deps` cleanup and ensure `npm rebuild` / C++ compilation is unnecessary during tool dependency installation.
+- [dev-bundle.js](../tools/cli/dev-bundle.js): Replace `sqlite3` callback lookups on `v2.0.1/packages.data.db` with synchronous `node:sqlite` `DatabaseSync` queries behind a clean read-only helper.
+- [catalog-remote.js](../tools/packaging/catalog/catalog-remote.js): Route legacy SQLite cache reads through `node:sqlite` `DatabaseSync` (or an async Promise wrapper if callers expect async methods).
+- [main.js](../tools/cli/main.js): Replace Unix `require('kexec')` in `springboard` / `oldSpringboard` with `child_process.spawn` plus signal forwarding matching Windows behavior.
+- [safe-watcher.ts](../tools/fs/safe-watcher.ts) and [safe-watcher-legacy.ts](../tools/fs/safe-watcher-legacy.ts): Remove `pathwatcher` and `vscode-nsfw` backends while preserving `fs.watch` / `fs.watchFile` fallback alongside `@parcel/watcher`.
+
 ## Security and data
 
 - **Code execution boundary:** Evaluating `package.js` executes package-author JavaScript at build time, unchanged from Atmosphere source packages. `NpmCatalog` reads only packages reachable from the application's dependency graph rather than scanning arbitrary filesystem paths.
@@ -180,6 +198,7 @@ Only five areas outside `tools/packaging/` require behavioral updates:
 - **Phase 2:** Running `meteor add <npm-spec>` installs the package and enables it in the project; running the authoring helper generates valid `package.json` `"meteor"` metadata and transfers `Npm.depends` into `dependencies`. Installing an unpublished package via `npm pack` (`file:*.tgz`) or symlink (`npm link` / `workspace:*`) validates `"meteor"` metadata, resolves `Npm.depends`, and executes `meteor test-packages` (including `Package.onTest` and `devDependencies`) without publishing to npm or querying Atmosphere.
 - **Phase 3:** An application with no Atmosphere network access builds using core packages and release pins sourced from npm; workspace symlinks rebuild on file changes while registry packages reuse cached isopacks.
 - **Phase 4:** Default builds succeed without querying Atmosphere or syncing the SQLite remote catalog, and legacy Atmosphere resolution runs only when explicitly opted in prior to removal.
+- **Phase 5:** Generating or installing `dev_bundle` tool dependencies installs zero compiled `.node` addons from source (`node-gyp` / C++ compiler not required), `springboard` preserves exit codes and forwarded signals across tool versions, `dev-bundle.js` resolves release versions via `node:sqlite`, and file watching works via `@parcel/watcher` or `fs.watch` / `fs.watchFile`.
 
 ## Risks and recovery
 
@@ -188,6 +207,8 @@ Only five areas outside `tools/packaging/` require behavioral updates:
 - **Duplicate singleton versions in transitive `node_modules` (Phase 1):** Multiple npm packages may pull incompatible major versions of one Meteor package. Fail with an actionable dependency path and package-manager `overrides` / `resolutions` guidance.
 - **Bootstrap order with compiler plugins (Phase 1–3):** Build plugins installed via npm must build before packages that use them, reusing Isobuild's existing plugin-first ordering.
 - **Irreversible Atmosphere shutdown (Phase 4):** Keep `RemoteCatalog` behind an explicit legacy flag for at least one release cycle before deleting [catalog-remote.js](../tools/packaging/catalog/catalog-remote.js) and [tropohouse.js](../tools/packaging/tropohouse.js), and settle all four open decisions in a dedicated decision record before Phase 3.
+- **Child process TTY/signal behavior without `kexec` (Phase 5):** Using `child_process.spawn` instead of POSIX `execve` introduces a thin parent process during `springboard`. Test `SIGINT`/`SIGTERM` forwarding, stdio inheritance, and non-zero exit codes in CLI unit/self-tests.
+- **Prebuilt `@parcel/watcher` availability (Phase 5):** Unsupported CPU/libc targets without a prebuild fall back to built-in `fs.watch` / `fs.watchFile` instead of requiring `node-gyp`.
 
 ## Execution checklist
 
@@ -198,6 +219,8 @@ Only five areas outside `tools/packaging/` require behavioral updates:
 - [x] Phase 2: Add `meteor add` npm support, the package authoring/publish metadata helper, and `meteor test-packages` support for local and `NpmCatalog` packages with `devDependencies`.
 - [x] Phase 3: Add release manifest and core package npm mapping in [npm-release.ts](../tools/packaging/npm-release.ts) and optional `package.json` auto-activation.
 - [x] Phase 4: Gate Atmosphere behind `METEOR_DISABLE_ATMOSPHERE` / `METEOR_ATMOSPHERE_MODE=legacy-opt-in` + `METEOR_ALLOW_ATMOSPHERE`.
+- [ ] Phase 5: Replace `sqlite3`, `kexec`, `pathwatcher`, and `vscode-nsfw` with `node:sqlite`, `child_process.spawn`, and `fs.watch` / `fs.watchFile` fallback across [dev-bundle-tool-package.js](../scripts/dev-bundle-tool-package.js), [generate-dev-bundle.sh](../scripts/generate-dev-bundle.sh), [dev-bundle.js](../tools/cli/dev-bundle.js), [catalog-remote.js](../tools/packaging/catalog/catalog-remote.js), [main.js](../tools/cli/main.js), [safe-watcher.ts](../tools/fs/safe-watcher.ts), and [safe-watcher-legacy.ts](../tools/fs/safe-watcher-legacy.ts).
+- [ ] Phase 5: Verify `dev_bundle` generation and unit/CLI tests pass without source native addon compilation (`npm_config_build_from_source` unnecessary).
 - [ ] Phase 3–4 (post-release / deferred): Publish core packages to public npm and delete [catalog-remote.js](../tools/packaging/catalog/catalog-remote.js) and [tropohouse.js](../tools/packaging/tropohouse.js) after one transition cycle.
 
 ## Verification results
@@ -215,3 +238,4 @@ Acceptance status:
 - **Phase 1:** Passed in unit and offline fixture tests (`NpmCatalog`, `PackageMap`, `IsopackCache`, `npm pack` + `startMockNpmRegistry`). Full Isobuild compilation (`./meteor self-test`) skipped — `dev_bundle` is not built in this checkout.
 - **Phase 2:** Passed in unit and offline `npm install` / `file:*.tgz` tests (`installNpmMeteorPackage`, `writeNpmManifestForPackage`, `resolveTestPackageTarget`). End-to-end `meteor test-packages` runtime execution skipped — `dev_bundle` is not built in this checkout.
 - **Phase 3–4:** Passed in unit and offline simulation tests (`release.load` via `@meteorjs/release`, `getAutoActivatedNpmPackages`, `isAtmosphereEnabled`, zero calls to `catalog.official`). Live npm registry publishing and legacy deletion of `catalog-remote.js` / `tropohouse.js` are deferred per `## Risks and recovery`.
+- **Phase 5:** Pending implementation.
