@@ -1,4 +1,5 @@
 import { Meteor } from 'meteor/meteor';
+import { MongoDB } from './mongo_common';
 
 /**
  * SharedChangeStream — one MongoDB change stream shared per collection.
@@ -12,10 +13,15 @@ import { Meteor } from 'meteor/meteor';
  * It owns the cursor lifecycle: an error/close restarts from the last resume
  * token (startAfter), replaying events missed while reconnecting. A resumable
  * restart replaces only the cursor; drivers are untouched. A NON-resumable error
- * (the token aged out of the oplog) instead drops the token, reopens from a fresh
- * start time, and reconciles each driver with the collection for the events lost
- * during the gap (see _restart / _resyncDrivers).
+ * (e.g. the token aged out of the oplog) instead drops the token, reopens from a
+ * fresh start time, and reconciles each driver with the collection for the events
+ * lost during the gap (see _restart / _resyncDrivers).
  */
+// Events after which the collection no longer holds the documents its drivers
+// publish: it was dropped or renamed away (alone or with its database), or the
+// server is invalidating the cursor for one of those reasons.
+const COLLECTION_GONE_OPERATIONS = ['drop', 'rename', 'dropDatabase', 'invalidate'];
+
 export class SharedChangeStream {
   constructor(mongoHandle, collectionName, onEmpty) {
     this._mongoHandle = mongoHandle;
@@ -26,8 +32,17 @@ export class SharedChangeStream {
     this._drivers = new Set();
     this._changeStream = null;
     this._stopped = false;
-    // Last seen resume token; a restart replays from here (startAfter).
+    // Where a restart reopens the stream (startAfter): the resume token the
+    // node driver caches per the change streams spec, which advances past the
+    // last event while other collections write (postBatchResumeToken).
     this._resumeToken = null;
+    // Replay from the original watch position if the first pull fails before
+    // the driver receives a token.
+    this._startAtOperationTime = null;
+    // A split event is delivered only after every fragment arrives. Keep both
+    // this assembly and the last fragment's token across resumable restarts:
+    // MongoDB resumes at the NEXT fragment, not at the start of the event.
+    this._pendingSplitEvent = null;
     // In-flight open, so concurrent callers share one watch() instead of
     // racing a second cursor.
     this._startPromise = null;
@@ -35,6 +50,12 @@ export class SharedChangeStream {
     // Set when a restart is triggered by a non-resumable error so the reopened
     // stream reconciles its drivers with the collection (see _restart).
     this._historyLost = false;
+    // A cursor opened while _historyLost is set, whose pump has not started
+    // yet (see _open and _restart).
+    this._heldStream = null;
+    // Op time the reopened stream's resync is guaranteed to cover (set in _open
+    // on a non-resumable reopen); lets drivers release fences up to it.
+    this._resyncFloorOperationTime = null;
     // Serialize _restart: a second error firing on the freshly reopened cursor
     // while the previous restart is still awaiting its reconcile must not run a
     // second restart (and a second resync) concurrently. It coalesces into one
@@ -44,10 +65,14 @@ export class SharedChangeStream {
     // Consecutive failures; grows the retry delay so a persistently broken
     // stream (e.g. mid-shutdown) backs off instead of spinning ~10x/sec.
     this._restartFailures = 0;
-    // Whether the CURRENT cursor's failure has already been counted. The driver
-    // emits both 'error' and 'close' for one failure, so this de-dupes the count;
-    // reset in _open for each fresh cursor.
+    // Whether the CURRENT cursor's failure has already been counted. One cursor
+    // can fail twice (an incomplete split event, then an error while its restart
+    // is pending), so this de-dupes the count; reset in _open for each fresh
+    // cursor.
     this._failureCounted = false;
+    // Whether the event being dispatched leaves more events of its getMore
+    // reply behind (see hasUndeliveredChanges).
+    this._moreFetched = false;
   }
 
   get size() {
@@ -94,19 +119,30 @@ export class SharedChangeStream {
     // Pin the start time before opening: otherwise the stream begins whenever
     // mongo processes the $changeStream command, and writes landing in that gap
     // are dropped. Skipped on resume (the token already pins the start).
-    let startAtOperationTime;
-    if (!this._resumeToken) {
+    let startAtOperationTime = this._historyLost ? null : this._startAtOperationTime;
+    this._resyncFloorOperationTime = null;
+    if (!this._resumeToken && !startAtOperationTime) {
       try {
         const pingRes = await this._mongoHandle.db.command({ ping: 1 });
         startAtOperationTime = pingRes?.operationTime;
       } catch (e) {
         // Best-effort; falls back to mongo's default of "now".
       }
+      // Reopening after a non-resumable error: the resync (see _restart) reads
+      // the collection after this ping, so it covers every event at or before
+      // it. Start strictly after it — startAtOperationTime is inclusive, and the
+      // failing event (e.g. an oversized one, #14763) is often the latest op, so
+      // an inclusive start would hit it again until another write lands.
+      if (this._historyLost && startAtOperationTime) {
+        this._resyncFloorOperationTime = startAtOperationTime;
+        startAtOperationTime = new MongoDB.Timestamp(startAtOperationTime.add(1));
+      }
+      this._startAtOperationTime = startAtOperationTime;
     }
 
     if (this._stopped) return;
 
-    // Empty pipeline so mongo delivers EVERY event: a server-side filter would
+    // Do not filter events: a server-side filter would
     // skip events, so _setLastProcessedOperationTime wouldn't advance for their
     // clusterTime while the fence still targets it — wedging _waitUntilCaughtUp.
     // Per-document filtering happens in each driver's matcher instead.
@@ -120,66 +156,195 @@ export class SharedChangeStream {
       changeStreamOptions.startAtOperationTime = startAtOperationTime;
     }
 
-    const changeStream = collection.watch([], changeStreamOptions);
+    const changeStream = collection.watch([
+      { $changeStreamSplitLargeEvent: {} },
+    ], changeStreamOptions);
     this._changeStream = changeStream;
     // Fresh cursor: its failure (if any) has not been counted yet.
     this._failureCounted = false;
+    this._moreFetched = false;
 
-    changeStream.on('change', Meteor.bindEnvironment((change) => {
-      this._onChange(change);
-    }));
+    // _onChange drops every event while _historyLost is set, and a dropped
+    // event never advances its drivers: a fence waiting on that write would
+    // park until the next one. So a cursor opened to recover from history
+    // loss delivers nothing until _restart has cleared the flag and started
+    // its pump (see _pumpHeldStream).
+    if (this._historyLost) {
+      this._heldStream = changeStream;
+    } else {
+      this._pump(changeStream);
+    }
+  }
 
-    changeStream.on('error', Meteor.bindEnvironment((error) => {
-      // Only the active stream restarts; ignore a superseded one.
-      if (this._stopped || this._changeStream !== changeStream) return;
-      console.error('ChangeStream error:', {
+  // Start the pump of a cursor that _open held back. A cursor that has been
+  // replaced or closed since is left alone.
+  _pumpHeldStream() {
+    const held = this._heldStream;
+    this._heldStream = null;
+    if (held && held === this._changeStream && !this._stopped) {
+      this._pump(held);
+    }
+  }
+
+  // Pulls events with next() instead of listening for 'change'. A listener
+  // also gets 'close' each time the driver replaces its cursor to resume, so
+  // restarting on 'close' threw away a stream the driver had already resumed
+  // and reopened it from our own, older token. next() resumes inside the
+  // driver for as long as each resume succeeds and rejects only once the
+  // stream is finished, which leaves _onStreamError a single failure path.
+  _pump(changeStream) {
+    // The driver's cached token belongs to the event just returned: read it
+    // before the next pull can move it.
+    const dispatch = Meteor.bindEnvironment(
+      (change) => this._onChange(change, changeStream.resumeToken)
+    );
+    const fail = Meteor.bindEnvironment((error) => this._onStreamError(changeStream, error));
+    (async () => {
+      while (!this._stopped && this._changeStream === changeStream) {
+        let change;
+        try {
+          change = await changeStream.next();
+        } catch (error) {
+          fail(error);
+          return;
+        }
+        if (this._stopped || this._changeStream !== changeStream) return;
+        // Set before the dispatch and left until the next pull returns, so it
+        // also covers the event that is on its way from the driver's buffer.
+        this._moreFetched = (changeStream.cursor?.bufferedCount?.() ?? 0) > 0;
+        dispatch(change);
+      }
+    })();
+  }
+
+  // Whether the event dispatched last left more events of its getMore reply
+  // behind in the driver, so more are about to be dispatched without another
+  // round trip. The pump records it at each dispatch: it describes that event,
+  // not the stream at the time of the call. MongoDB applies a multi-document
+  // delete in batches whose events share a clusterTime, and nothing in an
+  // event marks the last one; this is how a driver learns that the rest of
+  // such a batch is on its way (see
+  // ChangeStreamObserveDriver._setLastProcessedOperationTime).
+  //
+  // It cannot see past the reply: a batch whose events are split across two
+  // replies looks complete at the cut. A reply is cut at 16MB, at the getMore
+  // batch size (the node driver asks for 1000 events), and at 101 events for
+  // the first reply of a cursor that was just opened or resumed. Reads the node
+  // driver's internal cursor; false if that ever moves.
+  hasUndeliveredChanges() {
+    return this._moreFetched;
+  }
+
+  // The driver is done with this stream: a resume attempt failed, the error is
+  // not resumable, or the server ended the cursor (e.g. after an invalidate).
+  _onStreamError(changeStream, error) {
+    // _closeStream() replaces this._changeStream before closing, so a
+    // deliberate close (and a superseded stream) won't loop into a restart.
+    if (this._stopped || this._changeStream !== changeStream) return;
+    const closed = this._isStreamClosedError(error);
+    console.error(
+      closed
+        ? 'ChangeStream closed unexpectedly, scheduling restart:'
+        : 'ChangeStream error:',
+      {
         collectionName: this._collectionName,
         driverCount: this._drivers.size,
         resumeTokenPresent: !!this._resumeToken,
         error,
-      });
-      // A non-resumable error means the resume token is no longer in the oplog,
-      // so watch() reopens but every getMore fails with the same error again —
-      // an endless error→restart loop that re-sends the dead token. Drop the
-      // token so the restart falls back to startAtOperationTime (now), and flag
-      // the stream so the reopened cursor reconciles its drivers: events in the
+      }
+    );
+    if (this._isNonResumableError(error)) {
+      // Resuming from the token can never succeed (it aged out of the oplog,
+      // or the next event is over 16MB), so reopening with it would fail on
+      // every getMore again: an endless error→restart loop. Drop the token so
+      // the restart falls back to startAtOperationTime (now), and flag the
+      // stream so the reopened cursor reconciles its drivers: events in the
       // lost window were never delivered.
-      if (this._isNonResumableError(error)) {
-        this._resumeToken = null;
+      this._resumeToken = null;
+      this._pendingSplitEvent = null;
+      this._historyLost = true;
+    } else if (!this._historyLost) {
+      // Empty batches can advance the driver's token even before its first
+      // event. If the first read failed before any reply, _open can still
+      // replay from the original start time.
+      this._resumeToken = changeStream.resumeToken ?? this._resumeToken;
+      if (!this._resumeToken && !this._startAtOperationTime) {
+        // The initial ping also failed. Reconcile the observers on reopen.
         this._historyLost = true;
       }
-      this._noteFailure();
-      this._scheduleRestart(this._restartDelay(
-        Meteor?.settings?.packages?.mongo?.changeStream?.delay?.error || 100
-      ));
-    }));
-
-    changeStream.on('close', Meteor.bindEnvironment(() => {
-      // _closeStream() replaces this._changeStream before closing, so a
-      // deliberate close fails this check and won't loop into a restart.
-      if (this._stopped || this._changeStream !== changeStream) return;
-      console.error('ChangeStream closed unexpectedly, scheduling restart:', {
-        collectionName: this._collectionName,
-        driverCount: this._drivers.size,
-        resumeTokenPresent: !!this._resumeToken,
-      });
-      this._noteFailure();
-      this._scheduleRestart(this._restartDelay(
-        Meteor?.settings?.packages?.mongo?.changeStream?.delay?.close || 100
-      ));
-    }));
+    }
+    this._noteFailure();
+    const delays = Meteor?.settings?.packages?.mongo?.changeStream?.delay;
+    this._scheduleRestart(this._restartDelay(
+      (closed ? delays?.close : delays?.error) || 100
+    ));
   }
 
-  _onChange(change) {
-    if (this._stopped) return;
+  // What next() rejects with when the server ended the cursor (the collection
+  // was dropped or renamed) rather than failing a command. A close we asked
+  // for never gets this far: _onStreamError ignores a superseded stream.
+  _isStreamClosedError(error) {
+    return (
+      error?.message === 'ChangeStream is closed' ||
+      error?.name === 'MongoCursorExhaustedError'
+    );
+  }
+
+  // resumeToken is where a restart resumes once this event is handled: the
+  // driver's cached token (see _pump), which for the last event of a batch can
+  // already be past the event's own _id.
+  _onChange(change, resumeToken) {
+    // Once a cursor needs resync, none of its remaining events can release a
+    // fence or repopulate the discarded token while the restart is scheduled.
+    // _restart clears _historyLost only after opening the replacement cursor,
+    // with every driver's fence hold already in place.
+    if (this._stopped || this._historyLost) return;
+
+    if (COLLECTION_GONE_OPERATIONS.includes(change?.operationType)) {
+      this._recoverFromCollectionGone(change.operationType);
+      return;
+    }
+
+    // A stream that caches no token (one substituted for the driver's) hands
+    // over null. The event's own _id is then the position to resume from, for
+    // a fragment of a split event as much as for a whole one.
+    resumeToken = resumeToken ?? change?._id;
+
+    if (change?.splitEvent) {
+      const { fragment, of } = change.splitEvent;
+      const pending = this._pendingSplitEvent;
+      if (!change._id || !Number.isInteger(fragment) || !Number.isInteger(of) ||
+          fragment < 1 || fragment > of ||
+          (pending ? fragment !== pending.fragment + 1 || of !== pending.of : fragment !== 1)) {
+        this._recoverFromIncompleteEvent();
+        return;
+      }
+
+      const { splitEvent, ...fields } = change;
+      if (pending) {
+        Object.assign(pending.change, fields);
+        pending.fragment = fragment;
+      } else {
+        this._pendingSplitEvent = { change: fields, fragment, of };
+      }
+      this._resumeToken = resumeToken;
+      if (fragment < of) return;
+      change = this._pendingSplitEvent.change;
+      this._pendingSplitEvent = null;
+    } else if (this._pendingSplitEvent) {
+      // An interrupted sequence cannot be published or silently skipped. The
+      // same resync used for history loss recovers the collection's state.
+      this._recoverFromIncompleteEvent();
+      return;
+    }
 
     // A delivered event means the reopened stream is healthy again; clear the
     // consecutive-failure count that drives restart backoff (see _restartDelay).
     this._restartFailures = 0;
 
     // Remember the resume token so a restart picks up here (see _open).
-    if (change && change._id) {
-      this._resumeToken = change._id;
+    if (resumeToken) {
+      this._resumeToken = resumeToken;
     }
 
     // Multicast to every driver; each runs its own matcher/projection, advances
@@ -198,13 +363,47 @@ export class SharedChangeStream {
     }
   }
 
-  // Non-resumable == the resume point itself is gone, so resuming from the stored
-  // token can never succeed and we must restart from a fresh start time:
+  _recoverFromIncompleteEvent() {
+    console.error('ChangeStream received an incomplete split event:', {
+      collectionName: this._collectionName,
+    });
+    this._pendingSplitEvent = null;
+    this._resumeToken = null;
+    this._historyLost = true;
+    this._noteFailure();
+    this._scheduleRestart(this._restartDelay(100));
+  }
+
+  // The collection's documents went away without a delete event for any of
+  // them, so every driver still publishes them. Reconcile the drivers with
+  // what is there now through the history-lost resync, as the oplog driver
+  // re-polls on a drop. The server ends the cursor after these events and
+  // next() rejects (see _onStreamError); scheduling the restart here does not
+  // depend on that.
+  _recoverFromCollectionGone(operationType) {
+    console.error('ChangeStream collection dropped or renamed, resyncing its observers:', {
+      collectionName: this._collectionName,
+      operationType,
+    });
+    this._pendingSplitEvent = null;
+    this._resumeToken = null;
+    this._historyLost = true;
+    this._noteFailure();
+    this._scheduleRestart(this._restartDelay(
+      Meteor?.settings?.packages?.mongo?.changeStream?.delay?.close || 100
+    ));
+  }
+
+  // Non-resumable == resuming from the stored token can never succeed, so we must
+  // restart from a fresh start time:
   //   - ChangeStreamHistoryLost (286): the token aged out of the oplog.
   //   - ChangeStreamFatalError (280): the server declared the stream unusable.
+  //   - BSONObjectTooLarge (10334): a field cannot be split small enough by
+  //     $changeStreamSplitLargeEvent. Retain recovery for this residual case;
+  //     retrying the same token would still fail forever.
   // Everything else is treated as RESUMABLE and keeps the token. This matters:
-  // the mongo driver retries resumable errors internally and only emits an
-  // 'error' event after its own retry gives up, re-emitting the ORIGINAL error —
+  // the mongo driver resumes resumable errors internally and next() rejects only
+  // after a resume attempt fails, with the ORIGINAL error —
   // for a connectivity outage that is a MongoNetworkError (or CursorNotFound),
   // which the driver classifies as resumable by type, NOT by any error label. So
   // we must not treat "no ResumableChangeStreamError label" as non-resumable, or
@@ -214,7 +413,8 @@ export class SharedChangeStream {
     if (!error) return false;
     return (
       error.code === 286 || error.codeName === 'ChangeStreamHistoryLost' ||
-      error.code === 280 || error.codeName === 'ChangeStreamFatalError'
+      error.code === 280 || error.codeName === 'ChangeStreamFatalError' ||
+      error.code === 10334 || error.codeName === 'BSONObjectTooLarge'
     );
   }
 
@@ -228,8 +428,8 @@ export class SharedChangeStream {
     }, delayMs);
   }
 
-  // Count a failure of the current cursor at most once, even though the driver
-  // emits both 'error' and 'close' for a single failure. Reset per cursor in
+  // Count a failure of the current cursor at most once, even if it fails twice
+  // (see _failureCounted). Reset per cursor in
   // _open. (A failed REOPEN is counted directly in _restart's catch — no cursor
   // was created there, so this flag doesn't apply.)
   _noteFailure() {
@@ -264,6 +464,11 @@ export class SharedChangeStream {
       resumeTokenPresent: !!this._resumeToken,
     });
     try {
+      // The reopened cursor goes live before each driver's resync runs, so hold
+      // fence releases until that driver is reconciled (see _endResyncHold).
+      if (this._historyLost) {
+        for (const driver of this._drivers) driver._resyncPending = true;
+      }
       await this._closeStream();
       if (this._stopped) return;
       // Reopen via the shared guard so a mid-restart subscriber awaits it too.
@@ -274,7 +479,11 @@ export class SharedChangeStream {
       // reschedules still reconciles on the retry.
       if (this._historyLost && !this._stopped) {
         this._historyLost = false;
-        await this._resyncDrivers();
+        // The replacement cursor has delivered nothing so far (see _open).
+        // Its events are no longer dropped and every driver's fence hold is
+        // in place, so it can start; the resync below copes with live events.
+        this._pumpHeldStream();
+        await this._resyncDrivers(this._resyncFloorOperationTime);
       }
       // Note: _restartFailures is NOT reset here. A successful reopen does not
       // mean the stream is healthy — it may error again immediately. Only an
@@ -309,18 +518,24 @@ export class SharedChangeStream {
   // Reconcile every attached driver with the collection after a non-resumable
   // gap. Best-effort and isolated per driver: a failed reconcile is logged, not
   // rethrown, so it can never wedge or re-loop the stream that just recovered.
-  async _resyncDrivers() {
+  // caughtUpTo (optional) is an op time the resync is known to cover.
+  async _resyncDrivers(caughtUpTo) {
     for (const driver of [...this._drivers]) {
       if (this._stopped) return;
       if (driver._stopped) continue;
       try {
-        await driver._resyncAfterHistoryLost();
+        await driver._resyncAfterHistoryLost(caughtUpTo);
       } catch (error) {
         console.error('ChangeStream resync after history loss failed:', {
           collectionName: this._collectionName,
           driverId: driver._id,
           error,
         });
+      } finally {
+        // A resync that threw before reaching its own cleanup would otherwise
+        // keep holding fence releases, hanging every later write on this
+        // collection.
+        if (driver._resyncPending) driver._endResyncHold();
       }
     }
   }
@@ -328,6 +543,7 @@ export class SharedChangeStream {
   async _closeStream() {
     const stream = this._changeStream;
     this._changeStream = null;
+    this._heldStream = null;
     if (stream) {
       try {
         await stream.close();
@@ -340,6 +556,7 @@ export class SharedChangeStream {
   async _stop() {
     if (this._stopped) return;
     this._stopped = true;
+    this._pendingSplitEvent = null;
     if (this._restartTimer) {
       clearTimeout(this._restartTimer);
       this._restartTimer = null;

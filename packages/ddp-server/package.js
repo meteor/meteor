@@ -1,6 +1,6 @@
 Package.describe({
   summary: "Meteor's latency-compensated distributed data server",
-  version: '3.4.1-rc360.0',
+  version: '3.6.2',
   documentation: null,
 });
 
@@ -8,6 +8,7 @@ Npm.depends({
   "uWebSockets.js": "git+https://github.com/unetworking/uWebSockets.js#v20.67.0",
   "permessage-deflate2": "0.1.8",
   sockjs: "0.3.24",
+  "websocket-driver": "0.8.3",
   "lodash.once": "4.1.1",
   "lodash.isempty": "4.4.0",
   "lodash.isstring": "4.0.1",
@@ -73,6 +74,7 @@ Package.onTest(function (api) {
   api.use("livedata", ["client", "server"]);
   api.use("mongo", ["client", "server"]);
   api.use("test-helpers", ["client", "server"]);
+  api.use(["socket-stream-client", "webapp"], "server");
   api.use([
     "tinytest",
     "random",

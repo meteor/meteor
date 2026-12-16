@@ -117,6 +117,122 @@ Tinytest.addAsync(
   }
 );
 
+// Selectors whose local re-match can diverge from MongoDB must fall back too,
+// so a document MongoDB excluded cannot arrive via a live change event
+// (see LocalCollection._liveReMatchDivergence).
+Tinytest.addAsync(
+  'changestream - cursorSupported rejects divergent selectors',
+  async function (test) {
+    const c = makeCollection();
+
+    const supported = async function (expected, selector, options) {
+      const handle = await c
+        .find(selector, options)
+        .observeChanges({ added() {} });
+      test.equal(
+        isChangeStreamDriver(handle),
+        expected,
+        EJSON.stringify({ selector, options })
+      );
+      handle.stop();
+    };
+
+    // Divergent: numeric/negated $type, negated $elemMatch, PCRE-only regex.
+    await supported(false, { foo: { $type: 'double' } });
+    await supported(false, { foo: { $type: 1 } });
+    await supported(false, { foo: { $not: { $type: 4 } } });
+    await supported(false, { foo: { $not: { $elemMatch: { y: 2 } } } });
+    await supported(false, { $nor: [{ foo: { $elemMatch: { y: 2 } } }] });
+    await supported(false, { foo: { $regex: '\\Aabc' } });
+    await supported(false, { foo: /\Aabc/ });
+    // Collation with no faithful Intl.Collator equivalent falls back.
+    await supported(
+      false,
+      { foo: 'abc' },
+      { collation: { locale: 'en', strength: 2, caseLevel: true } }
+    );
+
+    // Safe: plain $elemMatch, ordinary regex and plain collation stay live.
+    await supported(true, { foo: { $elemMatch: { y: 2 } } });
+    await supported(true, { foo: { $regex: '^abc.*z$' } });
+    await supported(true, { foo: /^abc\d+$/i });
+    await supported(
+      true,
+      { foo: 'abc' },
+      { collation: { locale: 'en', strength: 2 } }
+    );
+  }
+);
+
+// Real-document coverage for the divergence fallback checked by cursorSupported
+// above: once Change Streams decline the cursor, a subscriber must only ever see
+// what MongoDB's query returns. `\A` anchors the match to the start of the
+// string in MongoDB's PCRE, but is a literal "A" in a JS RegExp, so Minimongo's
+// re-match diverges from MongoDB. A live driver re-checks later events with
+// Minimongo and would leak a MongoDB-excluded document; the polling fallback
+// cannot, because it re-queries MongoDB.
+Tinytest.addAsync(
+  'changestream - divergent selector polls MongoDB and never leaks excluded docs',
+  async function (test) {
+    const c = makeCollection();
+
+    const events = [];
+    const handle = await c.find({ foo: /\Aabc/ }).observeChanges({
+      added(id, fields) { events.push({ type: 'added', id, fields }); },
+      changed(id, fields) { events.push({ type: 'changed', id, fields }); },
+      removed(id) { events.push({ type: 'removed', id }); },
+    });
+
+    // The divergent selector must decline Change Streams (and oplog) and poll.
+    const driver = handle._multiplexer._observeDriver;
+    test.isFalse(
+      driver._usesChangeStreams === true,
+      'divergent selector must not use change streams'
+    );
+    test.isFalse(
+      driver._usesOplog === true,
+      'divergent selector must not use oplog'
+    );
+
+    try {
+      // MongoDB excludes this ("Aabcxyz" does not start with "abc"), but
+      // Minimongo's /\Aabc/ matches the literal "Aabc" substring, so a live
+      // driver would re-match it locally and leak it.
+      await c.insertAsync({ _id: 'excluded', foo: 'Aabcxyz' });
+      // MongoDB includes this ("abcdef" starts with "abc"); Minimongo would not
+      // match it. It proves the fallback still delivers valid results.
+      await c.insertAsync({ _id: 'allowed', foo: 'abcdef' });
+
+      test.isTrue(
+        await waitFor(() =>
+          events.some(e => e.type === 'added' && e.id === 'allowed'), 5000
+        ),
+        'a MongoDB-matching document must be delivered by the polling fallback'
+      );
+      test.isFalse(
+        events.some(e => e.id === 'excluded'),
+        'a document MongoDB excludes must never reach the observer'
+      );
+
+      // An update that keeps the excluded doc out of MongoDB's result set must
+      // not surface it either, though Minimongo would still "match" it.
+      events.length = 0;
+      await c.updateAsync('excluded', { $set: { foo: 'Aabc-updated' } });
+      await c.updateAsync('allowed', { $set: { marker: 1 } });
+      test.isTrue(
+        await waitFor(() => events.some(e => e.id === 'allowed'), 5000),
+        'updates to a MongoDB-matching document must be delivered'
+      );
+      test.isFalse(
+        events.some(e => e.id === 'excluded'),
+        'updates to an excluded document must stay hidden'
+      );
+    } finally {
+      handle.stop();
+    }
+  }
+);
+
 // ============================================================================
 // BASIC CRUD OPERATIONS TESTS
 // ============================================================================
@@ -2116,6 +2232,50 @@ Tinytest.addAsync(
   }
 );
 
+Tinytest.addAsync(
+  'changestream - a failed start does not cause an unhandled rejection',
+  async function (test) {
+    const c = makeCollection();
+    const mongo = MongoInternals.defaultRemoteCollectionDriver().mongo;
+    const originalAcquire = mongo._acquireSharedChangeStream;
+    const originalDebug = Meteor._debug;
+    const debugCalls = [];
+    const unhandled = [];
+    const onUnhandled = (error) => unhandled.push(error);
+    const startError = new Error('simulated change stream start failure');
+
+    process.on('unhandledRejection', onUnhandled);
+    // Capture the failure notification and keep it out of the test output.
+    Meteor._debug = (...args) => debugCalls.push(args);
+    mongo._acquireSharedChangeStream = function (collectionName) {
+      if (collectionName !== c._name) {
+        return originalAcquire.apply(this, arguments);
+      }
+      return {
+        addDriver: async () => { throw startError; },
+        removeDriver: async () => {},
+      };
+    };
+
+    let handle;
+    try {
+      handle = await c.find({}).observeChanges({ added() {} });
+      test.isTrue(isChangeStreamDriver(handle));
+
+      await new Promise(r => setTimeout(r, 50));
+      test.equal(unhandled.length, 0, 'the failed start should not reject unhandled');
+      test.equal(debugCalls.length, 1, 'the failed start should be reported once');
+      test.matches(debugCalls[0][0], new RegExp(`"${c._name}" failed to start`));
+      test.isTrue(debugCalls[0][1] === startError, 'the report should carry the start error');
+    } finally {
+      handle?.stop();
+      mongo._acquireSharedChangeStream = originalAcquire;
+      Meteor._debug = originalDebug;
+      process.removeListener('unhandledRejection', onUnhandled);
+    }
+  }
+);
+
 // ============================================================================
 // STOP CALLBACK TESTS
 // ============================================================================
@@ -2644,7 +2804,7 @@ Tinytest.addAsync(
         { code: 286, codeName: 'ChangeStreamHistoryLost' }
       );
       historyLost.errorLabels = ['NonResumableChangeStreamError'];
-      streamBefore.emit('error', historyLost);
+      shared._onStreamError(streamBefore, historyLost);
 
       // The token must be dropped so the pending restart falls back to
       // startAtOperationTime instead of re-sending the dead token forever.
@@ -2807,13 +2967,19 @@ Tinytest.addAsync(
       // carries NO ResumableChangeStreamError label and is not code 286/280. It
       // must NOT clear the still-valid token or force a full-collection resync —
       // resuming via startAfter will succeed once the topology recovers. Token
-      // handling runs synchronously in the 'error' handler, so assert immediately.
+      // handling runs synchronously in _onStreamError, so assert immediately.
       const networkErr = Object.assign(new Error('connection reset by peer'), {
         hasErrorLabel: () => false,
       });
-      streamBefore.emit('error', networkErr);
+      shared._onStreamError(streamBefore, networkErr);
 
-      test.equal(shared._resumeToken, token, 'resume token preserved on a resumable network error');
+      // Kept, and taken from the driver's spec-cached token when it has one.
+      test.isTrue(!!shared._resumeToken, 'resume token kept on a resumable network error');
+      test.equal(
+        shared._resumeToken,
+        streamBefore.resumeToken ?? token,
+        'restart resumes from the driver\'s cached resume token'
+      );
       test.isFalse(shared._historyLost, 'history-lost not flagged for a resumable error');
     } finally {
       // Stop before the restart timer reopens with the preserved token.
@@ -2840,11 +3006,1269 @@ Tinytest.addAsync(
       const fatal = Object.assign(new Error('change stream fatal'), {
         code: 280, codeName: 'ChangeStreamFatalError',
       });
-      streamBefore.emit('error', fatal);
+      shared._onStreamError(streamBefore, fatal);
 
       test.equal(shared._resumeToken, null, 'token cleared on a fatal (280) error');
       test.isTrue(shared._historyLost, 'history-lost flagged on a fatal (280) error');
     } finally {
+      handle.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - split support selects a usable driver for each server version (#14787)',
+  async test => {
+    const mongo = defaultMongo();
+    const admin = mongo.db.admin;
+    const reasons = mongo._changeStreamServerReasons;
+    try {
+      for (const [version, expected] of [
+        ['6.0.8', false], ['6.0.9', true], ['6.0.10', true],
+        ['7.0.0', true], ['8.0.0', true], ['unknown', false],
+      ]) {
+        mongo._changeStreamServerReasons = undefined;
+        mongo.db.admin = function () {
+          const result = admin.call(this);
+          result.serverInfo = async () => ({ version });
+          return result;
+        };
+        const c = makeCollection();
+        const handle = await c.find({}).observeChanges({ added() {} });
+        try {
+          test.equal(isChangeStreamDriver(handle), expected, `server ${version}`);
+        } finally {
+          await handle.stop();
+        }
+      }
+    } finally {
+      mongo.db.admin = admin;
+      mongo._changeStreamServerReasons = reasons;
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - the next observer retries a support check that threw (#14895)',
+  async test => {
+    const remote = new MongoInternals.RemoteCollectionDriver(process.env.MONGO_URL);
+    const { db } = remote.mongo;
+    const dbCommand = db.command;
+    let failNextPing = true;
+    db.command = async function (command, options) {
+      if (command?.ping && failNextPing) {
+        failNextPing = false;
+        throw new Error('simulated temporary ping failure');
+      }
+      return dbCommand.call(this, command, options);
+    };
+    const observeNewCollection = () =>
+      new Mongo.Collection('changestream_test_' + Random.id(), { _driver: remote })
+        .find({})
+        .observeChanges({ added() {} });
+    const handles = [];
+    try {
+      handles.push(await observeNewCollection());
+      test.isFalse(isChangeStreamDriver(handles[0]), 'the observer whose check threw falls back');
+      handles.push(await observeNewCollection());
+      test.isTrue(isChangeStreamDriver(handles[1]), 'the next observer uses Change Streams once the check succeeds');
+    } finally {
+      try {
+        for (const handle of handles) await handle.stop();
+      } finally {
+        await remote.mongo.close();
+      }
+    }
+  }
+);
+
+// Every test below consumes real server-generated fragments. A batch size of
+// one lets us interrupt delivery between fragments rather than only between
+// complete events in one getMore batch.
+const withLargeChangeStream = async (test, options, run) => {
+  const c = makeCollection();
+  const raw = c.rawCollection();
+  await raw.insertOne({ _id: 'big', big: 'a'.repeat(9 * 1024 * 1024), v: 0 });
+  if (options.preImages) {
+    await c.rawDatabase().command({ collMod: c._name, changeStreamPreAndPostImages: { enabled: true } });
+  }
+
+  const opens = [];
+  const mongo = defaultMongo();
+  const rawCollection = mongo.rawCollection;
+  const watch = raw.watch;
+  mongo.rawCollection = function (name) {
+    const collection = rawCollection.call(this, name);
+    if (name === c._name) {
+      collection.watch = function (pipeline, watchOptions) {
+        opens.push({ ...watchOptions });
+        const stream = watch.call(this, pipeline, { ...watchOptions, batchSize: 1 });
+        return options.wrapStream ? options.wrapStream(stream) : stream;
+      };
+    }
+    return collection;
+  };
+  const events = [];
+  let handle;
+  let shared;
+  let driver;
+  try {
+    handle = await c.find({}, { fields: { big: 0 } }).observeChanges({
+      added: (id, fields) => events.push({ type: 'added', id, fields }),
+      changed: (id, fields) => events.push({ type: 'changed', id, fields }),
+      removed: id => events.push({ type: 'removed', id }),
+    });
+    test.isTrue(isChangeStreamDriver(handle));
+    driver = handle._multiplexer._observeDriver;
+    shared = driver._sharedStream;
+    const state = { c, raw, handle, shared, driver, events, opens, fragments: [], delivered: [], resyncs: 0 };
+    const onDriverChange = driver._onChange;
+    driver._onChange = function (change) {
+      state.delivered.push(change);
+      return onDriverChange.call(this, change);
+    };
+    const dispatch = shared._onChange.bind(shared);
+    const resumeTokens = new WeakMap();
+    state.dispatch = change => dispatch(change, resumeTokens.get(change));
+    shared._onChange = (change, resumeToken) => {
+      resumeTokens.set(change, resumeToken);
+      if (change.splitEvent) state.fragments.push(change);
+      return options.onChange
+        ? options.onChange(change, state)
+        : state.dispatch(change);
+    };
+    const resync = shared._resyncDrivers.bind(shared);
+    shared._resyncDrivers = async (...args) => {
+      state.resyncs++;
+      return resync(...args);
+    };
+    await run(state);
+  } finally {
+    if (shared) {
+      delete shared._onChange;
+      delete shared._resyncDrivers;
+    }
+    if (driver) delete driver._onChange;
+    mongo.rawCollection = rawCollection;
+    if (handle) await handle.stop();
+    await raw.drop();
+  }
+};
+
+for (const scenario of [
+  { name: 'post-image and updateDescription', preImages: false, largeUpdate: true, count: 2 },
+  { name: 'pre-image and post-image', preImages: true, largeUpdate: false, count: 2 },
+  { name: 'pre-image, post-image and updateDescription', preImages: true, largeUpdate: true, count: 3 },
+]) {
+  Tinytest.addAsync(
+    `changestream - split delivers ${scenario.name} without resync (#14787)`,
+    async test => {
+      await withLargeChangeStream(test, scenario, async state => {
+        const { c, events, fragments, opens } = state;
+        const modifier = { v: 1 };
+        if (scenario.largeUpdate) modifier.big = 'b'.repeat(9 * 1024 * 1024);
+        await withFence(() => c.updateAsync('big', { $set: modifier }));
+        test.equal(events.filter(e => e.type === 'changed'), [
+          { type: 'changed', id: 'big', fields: { v: 1 } },
+        ], 'the complete update is delivered exactly once before the fence');
+        test.equal(fragments.map(e => e.splitEvent.fragment),
+          scenario.count === 3 ? [1, 2, 3] : [1, 2]);
+        const update = state.delivered.find(e => e.operationType === 'update');
+        test.isTrue(!!update, 'the driver received the reassembled event');
+        if (update) {
+          test.isUndefined(update.splitEvent, 'fragment metadata is not dispatched');
+          test.equal(update._id, fragments[fragments.length - 1]._id, 'the assembled event has the final token');
+          test.equal(update.fullDocument.big.length, 9 * 1024 * 1024);
+          test.equal(update.fullDocument.big[0], scenario.largeUpdate ? 'b' : 'a');
+          test.equal(update.updateDescription.updatedFields.v, 1, 'updateDescription survives assembly');
+          if (scenario.largeUpdate) {
+            test.equal(update.updateDescription.updatedFields.big.length, 9 * 1024 * 1024);
+            test.equal(update.updateDescription.updatedFields.big.at(-1), 'b');
+          }
+          if (scenario.preImages) {
+            test.equal(update.fullDocumentBeforeChange.v, 0, 'the pre-image survives assembly');
+            test.equal(update.fullDocumentBeforeChange.big.length, 9 * 1024 * 1024);
+            test.equal(update.fullDocumentBeforeChange.big[0], 'a');
+          }
+        }
+        test.equal(opens.length, 1, 'the cursor did not restart');
+        test.equal(state.resyncs, 0, 'the observers did not resync');
+        await withFence(() => c.insertAsync({ _id: 'canary', v: 2 }));
+        test.isTrue(events.some(e => e.type === 'added' && e.id === 'canary'),
+          'subsequent ordinary events still flow');
+      });
+    }
+  );
+}
+
+Tinytest.addAsync(
+  'changestream - split keeps write fences parked until the final fragment (#14787)',
+  async test => {
+    let held;
+    let fenceDone = false;
+    await withLargeChangeStream(test, {
+      preImages: true,
+      onChange(change, state) {
+        if (change.splitEvent && change.splitEvent.fragment === change.splitEvent.of) {
+          held = change;
+          return;
+        }
+        state.dispatch(change);
+      },
+    }, async state => {
+      const pending = withFence(() => state.c.updateAsync('big', {
+        $set: { big: 'b'.repeat(9 * 1024 * 1024), v: 1 },
+      })).then(() => { fenceDone = true; });
+      try {
+        test.isTrue(await waitFor(() => !!held, 5000), 'the last fragment is held');
+        if (!held) return;
+        await new Promise(r => setTimeout(r, 100));
+        test.isFalse(fenceDone, 'an incomplete event cannot release the fence');
+        test.equal(state.events.filter(e => e.type === 'changed'), [],
+          'no partial update reaches an observer');
+        state.dispatch(held);
+        test.isTrue(await waitFor(() => fenceDone, 5000), 'the complete event releases the fence');
+        await pending;
+        test.equal(state.events.filter(e => e.type === 'changed'), [
+          { type: 'changed', id: 'big', fields: { v: 1 } },
+        ]);
+      } finally {
+        if (!fenceDone && held) state.dispatch(held);
+      }
+    });
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - split resumes after each fragment across repeated cursor reconnects (#14787)',
+  async test => {
+    const interrupted = new Set();
+    let discardedStream;
+    await withLargeChangeStream(test, {
+      preImages: true,
+      onChange(change, state) {
+        if (state.shared._changeStream === discardedStream) return;
+        state.dispatch(change);
+        const fragment = change.splitEvent?.fragment;
+        if (fragment && fragment < change.splitEvent.of && !interrupted.has(fragment)) {
+          interrupted.add(fragment);
+          discardedStream = state.shared._changeStream;
+          state.shared._onStreamError(discardedStream, new Error('test connection reset between fragments'));
+        }
+      },
+    }, async state => {
+      let done = false;
+      const pending = withFence(() => state.c.updateAsync('big', {
+        $set: { big: 'b'.repeat(9 * 1024 * 1024), v: 1 },
+      })).then(() => { done = true; });
+      test.isTrue(await waitFor(() => done, 10000), 'reconnects do not strand the write fence');
+      if (!done) return;
+      await pending;
+      test.equal([...interrupted], [1, 2], 'both fragment boundaries were interrupted');
+      test.equal(state.opens.length, 3, 'both interruptions reopened the cursor');
+      for (let i = 1; i < state.opens.length; i++) {
+        const token = state.fragments.find(e => e.splitEvent.fragment === i)._id;
+        test.equal(state.opens[i].startAfter, token, 'resume from the last received fragment');
+      }
+      test.equal(state.resyncs, 0, 'resumable errors preserve the partial event');
+      test.equal(state.events.filter(e => e.type === 'changed'), [
+        { type: 'changed', id: 'big', fields: { v: 1 } },
+      ], 'the reassembled event is applied once');
+      await withFence(() => state.c.insertAsync({ _id: 'after-reconnect' }));
+      test.isTrue(state.events.some(e => e.id === 'after-reconnect'));
+    });
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - a stream that caches no resume token resumes from each event\'s own _id',
+  async test => {
+    let interrupted = false;
+    let discardedStream;
+    await withLargeChangeStream(test, {
+      preImages: true,
+      // What a stream substituted for the driver's may look like: it hands out
+      // events but keeps no cached token of its own.
+      wrapStream: stream => ({
+        resumeToken: null,
+        next: () => stream.next(),
+        close: () => stream.close(),
+      }),
+      onChange(change, state) {
+        if (state.shared._changeStream === discardedStream) return;
+        state.dispatch(change);
+        if (change.splitEvent?.fragment === 1 && !interrupted) {
+          interrupted = true;
+          test.equal(state.shared._resumeToken, change._id, 'a fragment leaves its own _id as the position');
+          discardedStream = state.shared._changeStream;
+          state.shared._onStreamError(discardedStream, new Error('test connection reset between fragments'));
+        }
+      },
+    }, async state => {
+      let done = false;
+      const pending = withFence(() => state.c.updateAsync('big', {
+        $set: { big: 'b'.repeat(9 * 1024 * 1024), v: 1 },
+      })).then(() => { done = true; });
+      test.isTrue(await waitFor(() => done, 10000), 'the rest of the split event arrives after the restart');
+      if (!done) return;
+      await pending;
+      test.isTrue(interrupted, 'the stream failed between two fragments');
+      test.equal(state.opens.length, 2, 'the interruption reopened the cursor');
+      test.equal(state.opens[1].startAfter, state.fragments[0]._id, 'it resumes after the fragment it had');
+      test.equal(state.resyncs, 0, 'the position was kept: no resync');
+      test.equal(state.events.filter(e => e.type === 'changed'), [
+        { type: 'changed', id: 'big', fields: { v: 1 } },
+      ], 'the reassembled event is applied once');
+
+      await withFence(() => state.c.insertAsync({ _id: 'whole-event' }));
+      const insert = state.delivered.find(e => e.documentKey?._id === 'whole-event');
+      test.isTrue(!!insert, 'an ordinary event is delivered');
+      test.equal(state.shared._resumeToken, insert?._id, 'and leaves its own _id as the position');
+    });
+  }
+);
+
+for (const code of [280, 286]) {
+  Tinytest.addAsync(
+    `changestream - split discards incomplete events and resyncs after error ${code} (#14787)`,
+    async test => {
+      let discardedStream;
+      let interrupted = false;
+      await withLargeChangeStream(test, {
+        preImages: true,
+        onChange(change, state) {
+          if (state.shared._changeStream === discardedStream) return;
+          state.dispatch(change);
+          if (change.splitEvent?.fragment === 1 && !interrupted) {
+            interrupted = true;
+            discardedStream = state.shared._changeStream;
+            state.shared._onStreamError(discardedStream, Object.assign(new Error('test non-resumable gap'), { code }));
+          }
+        },
+      }, async state => {
+        let done = false;
+        const pending = withFence(() => state.c.updateAsync('big', {
+          $set: { big: 'b'.repeat(9 * 1024 * 1024), v: 1 },
+        })).then(() => { done = true; });
+        test.isTrue(await waitFor(() => done, 10000), 'resync completes the skipped write fence');
+        if (!done) return;
+        await pending;
+        test.isTrue(interrupted, 'a real split event was interrupted');
+        test.equal(state.resyncs, 1, 'a non-resumable gap still resyncs');
+        test.equal(state.shared._pendingSplitEvent, null, 'incomplete event was discarded');
+        test.equal(state.events.filter(e => e.type === 'changed'), [
+          { type: 'changed', id: 'big', fields: { v: 1 } },
+        ]);
+        await withFence(() => state.c.updateAsync('big', {
+          $set: { big: 'c'.repeat(9 * 1024 * 1024), v: 2 },
+        }));
+        test.equal(state.events.filter(e => e.type === 'changed').map(e => e.fields.v), [1, 2],
+          'the next split event is assembled independently');
+        test.equal(state.resyncs, 1, 'the next split does not need another resync');
+      });
+    }
+  );
+}
+
+
+Tinytest.addAsync(
+  'changestream - split recovers a missing fragment instead of publishing incomplete data (#14787)',
+  async test => {
+    await withLargeChangeStream(test, {
+      preImages: true,
+      onChange(change, state) {
+        if (change.splitEvent?.fragment === 2) return;
+        state.dispatch(change);
+      },
+    }, async state => {
+      let done = false;
+      const pending = withFence(() => state.c.updateAsync('big', {
+        $set: { big: 'b'.repeat(9 * 1024 * 1024), v: 1 },
+      })).then(() => { done = true; });
+      test.isTrue(await waitFor(() => done, 10000), 'resync releases the skipped write fence');
+      if (!done) return;
+      await pending;
+      test.equal(state.fragments.map(e => e.splitEvent.fragment), [1, 2, 3]);
+      test.equal(state.resyncs, 1, 'a gap takes the non-resumable recovery path');
+      test.equal(state.events.filter(e => e.type === 'changed'), [
+        { type: 'changed', id: 'big', fields: { v: 1 } },
+      ]);
+    });
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - split stops without retaining an incomplete large document (#14787)',
+  async test => {
+    await withLargeChangeStream(test, {
+      preImages: true,
+      onChange(change, state) {
+        if (!change.splitEvent || change.splitEvent.fragment === 1) state.dispatch(change);
+      },
+    }, async state => {
+      await state.c.updateAsync('big', { $set: { big: 'b'.repeat(9 * 1024 * 1024), v: 1 } });
+      test.isTrue(await waitFor(() => state.fragments.length === 3, 5000));
+      test.isTrue(!!state.shared._pendingSplitEvent, 'a real partial event is buffered');
+      await state.handle.stop();
+      test.equal(state.shared._pendingSplitEvent, null, 'stopping releases the large buffer');
+      test.equal(state.events.filter(e => e.type === 'changed'), []);
+      const snapshot = [];
+      const next = await state.c.find({}, { fields: { big: 0 } }).observeChanges({
+        added: (id, fields) => snapshot.push({ id, fields }),
+      });
+      try {
+        test.equal(snapshot, [{ id: 'big', fields: { v: 1 } }],
+          'a new observer starts independently from the current snapshot');
+      } finally {
+        await next.stop();
+      }
+    });
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - split routes consecutive large events to shared selectors (#14787)',
+  async test => {
+    await withLargeChangeStream(test, {}, async state => {
+      const selected = [];
+      const second = await state.c.find({ v: 2 }, { fields: { big: 0 } }).observeChanges({
+        added: (id, fields) => selected.push({ type: 'added', id, fields }),
+        removed: id => selected.push({ type: 'removed', id }),
+      });
+      try {
+        test.equal(second._multiplexer._observeDriver._sharedStream, state.shared);
+        for (const v of [1, 2, 3]) {
+          await withFence(() => state.c.updateAsync('big', {
+            $set: { big: String(v).repeat(9 * 1024 * 1024), v },
+          }));
+        }
+        test.equal(state.events.filter(e => e.type === 'changed').map(e => e.fields.v), [1, 2, 3]);
+        test.equal(selected, [
+          { type: 'added', id: 'big', fields: { v: 2 } },
+          { type: 'removed', id: 'big' },
+        ]);
+        test.equal(state.fragments.map(e => e.splitEvent.fragment), [1, 2, 1, 2, 1, 2]);
+        test.equal(state.opens.length, 1);
+        test.equal(state.resyncs, 0);
+      } finally {
+        await second.stop();
+      }
+    });
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - split recovery blocks later events until resync holds the write fence (#14787)',
+  async test => {
+    let replayed = false;
+    let done = false;
+    await withLargeChangeStream(test, {
+      preImages: true,
+      onChange(change, state) {
+        if (change.splitEvent) return;
+        if (change.documentKey?._id === 'race-canary') {
+          // Replay real events as a lossy connection: fragment two is missing,
+          // and a later write arrives before the scheduled restart can run.
+          state.dispatch(state.fragments[0]);
+          state.dispatch(state.fragments[2]);
+          state.dispatch(change);
+          test.equal(state.shared._resumeToken, null, 'later events cannot repopulate the dropped token');
+          replayed = true;
+          return;
+        }
+        state.dispatch(change);
+      },
+    }, async state => {
+      const pending = withFence(() => state.c.updateAsync('big', {
+        $set: { big: 'b'.repeat(9 * 1024 * 1024), v: 1 },
+      })).then(() => { done = true; });
+      test.isTrue(await waitFor(() => state.fragments.length === 3, 5000));
+      await state.raw.insertOne({ _id: 'race-canary' });
+      test.isTrue(await waitFor(() => replayed, 5000));
+      test.isFalse(done, 'later events cannot release a skipped write before resync');
+      test.isTrue(await waitFor(() => done, 5000), 'resync eventually releases the fence');
+      if (done) await pending;
+      test.equal(state.resyncs, 1);
+      test.equal(state.events.filter(e => e.type === 'changed'), [
+        { type: 'changed', id: 'big', fields: { v: 1 } },
+      ]);
+    });
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - nothing pulled after an incomplete split event restores the dropped token (#14787)',
+  async test => {
+    let pulled = false;
+    await withLargeChangeStream(test, {
+      preImages: true,
+      onChange(change, state) {
+        if (change.splitEvent?.fragment === 2) return;
+        if (change.documentKey?._id === 'pulled-before-restart') pulled = true;
+        state.dispatch(change);
+      },
+    }, async state => {
+      const { shared } = state;
+      // The incomplete event leaves its cursor open until the restart fires, so
+      // hold the restart to keep that window open.
+      let restartsHeld = 0;
+      shared._scheduleRestart = () => { restartsHeld++; };
+      try {
+        let done = false;
+        const pending = withFence(() => state.c.updateAsync('big', {
+          $set: { big: 'b'.repeat(9 * 1024 * 1024), v: 1 },
+        })).then(() => { done = true; });
+        test.isTrue(await waitFor(() => restartsHeld === 1, 10000), 'the missing fragment schedules a restart');
+        test.equal(shared._resumeToken, null, 'the incomplete event drops the token');
+        const streamBefore = shared._changeStream;
+
+        await state.raw.insertOne({ _id: 'pulled-before-restart' });
+        test.isTrue(await waitFor(() => pulled, 5000), 'the open cursor still pulls later events');
+        test.equal(shared._resumeToken, null, 'a later event does not restore the token');
+
+        shared._onStreamError(streamBefore, new Error('connection reset by peer'));
+        test.equal(shared._resumeToken, null, 'a resumable error does not restore the token');
+
+        delete shared._scheduleRestart;
+        shared._scheduleRestart(0);
+        test.isTrue(await waitFor(() => state.opens.length === 2, 5000), 'the restart reopens the cursor');
+        // A restored token would reopen with startAfter and skip the ping, so
+        // the resync could not release the fence of a write whose event was
+        // dropped while the restart was pending.
+        test.isTrue(!!state.opens[1].startAtOperationTime, 'the reopen starts from a fresh time');
+        test.isFalse('startAfter' in state.opens[1], 'the reopen does not resume from a token');
+        test.isTrue(await waitFor(() => done, 10000), 'the resync releases the skipped write fence');
+        if (done) await pending;
+        test.equal(state.resyncs, 1);
+      } finally {
+        delete shared._scheduleRestart;
+      }
+    });
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - a BSONObjectTooLarge (10334) error is non-resumable and clears the token (#14763)',
+  async function (test) {
+    const c = makeCollection();
+    const handle = await c.find({}).observeChanges({ added: function () { } });
+    test.isTrue(isChangeStreamDriver(handle));
+
+    const shared = handle._multiplexer._observeDriver._sharedStream;
+    const streamBefore = shared._changeStream;
+    shared._resumeToken = { _data: 'token-before-oversized-event' };
+
+    try {
+      // Resuming via startAfter lands on the same >16MB event and fails again
+      // forever, so it must take the non-resumable path.
+      const tooLarge = Object.assign(new Error('BSONObj size: 18874887 is invalid'), {
+        code: 10334, codeName: 'BSONObjectTooLarge',
+      });
+      shared._onStreamError(streamBefore, tooLarge);
+
+      test.equal(shared._resumeToken, null, 'token cleared on BSONObjectTooLarge');
+      test.isTrue(shared._historyLost, 'resync flagged on BSONObjectTooLarge');
+    } finally {
+      handle.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - a live event during a history-lost resync does not release the write fence early (#14763)',
+  async function (test) {
+    const c = makeCollection();
+    await c.rawCollection().insertOne({ _id: 'big', v: 0 });
+
+    const log = [];
+    const handle = await c.find({}, { fields: { big: 0 } }).observeChanges({
+      added: id => log.push(`added:${id}`),
+      changed: (id, fields) => log.push(`changed:${id}:${fields.v}`),
+    });
+    test.isTrue(isChangeStreamDriver(handle));
+    await waitFor(() => log.includes('added:big'), 3000);
+
+    // Stand in for ordinary write traffic: the reopened stream delivers another
+    // write before this driver's resync runs, moving the driver past the write
+    // whose event was skipped.
+    const driver = handle._multiplexer._observeDriver;
+    const shared = driver._sharedStream;
+    const onChange = shared._onChange.bind(shared);
+    let lost = false;
+    shared._onChange = (change, ...rest) => {
+      if (!lost && change.operationType === 'update' && change.documentKey._id === 'big') {
+        lost = true;
+        shared._onStreamError(shared._changeStream, Object.assign(new Error('test history lost'), { code: 286 }));
+        return;
+      }
+      onChange(change, ...rest);
+    };
+    let resyncs = 0;
+    const origResync = driver._resyncAfterHistoryLost.bind(driver);
+    driver._resyncAfterHistoryLost = async (caughtUpTo) => {
+      resyncs++;
+      await c.rawCollection().insertOne({ _id: 'live-during-resync' });
+      await waitFor(() => log.includes('added:live-during-resync'), 3000);
+      // Give an early fence release time to surface before the resync runs.
+      await new Promise(r => setTimeout(r, 200));
+      return origResync(caughtUpTo);
+    };
+
+    try {
+      const TIMEOUT = Symbol('timeout');
+      const outcome = await Promise.race([
+        withFence(async () => {
+          await c.updateAsync('big', { $set: { v: 1 } });
+        }),
+        new Promise(r => setTimeout(() => r(TIMEOUT), 10000)),
+      ]);
+      test.isTrue(outcome !== TIMEOUT, 'write fence fires');
+      log.push('fence');
+      test.isTrue(lost, 'the update was skipped due to history loss');
+      test.equal(resyncs, 1, 'the history-lost resync ran');
+
+      await waitFor(() => log.includes('changed:big:1'), 3000);
+      const changedAt = log.indexOf('changed:big:1');
+      test.isTrue(
+        changedAt !== -1 && changedAt < log.indexOf('fence'),
+        `the skipped update is reconciled before the fence fires; log=${log.join(',')}`
+      );
+    } finally {
+      delete shared._onChange;
+      delete driver._resyncAfterHistoryLost;
+      handle.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - an event the replacement cursor returns before the resync starts still releases its fence',
+  async function (test) {
+    const c = makeCollection();
+    const added = [];
+    const handle = await c.find({}).observeChanges({ added: (id) => added.push(id) });
+    test.isTrue(isChangeStreamDriver(handle));
+    const shared = handle._multiplexer._observeDriver._sharedStream;
+
+    // Keep _restart between opening the replacement cursor and clearing
+    // _historyLost. A cursor that answers at once hands over its first event
+    // in that window; the driver's own needs a round trip, so the window is
+    // held open here instead.
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    let replacementOpen = false;
+    const ensureOpen = shared._ensureOpen.bind(shared);
+    shared._ensureOpen = async () => {
+      await ensureOpen();
+      if (shared._historyLost) {
+        replacementOpen = true;
+        await gate;
+      }
+    };
+    // Count the pulls on the replacement cursor. A pump started too early has
+    // called next() by the time _ensureOpen returns, however long the server
+    // then takes to answer, so no wait is needed to catch it.
+    let replacementPulls = 0;
+    const watched = recordWatchOptions(c, (stream) => {
+      const next = stream.next.bind(stream);
+      stream.next = (...args) => {
+        replacementPulls++;
+        return next(...args);
+      };
+      return stream;
+    });
+
+    try {
+      shared._onStreamError(
+        shared._changeStream,
+        Object.assign(new Error('test history lost'), { code: 286 })
+      );
+      test.isTrue(await waitFor(() => replacementOpen, 5000), 'the replacement cursor is open');
+      test.equal(watched.opens.length, 1, 'one replacement cursor is opened');
+      test.equal(replacementPulls, 0, 'it is not pulled while its events would be dropped');
+
+      // A fenced write lands after the replacement's start time, so only its
+      // own event can release the fence: the resync's floor is older.
+      let written = false;
+      let fenceFired = false;
+      withFence(async () => {
+        await c.insertAsync({ _id: 'early' });
+        written = true;
+      }).then(() => { fenceFired = true; });
+      test.isTrue(await waitFor(() => written, 5000), 'the write has landed');
+      test.equal(replacementPulls, 0, 'the replacement is still not pulled');
+      test.isFalse(fenceFired, 'the fence is held until the resync');
+
+      release();
+      test.isTrue(
+        await waitFor(() => fenceFired, 5000),
+        'the fence fires without waiting for another write'
+      );
+      test.isTrue(replacementPulls > 0, 'the replacement is pulled once the resync has started');
+      test.isTrue(added.includes('early'), 'the write reached the observer');
+    } finally {
+      release();
+      watched.restore();
+      delete shared._ensureOpen;
+      handle.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - a resync that throws does not keep holding write fences (#14763)',
+  async function (test) {
+    const c = makeCollection();
+    const handle = await c.find({}).observeChanges({ added: function () { } });
+    test.isTrue(isChangeStreamDriver(handle));
+
+    const driver = handle._multiplexer._observeDriver;
+    const shared = driver._sharedStream;
+    let resyncCalls = 0;
+    driver._resyncAfterHistoryLost = async () => {
+      resyncCalls++;
+      throw new Error('resync failed');
+    };
+
+    try {
+      const tooLarge = Object.assign(new Error('BSONObj size: 18874887 is invalid'), {
+        code: 10334, codeName: 'BSONObjectTooLarge',
+      });
+      shared._onStreamError(shared._changeStream, tooLarge);
+      await waitFor(() => resyncCalls === 1 && !shared._restarting, 5000);
+      test.isFalse(driver._resyncPending, 'the hold is lifted after a failed resync');
+
+      const TIMEOUT = Symbol('timeout');
+      const outcome = await Promise.race([
+        withFence(async () => {
+          await c.insertAsync({ _id: 'after-failed-resync' });
+        }),
+        new Promise(r => setTimeout(() => r(TIMEOUT), 5000)),
+      ]);
+      test.isTrue(outcome !== TIMEOUT, 'later writes still release their fence');
+    } finally {
+      delete driver._resyncAfterHistoryLost;
+      handle.stop();
+    }
+  }
+);
+
+// Record the options of every collection.watch() opened for `c` from now on.
+// wrapStream, if given, returns the stream Meteor gets in place of each one.
+const recordWatchOptions = (c, wrapStream = (stream) => stream) => {
+  const mongo = defaultMongo();
+  const rawCollection = mongo.rawCollection;
+  const opens = [];
+  mongo.rawCollection = function (name) {
+    const collection = rawCollection.call(this, name);
+    if (name === c._name) {
+      const watch = collection.watch;
+      collection.watch = function (pipeline, watchOptions) {
+        opens.push({ ...watchOptions });
+        return wrapStream(watch.call(this, pipeline, watchOptions));
+      };
+    }
+    return collection;
+  };
+  return { opens, restore: () => { mongo.rawCollection = rawCollection; } };
+};
+
+Tinytest.addAsync(
+  'changestream - a quiet collection resumes from the driver\'s cached token, past its last event',
+  async function (test) {
+    const c = makeCollection();
+    const other = makeCollection();
+    const handle = await c.find({}).observeChanges({ added: function () { } });
+    test.isTrue(isChangeStreamDriver(handle));
+    const shared = handle._multiplexer._observeDriver._sharedStream;
+    const stream = shared._changeStream;
+    const watched = recordWatchOptions(c);
+
+    try {
+      await c.insertAsync({ name: 'last event on this collection' });
+      test.isTrue(
+        await waitFor(() => !!shared._resumeToken, 3000),
+        'the last event on this collection leaves a token'
+      );
+      const afterLastEvent = shared._resumeToken;
+
+      // Writes elsewhere advance the oplog. The driver caches each empty
+      // batch's postBatchResumeToken (change streams spec), so its token moves
+      // past this collection's last event; a token kept from that event would
+      // age out of the oplog first and force a full resync on restart.
+      for (let i = 0; i < 3; i++) await other.insertAsync({ i });
+      const advanced = await waitFor(
+        () => stream.resumeToken?._data !== afterLastEvent?._data,
+        5000
+      );
+      test.isTrue(advanced, 'the cached token advances while this collection is quiet');
+
+      shared._onStreamError(
+        stream,
+        Object.assign(new Error('connection reset by peer'), { hasErrorLabel: () => false })
+      );
+      const saved = shared._resumeToken;
+      test.equal(saved, stream.resumeToken, 'the failure handler keeps the advanced token');
+
+      // The replacement cursor is opened from that token, not from a fresh time.
+      test.isTrue(
+        await waitFor(() => !!shared._changeStream && shared._changeStream !== stream, 3000),
+        'the stream is replaced'
+      );
+      test.equal(watched.opens.length, 1, 'one replacement cursor is opened');
+      test.equal(watched.opens[0]?.startAfter, saved, 'it starts after the advanced token');
+      test.isUndefined(watched.opens[0]?.startAtOperationTime, 'and not from a fresh time');
+
+      // Only now, with the old cursor gone, can a delivery prove the new one works.
+      const results = [];
+      const handle2 = await c.find({}).observeChanges({ added: (id, fields) => results.push(fields.name) });
+      await c.insertAsync({ name: 'after restart' });
+      await waitFor(() => results.includes('after restart'), 3000);
+      test.isTrue(results.includes('after restart'), 'events flow after the restart');
+      handle2.stop();
+    } finally {
+      watched.restore();
+      handle.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - the cached resume token is never ahead of an undelivered event',
+  async function (test) {
+    const c = makeCollection();
+    const handle = await c.find({}).observeChanges({ added: function () { } });
+    test.isTrue(isChangeStreamDriver(handle));
+    const shared = handle._multiplexer._observeDriver._sharedStream;
+    const stream = shared._changeStream;
+
+    // Record, as each event is dispatched, the token a restart would resume
+    // from: the driver's cached token, handed over with the event. Per the
+    // change streams spec it is the event's own _id, except for the last event
+    // of a batch (which may carry the postBatchResumeToken). A token at or past
+    // an undelivered event would skip that event on restart.
+    const seen = [];
+    const dispatch = shared._onChange.bind(shared);
+    shared._onChange = (change, resumeToken) => {
+      seen.push({
+        id: change._id?._data,
+        cached: resumeToken?._data,
+        // More of this event's getMore reply is still buffered behind it.
+        moreInBatch: (stream.cursor?.bufferedCount?.() ?? 0) > 0,
+      });
+      test.equal(resumeToken, stream.resumeToken, 'the event carries the driver\'s cached token');
+      return dispatch(change, resumeToken);
+    };
+
+    try {
+      // The events of one insertMany usually arrive in one getMore reply, but
+      // the server may cut a reply anywhere, so nothing below depends on it.
+      await c.rawCollection().insertMany([1, 2, 3, 4, 5].map((i) => ({ _id: `batch-${i}`, i })));
+      await waitFor(() => seen.length >= 5, 3000);
+      test.equal(seen.length, 5, 'every event is delivered');
+      // A token's _data is a hex string that sorts in stream order.
+      seen.forEach((event, i) => {
+        test.isTrue(
+          event.cached >= event.id,
+          `event ${i}: the cached token is not behind the event itself`
+        );
+        const next = seen[i + 1];
+        if (next) {
+          test.isTrue(
+            event.cached < next.id,
+            `event ${i}: the cached token is before the next, undelivered event`
+          );
+        }
+        if (event.moreInBatch) {
+          test.equal(
+            event.cached, event.id,
+            `event ${i}: with more of its reply buffered, the cached token is its own _id`
+          );
+        }
+      });
+    } finally {
+      delete shared._onChange;
+      handle.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - a stream that fails before its first event resumes from the driver\'s position',
+  async function (test) {
+    const c = makeCollection();
+    const added = [];
+    const handle = await c.find({}).observeChanges({ added: (id) => added.push(id) });
+    test.isTrue(isChangeStreamDriver(handle));
+    const shared = handle._multiplexer._observeDriver._sharedStream;
+    const stream = shared._changeStream;
+
+    // Hold the restart so a write can land while no cursor is open.
+    let restartsHeld = 0;
+    shared._scheduleRestart = () => { restartsHeld++; };
+    try {
+      test.isTrue(
+        await waitFor(() => !!stream.resumeToken, 5000),
+        'the driver caches a position before any event arrives'
+      );
+      test.equal(shared._resumeToken, null, 'no event has been delivered yet');
+
+      // Closing the cursor under the pump rejects its pending next().
+      await stream.close();
+      test.isTrue(await waitFor(() => restartsHeld === 1, 5000), 'the rejected next() schedules a restart');
+      test.isTrue(!!shared._resumeToken, 'the restart has a token although no event was delivered');
+      test.equal(shared._resumeToken, stream.resumeToken, 'it is the driver\'s cached position');
+      test.isFalse(shared._historyLost, 'no resync is needed');
+
+      // The replacement cursor should replay this write from the cached token.
+      await c.rawCollection().insertOne({ _id: 'written-while-down' });
+
+      delete shared._scheduleRestart;
+      shared._scheduleRestart(0);
+      test.isTrue(
+        await waitFor(() => added.includes('written-while-down'), 5000),
+        'the write made while the stream was down is replayed'
+      );
+    } finally {
+      delete shared._scheduleRestart;
+      handle.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - a failed first read replays writes made before the first resume token',
+  async function (test) {
+    const c = makeCollection();
+    const added = [];
+    const [failFirstRead, firstRead] = getPromiseAndResolver();
+    const watched = recordWatchOptions(c, (stream) => {
+      if (watched.opens.length === 1) {
+        // The first aggregate never returned a batch or a resume token.
+        stream.next = async () => {
+          await firstRead;
+          throw new Error('first change stream read interrupted');
+        };
+      }
+      return stream;
+    });
+
+    let handle;
+    try {
+      handle = await c.find({}).observeChanges({ added: (id) => added.push(id) });
+      const raw = c.rawCollection();
+      await raw.insertOne({ _id: 'first' });
+      await raw.insertOne({ _id: 'second' });
+      failFirstRead();
+
+      test.isTrue(await waitFor(() => watched.opens.length >= 2, 5000), 'the stream reopened');
+      await raw.insertOne({ _id: 'after-reopen' });
+      test.isTrue(await waitFor(() => added.includes('after-reopen'), 5000), 'delivery resumed');
+      test.equal(added, ['first', 'second', 'after-reopen']);
+    } finally {
+      failFirstRead();
+      watched.restore();
+      if (handle) await handle.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - observers reflect reused IDs immediately reseeded after dropCollectionAsync',
+  async function (test) {
+    const c = makeCollection();
+    await c.insertAsync({ _id: 'a', active: true, old: true });
+    await c.insertAsync({ _id: 'b', active: false });
+    await c.insertAsync({ _id: 'c', active: true });
+
+    const all = {};
+    const active = {};
+    const observe = (selector, docs) => c.find(selector).observeAsync({
+      added(doc) { docs[doc._id] = doc; },
+      changed(doc) { docs[doc._id] = doc; },
+      removed(doc) { delete docs[doc._id]; },
+    });
+
+    const allHandle = await observe({}, all);
+    let activeHandle;
+    try {
+      activeHandle = await observe({ active: true }, active);
+      test.isTrue(isChangeStreamDriver(allHandle));
+      test.isTrue(isChangeStreamDriver(activeHandle));
+      test.equal(Object.keys(all).sort(), ['a', 'b', 'c']);
+      test.equal(Object.keys(active).sort(), ['a', 'c']);
+
+      const a = { _id: 'a', active: false };
+      const b = { _id: 'b', active: true };
+      const d = { _id: 'd', active: true };
+      // Reseed without waiting for either observer to see an empty collection.
+      await c.dropCollectionAsync();
+      for (const doc of [a, b, d]) await c.insertAsync(doc);
+
+      await waitFor(() => EJSON.equals(all, { a, b, d }) && EJSON.equals(active, { b, d }), 5000);
+      test.equal(all, { a, b, d });
+      test.equal(active, { b, d });
+    } finally {
+      await allHandle.stop();
+      await activeHandle?.stop();
+      await c.dropCollectionAsync();
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - a cursor the server ends (collection dropped) is reported as a close and restarted',
+  async function (test) {
+    const c = makeCollection();
+    await c.insertAsync({ _id: 'before-drop' });
+    const added = [];
+    const removed = [];
+    const handle = await c.find({}).observeChanges({
+      added: (id) => added.push(id),
+      removed: (id) => removed.push(id),
+    });
+    test.isTrue(isChangeStreamDriver(handle));
+    const shared = handle._multiplexer._observeDriver._sharedStream;
+    const stream = shared._changeStream;
+
+    // Distinct delays, so the one the failure handler picks can be told apart
+    // (both default to 100 ms).
+    const packages = Meteor.settings.packages;
+    Meteor.settings.packages = {
+      ...packages,
+      mongo: {
+        ...packages?.mongo,
+        changeStream: {
+          ...packages?.mongo?.changeStream,
+          delay: { close: 300, error: 900 },
+        },
+      },
+    };
+    const scheduled = [];
+    const scheduleRestart = shared._scheduleRestart.bind(shared);
+    shared._scheduleRestart = (delayMs) => {
+      scheduled.push(delayMs);
+      return scheduleRestart(delayMs);
+    };
+    const errors = [];
+    const scheduledByHandler = [];
+    const onStreamError = shared._onStreamError.bind(shared);
+    shared._onStreamError = (changeStream, error) => {
+      errors.push(error);
+      const before = scheduled.length;
+      onStreamError(changeStream, error);
+      scheduledByHandler.push(...scheduled.slice(before));
+    };
+    try {
+      // The drop invalidates the stream: the server ends the cursor and the
+      // pump's next() rejects, with no stubbed failure involved.
+      await c.rawCollection().drop();
+      test.isTrue(await waitFor(() => errors.length === 1, 5000), 'next() rejects once the cursor has ended');
+      test.isTrue(
+        shared._isStreamClosedError(errors[0]),
+        'the rejection is treated as a close'
+      );
+      test.equal(
+        scheduledByHandler, [300],
+        'so the restart is scheduled after changeStream.delay.close, not .error'
+      );
+
+      test.isTrue(
+        await waitFor(() => !!shared._changeStream && shared._changeStream !== stream, 5000),
+        'the stream is reopened'
+      );
+      // No delete event is sent for a dropped collection's documents: only a
+      // resync tells the observers they are gone.
+      test.isTrue(
+        await waitFor(() => removed.includes('before-drop'), 5000),
+        'the dropped document is removed from the observer'
+      );
+      await c.insertAsync({ _id: 'after-drop' });
+      test.isTrue(await waitFor(() => added.includes('after-drop'), 5000), 'events flow after the restart');
+    } finally {
+      if (packages === undefined) {
+        delete Meteor.settings.packages;
+      } else {
+        Meteor.settings.packages = packages;
+      }
+      delete shared._scheduleRestart;
+      delete shared._onStreamError;
+      handle.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - a dropped collection is reconciled once, and a fenced write after it still catches up',
+  async function (test) {
+    const c = makeCollection();
+    for (const id of ['a', 'b', 'c']) await c.insertAsync({ _id: id });
+    const published = new Set();
+    const handle = await c.find({}).observeChanges({
+      added: (id) => published.add(id),
+      removed: (id) => published.delete(id),
+    });
+    test.isTrue(isChangeStreamDriver(handle));
+    const shared = handle._multiplexer._observeDriver._sharedStream;
+    test.equal([...published].sort(), ['a', 'b', 'c']);
+
+    let resyncs = 0;
+    const resyncDrivers = shared._resyncDrivers.bind(shared);
+    shared._resyncDrivers = async (...args) => {
+      resyncs++;
+      return resyncDrivers(...args);
+    };
+    try {
+      await c.rawCollection().drop();
+      test.isTrue(await waitFor(() => published.size === 0, 5000), 'every dropped document is removed');
+      test.equal(resyncs, 1, 'the drop and the invalidate that follows it resync once');
+      test.isFalse(shared._historyLost, 'the resync is finished');
+
+      // The reopened stream is healthy: a method's write is fenced as usual.
+      let fired = false;
+      const fenced = withFence(() => c.insertAsync({ _id: 'd' })).then(() => { fired = true; });
+      test.isTrue(await waitFor(() => fired, 5000), 'a fenced write after the drop fires its fence');
+      if (fired) await fenced;
+      test.equal([...published], ['d']);
+    } finally {
+      delete shared._resyncDrivers;
+      handle.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - dropCollectionAsync removes the dropped documents from every observer',
+  async function (test) {
+    const c = makeCollection();
+    for (const id of ['a', 'b', 'c']) await c.insertAsync({ _id: id, even: id !== 'b' });
+    const all = new Set();
+    const some = new Set();
+    const allHandle = await c.find({}).observeChanges({
+      added: (id) => all.add(id),
+      removed: (id) => all.delete(id),
+    });
+    const someHandle = await c.find({ even: true }).observeChanges({
+      added: (id) => some.add(id),
+      removed: (id) => some.delete(id),
+    });
+    test.isTrue(isChangeStreamDriver(allHandle));
+    test.isTrue(isChangeStreamDriver(someHandle));
+    test.equal([...all].sort(), ['a', 'b', 'c']);
+    test.equal([...some].sort(), ['a', 'c']);
+
+    try {
+      // Inside a fence, as a method would call it: the fence must still fire.
+      let fired = false;
+      const fenced = withFence(() => c.dropCollectionAsync()).then(() => { fired = true; });
+      test.isTrue(await waitFor(() => fired, 5000), 'the fence of a method that drops a collection fires');
+      if (fired) await fenced;
+
+      test.isTrue(
+        await waitFor(() => all.size === 0 && some.size === 0, 5000),
+        'both observers lose every dropped document'
+      );
+      test.equal([...all], []);
+      test.equal([...some], []);
+
+      await c.insertAsync({ _id: 'd', even: true });
+      test.isTrue(
+        await waitFor(() => all.has('d') && some.has('d'), 5000),
+        'a document inserted after the drop reaches both observers'
+      );
+    } finally {
+      allHandle.stop();
+      someHandle.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - a renamed collection\'s documents are removed from its observers',
+  async function (test) {
+    const c = makeCollection();
+    for (const id of ['a', 'b', 'c']) await c.insertAsync({ _id: id });
+    const published = new Set();
+    const handle = await c.find({}).observeChanges({
+      added: (id) => published.add(id),
+      removed: (id) => published.delete(id),
+    });
+    test.isTrue(isChangeStreamDriver(handle));
+    test.equal([...published].sort(), ['a', 'b', 'c']);
+
+    const renamedTo = c._name + '_renamed';
+    try {
+      await c.rawCollection().rename(renamedTo);
+      test.isTrue(
+        await waitFor(() => published.size === 0, 5000),
+        'the documents left with the collection, so the observer removes them'
+      );
+
+      // The old name is an empty collection again, and still observed.
+      await c.insertAsync({ _id: 'd' });
+      test.isTrue(await waitFor(() => published.has('d'), 5000), 'events flow under the old name');
+      test.equal([...published], ['d']);
+    } finally {
+      handle.stop();
+      await c.rawDatabase().collection(renamedTo).drop().catch(() => {});
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - a resume the server rejects reaches the failure handler through the pump and resyncs',
+  async function (test) {
+    const c = makeCollection();
+    const added = [];
+    const handle = await c.find({}).observeChanges({ added: (id) => added.push(id) });
+    test.isTrue(isChangeStreamDriver(handle));
+    const shared = handle._multiplexer._observeDriver._sharedStream;
+
+    // Record only failures of the live cursor: closing a superseded one also
+    // rejects its next(), and _onStreamError ignores that.
+    const errors = [];
+    const onStreamError = shared._onStreamError.bind(shared);
+    shared._onStreamError = (changeStream, error) => {
+      if (shared._changeStream === changeStream) errors.push(error);
+      return onStreamError(changeStream, error);
+    };
+    let resyncs = 0;
+    const resyncDrivers = shared._resyncDrivers.bind(shared);
+    shared._resyncDrivers = async (...args) => {
+      resyncs++;
+      return resyncDrivers(...args);
+    };
+
+    try {
+      await c.insertAsync({ _id: 'first' });
+      test.isTrue(await waitFor(() => !!shared._resumeToken, 3000), 'the first event leaves a token');
+
+      // A token the server cannot resume from: a real one with its timestamp
+      // (the eight hex digits after the type byte) moved back to before the
+      // oplog begins.
+      const token = shared._resumeToken._data;
+      shared._resumeToken = { _data: token.slice(0, 2) + '00000001' + token.slice(10) };
+
+      // Nothing is stubbed from here on: the server fails the reopened
+      // cursor, the pump's next() rejects, and the handler must take over.
+      await shared._restart();
+      test.isTrue(await waitFor(() => errors.length === 1, 5000), 'the pump hands over the server\'s rejection');
+      test.equal(errors[0]?.name, 'MongoServerError', 'it is the server\'s own error');
+      test.isTrue(shared._isNonResumableError(errors[0]), 'which is not resumable');
+
+      test.isTrue(
+        await waitFor(() => resyncs === 1 && !shared._restarting, 5000),
+        'the stream reopens from a fresh time and resyncs'
+      );
+      test.equal(shared._historyLost, false, 'the resync is done');
+
+      await c.insertAsync({ _id: 'after-recovery' });
+      test.isTrue(await waitFor(() => added.includes('after-recovery'), 5000), 'events flow after the recovery');
+      test.equal(errors.length, 1, 'the reopened cursor does not fail again');
+      test.equal(resyncs, 1, 'one resync was enough');
+    } finally {
+      delete shared._onStreamError;
+      delete shared._resyncDrivers;
       handle.stop();
     }
   }
@@ -2931,13 +4355,12 @@ Tinytest.addAsync(
       shared._restartFailures = 4; test.equal(shared._restartDelay(100), 800);
       shared._restartFailures = 99; test.equal(shared._restartDelay(100), 5000);
 
-      // The driver emits both 'error' and 'close' for one failure; _noteFailure
-      // must count that single cursor failure once, not twice.
+      // One cursor failure reported twice must count once.
       shared._restartFailures = 0;
       shared._failureCounted = false;
       shared._noteFailure();
       shared._noteFailure();
-      test.equal(shared._restartFailures, 1, 'error+close for one cursor counts a single failure');
+      test.equal(shared._restartFailures, 1, 'a cursor failure reported twice counts once');
 
       // A delivered event means the reopened stream is healthy: reset the count.
       shared._onChange({ _id: { _data: 'tok' } });
@@ -3455,6 +4878,238 @@ Tinytest.addAsync(
   }
 );
 
+// Routes the pump through `gate(change)`, which stalls it on an event by
+// returning a promise. The event is already fetched by then, so the driver's
+// buffer is what the pump will read when it dispatches. The pump may still be
+// inside the original next() when this is installed; one event moves it onto
+// the gated one.
+const gatePump = async (test, c, stream, added, gate) => {
+  let pulls = 0;
+  const next = stream.next.bind(stream);
+  stream.next = async () => {
+    pulls++;
+    const change = await next();
+    await gate(change);
+    return change;
+  };
+  await c.insertAsync({ _id: 'moves-the-pump' });
+  test.isTrue(
+    await waitFor(() => pulls > 0 && added.includes('moves-the-pump'), 3000),
+    'the pump is pulling through the gated next()'
+  );
+};
+
+Tinytest.addAsync(
+  'changestream- a fenced multi-document delete is caught up only after its last event',
+  async function (test) {
+    const c = makeCollection();
+    const total = 6;
+    for (let i = 0; i < total - 1; i++) await c.insertAsync({ _id: `doc-${i}` });
+
+    const added = [];
+    const removed = [];
+    const handle = await c.find({}).observeChanges({
+      added: (id) => added.push(id),
+      removed: (id) => removed.push(id),
+    });
+    test.isTrue(isChangeStreamDriver(handle));
+    const driver = handle._multiplexer._observeDriver;
+    const stream = driver._sharedStream._changeStream;
+
+    // The first delete is held until the fence is waiting for it, so the
+    // outcome does not depend on which arrives first. The second is held until
+    // the test has looked at the fence with one of the six delivered.
+    let fenceIsWaiting;
+    const fenceWaiting = new Promise((resolve) => { fenceIsWaiting = resolve; });
+    let releaseRest;
+    const restReleased = new Promise((resolve) => { releaseRest = resolve; });
+    let deletesFetched = 0;
+    await gatePump(test, c, stream, added, async (change) => {
+      if (change.operationType !== 'delete') return;
+      deletesFetched++;
+      if (deletesFetched === 1) await fenceWaiting;
+      if (deletesFetched === 2) await restReleased;
+    });
+
+    // MongoDB applies the delete as one batch, so its events share the
+    // clusterTime the fence waits for (checked below: with a time of its own
+    // per event, this test could not tell the old check from the new one).
+    // Count how many had been delivered when the wait was released.
+    let deletesSeen = 0;
+    let deletesAtRelease = null;
+    const deleteTimes = [];
+    const onChange = driver._onChange.bind(driver);
+    driver._onChange = (change) => {
+      if (change.operationType === 'delete') {
+        deletesSeen++;
+        deleteTimes.push(change.clusterTime);
+      }
+      return onChange(change);
+    };
+    const setLastProcessed = driver._setLastProcessedOperationTime.bind(driver);
+    driver._setLastProcessedOperationTime = (ts) => {
+      const waiting = driver._catchingUpResolvers.length;
+      setLastProcessed(ts);
+      if (waiting > 0 && driver._catchingUpResolvers.length === 0 && deletesAtRelease === null) {
+        deletesAtRelease = deletesSeen;
+      }
+    };
+    const waitUntilCaughtUp = driver._waitUntilCaughtUp.bind(driver);
+    driver._waitUntilCaughtUp = (...args) => {
+      const wait = waitUntilCaughtUp(...args);
+      fenceIsWaiting();
+      return wait;
+    };
+
+    try {
+      // The fence firing is when a method's `updated` message is sent.
+      let fired = false;
+      let target;
+      const fenced = withFence(async (fence) => {
+        await c.removeAsync({});
+        target = fence._csTargetTsByCollection?.[fenceKey(c._name)];
+      }).then(() => { fired = true; });
+
+      test.isTrue(
+        await waitFor(() => deletesFetched === 2 && removed.length === 1, 5000),
+        'the pump stalls with one of the six removals delivered'
+      );
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      test.isFalse(fired, 'the fence does not fire while the rest of the batch is undelivered');
+      test.equal(removed.length, 1);
+
+      releaseRest();
+      test.isTrue(await waitFor(() => fired, 5000), 'the fence fires once the batch is delivered');
+      if (fired) await fenced;
+      test.equal(removed.length, total, 'every removal reached the observer before the fence fired');
+      test.equal(deletesAtRelease, total, 'the wait was released by the last event of the batch, not the first');
+      test.isTrue(isBsonTimestamp(target), 'the fence waited for the write\'s operationTime');
+      test.equal(deleteTimes.length, total);
+      test.equal(
+        deleteTimes.filter((ts) => !ts?.equals?.(target)).length, 0,
+        'every delete event carries the clusterTime the fence waited for'
+      );
+    } finally {
+      fenceIsWaiting();
+      releaseRest();
+      delete stream.next;
+      delete driver._onChange;
+      delete driver._setLastProcessedOperationTime;
+      delete driver._waitUntilCaughtUp;
+      handle.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream- _waitUntilCaughtUp waits when its ts was reached by an earlier event of an undelivered batch',
+  async function (test) {
+    const c = makeCollection();
+    const total = 6;
+    for (let i = 0; i < total - 1; i++) await c.insertAsync({ _id: `doc-${i}` });
+
+    const added = [];
+    const removed = [];
+    const handle = await c.find({}).observeChanges({
+      added: (id) => added.push(id),
+      removed: (id) => removed.push(id),
+    });
+    test.isTrue(isChangeStreamDriver(handle));
+    const driver = handle._multiplexer._observeDriver;
+    const shared = driver._sharedStream;
+    const stream = shared._changeStream;
+
+    let releaseRest;
+    const restReleased = new Promise((resolve) => { releaseRest = resolve; });
+    let deletesFetched = 0;
+    await gatePump(test, c, stream, added, async (change) => {
+      if (change.operationType === 'delete' && ++deletesFetched === 2) await restReleased;
+    });
+
+    try {
+      // The first event of the batch moves the processed time onto the batch's
+      // clusterTime before anyone waits for it: the fence of a write whose
+      // first event won the race against its method's return.
+      await c.rawCollection().deleteMany({});
+      test.isTrue(
+        await waitFor(() => deletesFetched === 2 && removed.length === 1, 5000),
+        'the pump stalls with one of the six removals delivered'
+      );
+      test.isTrue(shared.hasUndeliveredChanges(), 'the delivered event left more of its reply behind');
+
+      const fence = {
+        _csTargetTsByCollection: { [fenceKey(c._name)]: driver._lastProcessedOperationTime },
+      };
+      let caughtUp = false;
+      const wait = driver._waitUntilCaughtUp(fence).then(() => { caughtUp = true; });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      test.isFalse(caughtUp, 'reaching the ts is not caught up while the batch is undelivered');
+      test.equal(driver._catchingUpResolvers.length, 1, 'the waiter is parked');
+
+      releaseRest();
+      test.isTrue(await waitFor(() => caughtUp, 5000), 'the rest of the batch releases the waiter');
+      if (caughtUp) await wait;
+      test.isTrue(await waitFor(() => removed.length === total, 3000), 'every removal is delivered');
+    } finally {
+      releaseRest();
+      delete stream.next;
+      handle.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream- without the driver\'s buffered count a fenced multi-document delete still catches up',
+  async function (test) {
+    const c = makeCollection();
+    const total = 6;
+    for (let i = 0; i < total; i++) await c.insertAsync({ _id: `doc-${i}` });
+
+    // What a driver that moved or renamed this internal would look like to
+    // Meteor: a stream with no `cursor` to read the count from. The driver's
+    // own cursor is left intact, since it calls bufferedCount() itself on
+    // every event; removing the method there would fail the pull and restart
+    // the stream instead of exercising the fallback.
+    let driverStream;
+    const watched = recordWatchOptions(c, (stream) => {
+      driverStream = stream;
+      return {
+        get resumeToken() { return stream.resumeToken; },
+        next: () => stream.next(),
+        close: () => stream.close(),
+      };
+    });
+
+    const removed = [];
+    let handle;
+    try {
+      handle = await c.find({}).observeChanges({
+        added: () => {},
+        removed: (id) => removed.push(id),
+      });
+      test.isTrue(isChangeStreamDriver(handle));
+      const shared = handle._multiplexer._observeDriver._sharedStream;
+      test.equal(watched.opens.length, 1, 'the stream was opened through the wrapper');
+      test.equal(
+        typeof driverStream?.cursor?.bufferedCount, 'function',
+        'the node driver still exposes cursor.bufferedCount()'
+      );
+      test.isUndefined(shared._changeStream.cursor, 'Meteor cannot reach it');
+
+      let fired = false;
+      const fenced = withFence(() => c.removeAsync({})).then(() => { fired = true; });
+      test.isTrue(await waitFor(() => fired, 5000), 'the fence fires: nothing waits on a count that is not there');
+      if (fired) await fenced;
+      test.isTrue(await waitFor(() => removed.length === total, 3000), 'every removal is delivered');
+      test.isFalse(shared.hasUndeliveredChanges(), 'and nothing is reported as buffered');
+      test.equal(watched.opens.length, 1, 'by the same cursor: the stream did not restart');
+    } finally {
+      watched.restore();
+      if (handle) handle.stop();
+    }
+  }
+);
+
 Tinytest.addAsync(
   'changestream- stop() releases a fence waiter parked in _waitUntilCaughtUp (#14452)',
   async function (test) {
@@ -3591,6 +5246,77 @@ Tinytest.addAsync(
     );
     test.isTrue(sawInsert, 'observer should have received the fenced insert');
     handle.stop();
+  }
+);
+
+// Atlas Flex replies to ping without operationTime and lacks getDefaultRWConcern.
+// The ping delay lets a test write land before the first observer's watch().
+const emulateFlexTier = (mongo, pingDelayMs) => {
+  const { db, client } = mongo;
+  const dbCommand = db.command;
+  db.command = async function (command, options) {
+    const result = await dbCommand.call(this, command, options);
+    if (!command?.ping) return result;
+    await new Promise(r => setTimeout(r, pingDelayMs));
+    const { operationTime, $clusterTime, ...reply } = result;
+    return reply;
+  };
+  const clientDb = client.db;
+  client.db = function (name, options) {
+    const target = clientDb.call(this, name, options);
+    if (name === 'admin') {
+      const adminCommand = target.command;
+      target.command = async function (command, opts) {
+        if (command?.getDefaultRWConcern) {
+          throw Object.assign(new Error('command not found'), {
+            code: 59,
+            codeName: 'CommandNotFound',
+          });
+        }
+        return adminCommand.call(this, command, opts);
+      };
+    }
+    return target;
+  };
+};
+
+Tinytest.addAsync(
+  'changestream - fence does not hang when ping omits operationTime (#14872)',
+  async function (test) {
+    const remote = new MongoInternals.RemoteCollectionDriver(process.env.MONGO_URL);
+    emulateFlexTier(remote.mongo, 300);
+    const c = new Mongo.Collection('changestream_test_' + Random.id(), { _driver: remote });
+    const added = [];
+    const fence = new DDPServer._WriteFence();
+    let handle;
+    let observing;
+    try {
+      await DDPServer._CurrentWriteFence.withValue(fence, async () => {
+        observing = c.find({}).observeChanges({
+          added: (id, fields) => added.push(fields),
+        });
+        // Write once the observer listens for writes but before its stream is open.
+        test.isTrue(
+          await waitFor(() => Object.keys(remote.mongo._observeMultiplexers).length > 0, 5000, 5),
+          'the observer must be registered before the write'
+        );
+        await c.insertAsync({ n: 'during-start' });
+        handle = await observing;
+      });
+
+      const fired = await Promise.race([
+        fence.armAndWait().then(() => true),
+        new Promise(r => setTimeout(() => r(false), 3000)),
+      ]);
+      test.isTrue(fired, 'the fence must not wait for an unrelated later write');
+      test.isTrue(added.some(f => f.n === 'during-start'), 'the observer must see the write');
+    } finally {
+      try {
+        await (handle ?? await observing?.catch(() => null))?.stop();
+      } finally {
+        await remote.mongo.close();
+      }
+    }
   }
 );
 

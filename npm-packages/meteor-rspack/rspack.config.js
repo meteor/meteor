@@ -9,12 +9,18 @@ const { getMeteorAppSwcConfig } = require('./lib/swc.js');
 const HtmlRspackPlugin = require('./plugins/HtmlRspackPlugin.js');
 const { RequireExternalsPlugin } = require('./plugins/RequireExtenalsPlugin.js');
 const { AssetExternalsPlugin } = require('./plugins/AssetExternalsPlugin.js');
-const { MeteorRspackOutputPlugin, extractDelegatedExtensions } = require('./plugins/MeteorRspackOutputPlugin.js');
+const {
+  MeteorRspackOutputPlugin,
+  extractDelegatedExtensions,
+  extractDelegatedFiles,
+} = require('./plugins/MeteorRspackOutputPlugin.js');
 const { generateEagerTestFile } = require("./lib/test.js");
 const { getMeteorIgnoreEntries, createIgnoreGlobConfig } = require("./lib/ignore");
 const {
   compileWithMeteor,
   compileWithRspack,
+  configureNativeAddonExternalization,
+  consumeNativeAddonExternalizationConfig,
   setCache,
   splitVendorChunk,
   extendSwcConfig,
@@ -29,7 +35,11 @@ const {
 const { loadUserAndOverrideConfig } = require('./lib/meteorRspackConfigHelpers.js');
 const { prepareMeteorRspackConfig } = require("./lib/meteorRspackConfigFactory");
 const { extractLocalDependencies } = require('./lib/localDependenciesHelpers.js');
+const { createNativeAddonExternals } = require('./lib/nativeAddonExternals.js');
+
 const { createTestClientNodePolyfillConfig } = require("./lib/testClientNodePolyfills.js");
+const { createOutputTracker } = require('./lib/compilationOutput.js');
+const { keepOutsideContexts } = require('./lib/clean.js');
 
 // Safe require that doesn't throw if the module isn't found
 function safeRequire(moduleName) {
@@ -177,12 +187,20 @@ function createRemoteDevServerConfig() {
   if (rootUrl) {
     try {
       const url = new URL(rootUrl);
+      // When ROOT_URL carries a path prefix (e.g. http://localhost:3000/live/),
+      // the HMR websocket must connect through the app origin so it reaches
+      // the /ws proxy Meteor mounts behind the prefix; connecting straight to
+      // the dev server would use the wrong path. See meteor/meteor#14523.
+      const pathPrefix = url.pathname.replace(/\/+$/, '');
+      const webSocketPathname = pathPrefix
+        ? { pathname: `${pathPrefix}/ws` }
+        : {};
       // Detect if it's remote (not localhost or 127.x)
       const isLocal =
         url.hostname.includes('localhost') ||
         url.hostname.startsWith('127.') ||
         url.hostname.endsWith('.local');
-      if (!isLocal) {
+      if (!isLocal || pathPrefix) {
         hostname = url.hostname;
         protocol = url.protocol === 'https:' ? 'wss' : 'ws';
         port = url.port ? Number(url.port) : (url.protocol === 'https:' ? 443 : 80);
@@ -193,6 +211,7 @@ function createRemoteDevServerConfig() {
               hostname,
               port,
               protocol,
+              ...webSocketPathname,
             },
           },
         };
@@ -204,16 +223,6 @@ function createRemoteDevServerConfig() {
 
   // If local doesn't provide any extra config
   return {};
-}
-
-// Keep files outside of build folders
-function keepOutsideBuild() {
-  return (p) => {
-    const normalized = '/' + path.normalize(p).replaceAll(path.sep, '/').replace(/^\/+/, '');
-    const isInBuildRoot = /\/build(\/|$)/.test(normalized);
-    const isInBuildStar = /\/build-[^/]+(\/|$)/.test(normalized);
-    return !(isInBuildRoot || isInBuildStar);
-  };
 }
 
 /**
@@ -342,6 +351,8 @@ module.exports = async function (inMeteor = {}, argv = {}) {
     compileWithRspack(deps, {
       options: mergeSplitOverlap(Meteor.swcConfigOptions, options),
     });
+  Meteor.configureNativeAddonExternalization = (options = {}) =>
+    configureNativeAddonExternalization(options);
   Meteor.setCache = (enabled) =>
     setCache(!!enabled, enabled === "memory" ? undefined : cacheStrategy);
   Meteor.splitVendorChunk = () => splitVendorChunk();
@@ -472,7 +483,6 @@ module.exports = async function (inMeteor = {}, argv = {}) {
   const externals = [
     /^meteor\/.*/,
     ...(isReactEnabled ? [/^react$/, /^react-dom$/] : []),
-    ...(isServer ? [/^bcrypt$/] : []),
   ];
   const fallback = {
     ...(isClient && makeWebNodeBuiltinsAlias()),
@@ -643,7 +653,9 @@ module.exports = async function (inMeteor = {}, argv = {}) {
       cssChunkFilename: `${clientChunkPrefix}[id]${
         isProd ? ".[contenthash]" : ""
       }.css`,
-      ...(isProd && { clean: clientOutputContext ? true : { keep: keepOutsideBuild() } }),
+      ...(isProd && { clean: clientOutputContext ? true : {
+        keep: keepOutsideContexts(clientOutputDir, [assetsContext, chunksContext]),
+      } }),
     },
     optimization: {
       usedExports: true,
@@ -766,7 +778,9 @@ module.exports = async function (inMeteor = {}, argv = {}) {
       library: { type: "commonjs2" },
       chunkFilename: `${chunksContext}/[id]${isProd ? ".[chunkhash]" : ""}.js`,
       assetModuleFilename,
-      ...(isProd && { clean: { keep: keepOutsideBuild() } }),
+      ...(isProd && { clean: {
+        keep: keepOutsideContexts(serverOutputDir, [assetsContext, chunksContext]),
+      } }),
     },
     optimization: {
       usedExports: true,
@@ -900,6 +914,16 @@ module.exports = async function (inMeteor = {}, argv = {}) {
       argv
     ));
   }
+
+  const nativeAddonExternalization =
+    consumeNativeAddonExternalizationConfig(
+      nextUserConfig,
+      nextOverrideConfig
+    );
+  if (isServer && !nativeAddonExternalization.enabled) {
+    externals.push(/^bcrypt$/);
+  }
+
   let statsOverrided = false;
   let config = isClient ? clientConfig : serverConfig;
   if (nextUserConfig) {
@@ -917,6 +941,28 @@ module.exports = async function (inMeteor = {}, argv = {}) {
     if (nextOverrideConfig.stats != null) {
       statsOverrided = true;
     }
+  }
+
+  if (isServer && nativeAddonExternalization.enabled) {
+    config.externals = [].concat(config.externals || [], createNativeAddonExternals({
+      bundleDir: Meteor.buildOutputDir,
+      forceBundle: nativeAddonExternalization.forceBundle,
+      onExternalized: (pkgName) => {
+        if (isVerbose) {
+          console.log(`[i] Externalized native addon package: ${pkgName}`);
+        }
+      },
+    }));
+  }
+
+  // Set a marker only for the public path supplied by this adapter. In
+  // particular, an explicit "/" can be a route shared across applications.
+  if (isClient && ![nextUserConfig, nextOverrideConfig].some(
+    cfg => cfg?.output && Object.hasOwn(cfg.output, 'publicPath')
+  )) {
+    config.plugins = [...(config.plugins || []), new DefinePlugin({
+      __meteor_rspack_default_public_path__: JSON.stringify(config.output.publicPath),
+    })];
   }
 
   // If the user or an override replaced devServer.onListening, compose
@@ -961,6 +1007,7 @@ module.exports = async function (inMeteor = {}, argv = {}) {
   }
 
   // Add MeteorRspackOutputPlugin as the last plugin to output compilation info
+  const trackServerOutput = createOutputTracker();
   const meteorRspackOutputPlugin = new MeteorRspackOutputPlugin({
     getData: (stats, { isRebuild, compilationCount, compiler }) => {
       const generatedAppPaths = [
@@ -988,13 +1035,20 @@ module.exports = async function (inMeteor = {}, argv = {}) {
         hasErrors: stats.hasErrors(),
         hasWarnings: stats.hasWarnings(),
         hasAppSourceChanges,
-        hash: stats.hash,
+        // Use output changes to decide development server restarts. Production,
+        // test, native, and client compilations keep Rspack's original hash.
+        // Include failed emissions in the version so recovery still restarts
+        // if the output changed before the errors were cleared.
+        hash: isServer && isDevEnvironment
+          ? trackServerOutput(stats)
+          : stats.hash,
         timestamp: Date.now(),
         statsOverrided,
         compilationCount,
         isRebuild,
         ...(!isRebuild && compiler && {
           delegatedExtensions: extractDelegatedExtensions(stats, compiler),
+          delegatedFiles: extractDelegatedFiles(stats, compiler),
         }),
       };
     },

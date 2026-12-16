@@ -79,6 +79,11 @@ Core React 19 integration with custom Meteor local directory.
 | Unplugin transform + buildDependencies tracking in production | Prod |
 | Custom rspack config (`rspack.config.cjs`) | All |
 | HMR works in dev, disabled in prod | Run, Prod |
+| `ROOT_URL=/live/` prefixes scripts, styles, images, and dynamic chunks | Run, Prod |
+| A standalone `NODE_ENV=development meteor build` served under `/live/` loads its lazy JavaScript chunk from `/live/build-chunks/` (#14744) | Build |
+| Prefixed Rspack WebSocket connects and client edits preserve browser state through HMR | Run |
+| Chunk, asset, and queried hot-update compatibility redirects preserve the prefix | Run |
+| Dynamic import chunk loads through the runtime public path | Run, Prod |
 | Rspack devserver port is released after `SIGTERM` (`regressions/port-cleanup.test.js`) | Run |
 | Rapid server edits during slow startup and shutdown preserve the dev server, apply the final edit, allow a later client refresh, and can replace an app that stops answering IPC (`regressions/rapid-server-restarts.test.js`, #14755) | Run |
 | `--port` with a host prefix derives a valid rspack devserver port (`regressions/host-prefixed-port.test.js`) | Run |
@@ -92,10 +97,10 @@ Full-featured React Router app with custom packages, Less, and advanced rspack c
 | What is covered | Phase |
 |----------------|-------|
 | `METEOR_PACKAGE_DIRS` custom packages dir | All (env prefix) |
-| `babel-plugin-react-compiler` integration | Init, Prod, Build |
-| Compiler output cached in dev (babel.config.js) | Run |
+| `babel-plugin-react-compiler` configuration loads on first compilation | Init, Prod |
 | 404 page routing (renders "Page Not Found") | Run, Prod |
-| Less stylesheet support (`white-space: break-spaces`) | Run, Prod |
+| Less stylesheet support through Rspack without the Meteor `less` package (`white-space: break-spaces`) | Run, Prod |
+| Imported nested Less is Rspack-owned and absent from Meteor's merged stylesheet | Run, Prod |
 | `meteor.modules` config styles (`align-content: center`) | Run, Prod |
 | Custom HTML meta tags (`theme-color`) | Run, Prod |
 | Default + custom package loading | Run |
@@ -103,13 +108,19 @@ Full-featured React Router app with custom packages, Less, and advanced rspack c
 | `rspack.config.override.js` custom plugin loading | Run, Test, Build |
 | User-level `devServer.onListening` composed with meteor-rspack default | Run |
 | React + TSX environment detection | Run, Prod, Test, Build |
+| Full-app tests after development exclude stale run-mode HTML and report zero client/server failures | Test once |
 | Full-app test mode (`--full-app`) | Test |
 | Static assets in bundle (png, md) | Build |
+| Native bcrypt executes after installation in the generated deployment bundle | Build |
 | HMR works in dev, disabled in prod | Run, Prod |
+
+Full-app test-once execution also checks that earlier dev/prod builds do not introduce uncaught client errors through stale generated HTML.
+
+Later runs and builds may reuse compiled output, so they do not require `babel.config.js` to log another execution.
 
 ### assets
 
-Minimal app with a local package testing asset resolution and bundling. `regressions/rspack-static-assets.test.js` boots a temporary production variant to exercise static requests.
+Minimal app with a local package testing asset resolution and bundling. `regressions/rspack-static-assets.test.js` boots a temporary production variant to exercise static requests. `regressions/output-cleanup.test.js` checks source preservation during production builds from ordinary, `build`, and `build-agent` parent directories.
 
 | What is covered | Phase |
 |----------------|-------|
@@ -120,6 +131,8 @@ Minimal app with a local package testing asset resolution and bundling. `regress
 | `skipTestClient: true` (ignores client mocha tests) | Test once |
 | Assets skipped by compiler source discovery (#14566) | All |
 | Boot built bundle (`node main.js`) to test assets | Build |
+| Source assets and other mode/local-directory contexts survive cleanup; built apps serve public assets and read private assets (#14871) | Build |
+| First-build cleanup preserves symlinks at asset-context roots and inside chunk directories, including external target contents, while removing stale generated chunks | Build |
 | Missing Rspack chunks/assets return uncached 404s without growing shared manifests | Build |
 | Existing files and alternate URL spellings do not accumulate manifest entries | Build |
 | Emitted assets and lazy chunks preserve GET/HEAD, ETag, range, and cache behavior | Build |
@@ -135,10 +148,13 @@ Blaze templating engine integration.
 |----------------|-------|
 | Blaze environment detection (`isBlazeEnabled`) | Run, Prod, Test, Build |
 | HMR disabled (incompatible with Blaze) | Run, Prod |
+| Unimported Blaze templates at one and two nested levels compile and render, including a filename with an apostrophe | Run, Prod |
+| Unimported CSS at one and two nested levels is emitted and applied | Run, Prod |
+| `.meteorignore` excludes nested HTML and CSS from eager Meteor processing | Run, Prod |
 
 ### blaze-router
 
-Focused Blaze and Galvanized Iron Router fixture that exercises the standard E2E lifecycle and reproduces the `meteor test --full-app` regression in [issue #14561](https://github.com/meteor/meteor/issues/14561). It keeps templates and styles in top-level client files; nested eager HTML/CSS coverage remains scoped to [PR #14637](https://github.com/meteor/meteor/pull/14637). FlowRouter Extra remains covered by the existing `full-blaze` fixture because the two routers are alternatives and should not share one runtime app.
+Focused Blaze and Galvanized Iron Router fixture that exercises the standard E2E lifecycle and reproduces the `meteor test --full-app` regression in [issue #14561](https://github.com/meteor/meteor/issues/14561). It keeps templates and styles in top-level client files; the basic Blaze fixture covers nested eager HTML and CSS. FlowRouter Extra remains covered by the existing `full-blaze` fixture because the two routers are alternatives and should not share one runtime app.
 
 | What is covered | Phase |
 |----------------|-------|
@@ -167,6 +183,8 @@ Full Blaze app with an `imports/` structure and regular `meteor test` coverage. 
 |----------------|-------|
 | Blaze environment detection | Run, Prod, Test, Build |
 | `imports/api/` test path structure | Test |
+| Unimported nested Less is emitted by the existing Meteor `less` compiler | Run, Prod |
+| `.meteorignore` excludes nested Less from runtime output and Meteor's merged stylesheet | Run, Prod |
 | Regular test mode (`meteor test`, without `--full-app`) | Test, Test once |
 | FlowRouter Extra route renders the Blaze home template | Run, Prod |
 | HMR disabled (incompatible with Blaze) | Run, Prod |
@@ -184,6 +202,8 @@ TypeScript with SCSS, type checking, `.ts` rspack config, and `.ts` SWC config.
 | Custom asset/chunk context dirs (`assets`, `chunks`) | All |
 | Explicit `meteor types` command generates native package declarations before app startup | Init |
 | SCSS styles support (`white-space: break-spaces`) | Run, Prod |
+| Imported nested SCSS is Rspack-owned while unimported nested SCSS remains Meteor-owned | Run, Prod |
+| `.meteorignore` excludes nested SCSS from both runtime output and Meteor's merged stylesheet | Run, Prod |
 | TypeScript + TSX environment detection | Run, Prod, Test, Build |
 | Portable build (Meteor.isDevelopment/isProduction not defined) | Run, Prod, Build |
 | `Meteor.extendSwcConfig` with path aliases (`@ui/*`, `@api/*`) | All |
@@ -222,15 +242,19 @@ CoffeeScript language support.
 
 ### vue
 
-Vue.js framework with Tailwind CSS, CSS auto-delegation, and `meteor.modules` config.
+Vue.js framework with Tailwind CSS, exact CSS delegation, and `meteor.modules` config.
 
 | What is covered | Phase |
 |----------------|-------|
 | Vue single-file components | All |
 | Tailwind CSS styles (`.p-8` padding) | Run, Prod |
-| CSS auto-delegation (`client/main.css` processed by Rspack, not Meteor) | All |
-| `meteor.modules` config preserves `client/meteor.css` for Meteor processing | All |
-| Rspack CSS + Meteor CSS coexistence in same entry folder | All |
+| Deep custom client entrypoint (`client/browser/entry/main.js`) | All |
+| Nested `static-html` is loaded below the custom entrypoint | Run, Prod |
+| Exact CSS delegation keeps imported nested CSS in Rspack and unimported nested CSS in Meteor | Run, Prod |
+| Generated `merged-stylesheets.css` confirms compiler ownership without duplicate output | Run, Prod |
+| `meteor.modules` preserves an explicit CSS file for Meteor processing | Run, Prod |
+| `.meteorignore` excludes nested HTML and CSS below the custom entrypoint | Run, Prod |
+| Imported CSS updates through HMR without reloading the page | Run |
 | HMR works in dev, disabled in prod | Run, Prod |
 
 ### solid
@@ -391,13 +415,13 @@ Tested via `skeleton.test.js` using `meteor create --<skeleton>`. Each skeleton 
 | chakra-ui | 3203 | JSX | React 19.2 dependencies; no body style checks (custom UI library) |
 | coffeescript | 3211 | CoffeeScript | React 19.2 dependencies |
 | full | 3204 | JS | `imports/api/` test structure; wildcard 404 route renders with no deprecation notice in the console (Run) |
-| pnpm | 3222 | JS + TypeScript workspace package | pnpm workspace root with Meteor at `apps/app`; default auto-install behavior with no explicit `autoInstallDeps`; root install via Corepack/bundled npx fallback; automatic pnpm bump of an outdated Rspack dependency; `workspace:*` linking; transitive pnpm-store resolution; local `link:` dependency validation without false warnings; nested app lifecycle; built-app boot; workspace dependencies preserved by reset |
+| pnpm | 3222 | JS + TypeScript workspace package | pnpm workspace root with Meteor at `apps/app`; default auto-install behavior with no explicit `autoInstallDeps`; root install via Corepack/bundled npx fallback; automatic pnpm bump of an outdated Rspack dependency; `workspace:*` linking; transitive pnpm-store resolution; local tarball dependency validation without false warnings; nested app lifecycle; built-app boot; workspace dependencies preserved by reset |
 | pwa | 3214, 3215 | JS | Manifest link + templated `manifest.webmanifest`; skeleton's own service worker controlling the page across reload (dev `/sw.js?dev=1`, prod `/sw.js`); prod app shell loads with the server down; a data fetch to a navigation-cached URL reaches the network instead of the cached page (PRECACHE-only fallback); manifest, worker and offline checks repeated under a path-prefixed `ROOT_URL` (`/app`, port 3215, production only: the dev boilerplate injects the Rspack client script unprefixed) |
 | react | 3205 | JSX | React 19.2 dependencies, automatic JSX runtime via `.swcrc`, custom body styles |
 | solid | 3206 | JS | |
 | svelte | 3207 | JS | |
 | tailwind | 3208 | JSX | React 19.2 dependencies; Tailwind `bg-gray-100` styles (dev + prod color formats) |
-| typescript | 3209 | TypeScript | React 19.2 dependencies and type definitions; TypeScript 7 native `tsgo` checker loading, diagnostic, and watch behavior |
+| typescript | 3209 | TypeScript | React 19.2 dependencies and type definitions; TypeScript 7 native `tsgo` diagnostics; TSX edits preserve React state, the browser document, and server PID while server edits restart and execute new code (Run); installs the packed npm candidate for this unpublished output-tracker regression, including in the release lane; the TypeScript app fixture retains published-package coverage |
 | typescript-tailwind | 3221 | TypeScript | React 19.2 dependencies and type definitions; TypeScript 7, native `tsgo`, Tailwind 4, and PostCSS |
 | vue | 3210 | JS | |
 
@@ -423,7 +447,7 @@ These dependencies are installed only in the temporary variant used by `regressi
 |---------|--------|
 | `s3mini` | ESM-only package (no CJS fallback) |
 | `@modelcontextprotocol/sdk/client/streamableHttp.js` | ESM subpath export (deep path into ESM package) |
-| `bcrypt` | Native Node.js bindings (compiled C++ addon) |
+| `bcrypt` | Runs with the default server externals in development and with opt-in native addon detection in the installed production bundle |
 | `puppeteer` | Large ESM-compatible package with complex dependency tree (`server/browser-tests/browser.app-test.js`) |
 
 ### monorepo (`apps/monorepo/app/`)
@@ -478,7 +502,11 @@ Where each feature is tested across apps and skeletons.
 
 | Feature | Apps | Skeletons |
 |---------|------|-----------|
-| HMR (dev) | react, react-router, babel, coffeescript, vue, solid, svelte, monorepo, pnpm-monorepo, typescript | |
+| HMR (dev) | react, react-router, babel, coffeescript, vue, solid, svelte, monorepo, pnpm-monorepo, typescript | typescript |
+| `ROOT_URL` path-prefix routing | react | |
+| HMR below a `ROOT_URL` prefix without a full-page reload | react | |
+| Dynamic chunk public path | react | |
+| Compatibility redirects with query strings | react | |
 | HMR disabled (prod) | all apps with HMR | |
 | HMR incompatible | blaze, full-blaze | |
 | Custom rspack config | react (.cjs), react-router, babel (.mjs), monorepo (.cjs), typescript (.ts) | |
@@ -490,8 +518,8 @@ Where each feature is tested across apps and skeletons.
 | Custom env vars | react (METEOR_LOCAL_DIR), react-router (METEOR_PACKAGE_DIRS), server-only regression (absolute external METEOR_LOCAL_DIR) | |
 | Path-prefixed `ROOT_URL` (`ROOT_URL_PATH_PREFIX`) | | blaze |
 | Static asset bundling | react-router, monorepo (png, md, icon, manifest) | |
-| Less styles | react-router | |
-| SCSS styles | typescript | |
+| Less styles and exact nested ownership | react-router (Rspack), full-blaze (Meteor) | |
+| SCSS styles and exact nested ownership | typescript | |
 | Tailwind CSS | vue (PostCSS) | tailwind |
 | PWA (manifest, service worker, offline app shell) | | pwa |
 | Image asset loading | react | |
@@ -529,7 +557,11 @@ Where each feature is tested across apps and skeletons.
 | Source-map paths, contents, exact breakpoint/step/exception locations, lazy code, and rebuilds | source-maps | |
 | Modern, legacy, and Cordova web source maps in built output | source-maps | |
 | `Meteor.extendSwcConfig` (path aliases) | typescript | |
-| CSS auto-delegation (entry folder filtering) | vue | |
+| Exact stylesheet delegation | react-router (Less), typescript (SCSS), vue (CSS) | |
+| Deep custom client entrypoint | vue | |
+| Nested eager static HTML | vue | |
+| Nested eager Blaze templates | blaze | |
+| Nested eager stylesheets | blaze (CSS), full-blaze (Less), typescript (SCSS), vue (CSS) | |
 | `meteor.modules` config (preserve files for Meteor) | react-router, vue | |
 | `meteor reset` cleanup | apps using the shared lifecycle tests | all skeletons |
 | Skeleton creation | | all 16 tested skeletons |
@@ -538,6 +570,7 @@ Where each feature is tested across apps and skeletons.
 | ESM-only packages | react-router, monorepo, babel | |
 | ESM subpath exports | react-router, babel | |
 | Native bindings (C++ addon) | react-router | |
+| Native detection false-positive override (`compileWithRspack`) | react-router | |
 | `node:` protocol imports | monorepo, typescript | |
 | Untranspiled npm deps (`compileWithRspack`) | monorepo | |
 | Worker resolution (`compileWithMeteor`) | monorepo | |
@@ -555,3 +588,6 @@ Where each feature is tested across apps and skeletons.
 | Assets skipped by compiler source discovery (#14566) | assets | |
 | Boot built bundle (`node main.js`) to test assets | assets | |
 | Rspack static-file failures and bounded manifest state | assets | |
+| Production cleanup preserves source assets, symlinks and other output contexts under `build` ancestors (#14871) | assets | |
+
+The React Router fixture includes a JavaScript-only package with a `binding.gyp` native detection marker. It forces that package through `Meteor.compileWithRspack`, executes it in development and production, and verifies that its source marker is present in the generated server bundle. This proves that the helper changes bundling behavior rather than only changing detector output.
