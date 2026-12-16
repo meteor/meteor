@@ -12,6 +12,7 @@ var buildmessage = require('./utils/buildmessage.js');
 var catalog = require('./packaging/catalog/catalog');
 var catalogLocal = require('./packaging/catalog/catalog-local');
 var catalogNpm = require('./packaging/catalog/catalog-npm');
+const { getAutoActivatedNpmPackages } = require('./packaging/npm-release');
 var Console = require('./console/console.js').Console;
 var files = require('./fs/files');
 var isopackCacheModule = require('./isobuild/isopack-cache.js');
@@ -204,6 +205,7 @@ Object.assign(ProjectContext.prototype, {
     self._ignoreCheckoutPackages = options.ignoreCheckoutPackages;
 
     // Set by some tests to override the official catalog.
+    self._hasExplicitOfficialCatalog = Boolean(options.officialCatalog);
     self._officialCatalog = options.officialCatalog || catalog.official;
 
     if (options.alwaysWritePackageMap && options.neverWritePackageMap)
@@ -878,11 +880,14 @@ Object.assign(ProjectContext.prototype, {
         async function () {
           self.localCatalog = new catalogLocal.LocalCatalog();
           self.npmCatalog = new catalogNpm.NpmCatalog();
-          self.projectCatalog = new catalog.LayeredCatalog([
-            self.localCatalog,
-            self.npmCatalog,
-            self._officialCatalog
-          ]);
+          const catalogLayers = [self.localCatalog, self.npmCatalog];
+          if (
+            catalog.isAtmosphereEnabled() ||
+            self._hasExplicitOfficialCatalog
+          ) {
+            catalogLayers.push(self._officialCatalog);
+          }
+          self.projectCatalog = new catalog.LayeredCatalog(catalogLayers);
 
           var searchDirs = self._localPackageSearchDirs();
           await self.localCatalog.initialize({
@@ -939,6 +944,22 @@ Object.assign(ProjectContext.prototype, {
       depsAndConstraints.deps.push(constraint.package);
       depsAndConstraints.constraints.push(constraint);
     });
+
+    const seenDeps = new Set(depsAndConstraints.deps);
+    const autoActivated = getAutoActivatedNpmPackages(
+      this._npmCatalogProjectDir || this.projectDir,
+      this.npmCatalog
+    );
+    for (const packageName of autoActivated) {
+      if (seenDeps.has(packageName)) {
+        continue;
+      }
+      seenDeps.add(packageName);
+      depsAndConstraints.deps.push(packageName);
+      depsAndConstraints.constraints.push(
+        utils.parsePackageConstraint(packageName)
+      );
+    }
   },
 
   _addLocalPackageConstraints: async function (depsAndConstraints) {
@@ -1043,6 +1064,24 @@ Object.assign(ProjectContext.prototype, {
     buildmessage.assertInJob();
     if (!self.packageMap)
       throw Error("which packages to download?");
+
+    if (!catalog.isAtmosphereEnabled() && !self._hasExplicitOfficialCatalog) {
+      const missingAtmospherePackages = [];
+      await self.packageMap.eachPackage((name, info) => {
+        if (info.kind === 'versioned') {
+          missingAtmospherePackages.push(`${name}@${info.version}`);
+        }
+      });
+      if (missingAtmospherePackages.length > 0) {
+        buildmessage.error(
+          `Atmosphere is disabled, but the following packages are not available locally or in node_modules: ${missingAtmospherePackages.join(', ')}. ` +
+            `Install npm equivalents or set METEOR_ALLOW_ATMOSPHERE=1 to use the legacy catalog.`
+        );
+        return;
+      }
+      self._completedStage = STAGE.DOWNLOAD_MISSING_PACKAGES;
+      return;
+    }
 
     await catalog.runAndRetryWithRefreshIfHelpful(function () {
       return buildmessage.enterJob("downloading missing packages", async function () {

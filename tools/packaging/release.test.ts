@@ -4,6 +4,7 @@ const mockGetDefaultReleaseVersion = jest.fn();
 
 jest.mock("./catalog/catalog", () => ({
   DEFAULT_TRACK: "METEOR",
+  isAtmosphereEnabled: () => true,
   official: {
     getReleaseVersion: (...args: unknown[]) => mockGetReleaseVersion(...args),
     getDefaultReleaseVersion: (...args: unknown[]) =>

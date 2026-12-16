@@ -1,5 +1,6 @@
 import * as catalog from "./catalog/catalog";
 import * as catalogUtils from "./catalog/catalog-utils";
+import { loadReleaseManifestFromNpm } from "./npm-release";
 import type { FilesBoundary, ReleaseManifest } from "./types";
 
 const files = require("../fs/files") as FilesBoundary;
@@ -151,7 +152,7 @@ export class NoSuchReleaseError extends Error {
  */
 export async function load(
   name: string | null | undefined,
-  _options: { quiet?: boolean } = {}
+  options: { quiet?: boolean; projectDir?: string | null } = {}
 ): Promise<Release> {
   if (!name) {
     return new Release({ name: null });
@@ -160,6 +161,18 @@ export async function load(
   const parts = name.split("@");
   if (parts.length > 2) {
     throw new Error("too many @s in release name");
+  }
+
+  const npmRelease = loadReleaseManifestFromNpm(options.projectDir, name);
+  if (npmRelease) {
+    return new Release({
+      name: npmRelease.name,
+      manifest: npmRelease.manifest,
+    });
+  }
+
+  if (!catalog.isAtmosphereEnabled()) {
+    throw new NoSuchReleaseError();
   }
 
   let track: string;

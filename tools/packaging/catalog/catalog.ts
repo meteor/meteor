@@ -81,12 +81,51 @@ export const Refresh = {
 };
 
 /**
+ * Determine whether Atmosphere remote catalog queries are permitted.
+ */
+export function isAtmosphereEnabled(
+  env: NodeJS.ProcessEnv = process.env
+): boolean {
+  if (
+    env.METEOR_DISABLE_ATMOSPHERE === "1" ||
+    env.METEOR_DISABLE_ATMOSPHERE === "true"
+  ) {
+    return false;
+  }
+  if (env.METEOR_ATMOSPHERE_MODE === "legacy-opt-in") {
+    return (
+      env.METEOR_ALLOW_ATMOSPHERE === "1" ||
+      env.METEOR_ALLOW_ATMOSPHERE === "true"
+    );
+  }
+  return true;
+}
+
+/**
+ * Return an offline zero-network catalog implementing the Catalog contract.
+ */
+export function createNullRemoteCatalog(): Catalog {
+  return {
+    getAllPackageNames: () => [],
+    getPackage: () => null,
+    getSortedVersions: () => [],
+    getSortedVersionRecords: () => [],
+    getVersion: () => null,
+    getLatestVersion: () => null,
+  };
+}
+
+/**
  * Refreshes the catalog. Returns true on success, or warns and returns false on
- * network/DDP connection errors.
+ * network/DDP connection errors. Skips network access when Atmosphere is disabled.
  */
 export async function refreshOrWarn(
   options?: RefreshStrategyOptions
 ): Promise<boolean> {
+  if (!isAtmosphereEnabled()) {
+    refreshFailed = false;
+    return true;
+  }
   triedToRefreshRecently = true;
   try {
     await official.refresh(options);
@@ -131,7 +170,8 @@ export async function runAndRetryWithRefreshIfHelpful(
 ): Promise<void> {
   buildmessage.assertInJob();
 
-  const canRetry = !(triedToRefreshRecently || official.offline);
+  const canRetry =
+    isAtmosphereEnabled() && !(triedToRefreshRecently || official.offline);
 
   const messages = await buildmessage.capture(async () => {
     await attempt(canRetry);

@@ -1,8 +1,10 @@
+const mockOfficialRefresh = jest.fn(async () => {});
+
 jest.mock("./catalog-remote.js", () => ({
   DEFAULT_TRACK: "METEOR",
   official: {
     offline: false,
-    refresh: jest.fn(async () => {}),
+    refresh: (...args: unknown[]) => mockOfficialRefresh(...args),
   },
 }));
 
@@ -38,6 +40,9 @@ import type { Catalog, PackageRecord, VersionRecord } from "../types";
 const {
   LayeredCatalog,
   DEFAULT_TRACK,
+  createNullRemoteCatalog,
+  isAtmosphereEnabled,
+  refreshOrWarn,
   setRefreshFailed,
   setTriedToRefreshRecently,
 } = catalogModule;
@@ -207,5 +212,37 @@ describe("LayeredCatalog and catalog state", () => {
     expect(() => new LayeredCatalog([])).toThrow(
       "LayeredCatalog requires at least one catalog"
     );
+  });
+
+  test("gates Atmosphere refresh and provides createNullRemoteCatalog", async () => {
+    const savedEnv = { ...process.env };
+    try {
+      mockOfficialRefresh.mockClear();
+      expect(isAtmosphereEnabled({})).toBe(true);
+      expect(isAtmosphereEnabled({ METEOR_DISABLE_ATMOSPHERE: "1" })).toBe(
+        false
+      );
+      expect(
+        isAtmosphereEnabled({ METEOR_ATMOSPHERE_MODE: "legacy-opt-in" })
+      ).toBe(false);
+      expect(
+        isAtmosphereEnabled({
+          METEOR_ATMOSPHERE_MODE: "legacy-opt-in",
+          METEOR_ALLOW_ATMOSPHERE: "1",
+        })
+      ).toBe(true);
+
+      process.env.METEOR_DISABLE_ATMOSPHERE = "1";
+      await expect(refreshOrWarn()).resolves.toBe(true);
+      expect(mockOfficialRefresh).not.toHaveBeenCalled();
+
+      const nullCatalog = createNullRemoteCatalog();
+      expect(nullCatalog.getAllPackageNames()).toEqual([]);
+      expect(nullCatalog.getPackage("meteor")).toBeNull();
+      expect(nullCatalog.getSortedVersions("meteor")).toEqual([]);
+      expect(nullCatalog.getVersion("meteor", "1.0.0")).toBeNull();
+    } finally {
+      process.env = savedEnv;
+    }
   });
 });
