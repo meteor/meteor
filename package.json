@@ -43,8 +43,8 @@
   "scripts": {
     "fmt": "oxfmt --ignore-path .fmtignore .",
     "fmt:check": "oxfmt --ignore-path .fmtignore --check .",
-    "lint": "oxlint --ignore-path .oxlintignore .",
-    "lint:fix": "oxlint --fix --ignore-path .oxlintignore .",
+    "lint": "node scripts/run-oxlint.js",
+    "lint:fix": "node scripts/run-oxlint.js --fix",
     "install:unit": "cd tools/unit-tests && npm install",
     "test:unit": "cd tools/unit-tests && npm test",
     "install:e2e": "cd tools/e2e-tests && npm install && npx playwright install --with-deps chromium chromium-headless-shell",
