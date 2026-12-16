@@ -544,6 +544,7 @@ export class SharedChangeStream {
     const stream = this._changeStream;
     this._changeStream = null;
     this._heldStream = null;
+    this._moreFetched = false;
     if (stream) {
       try {
         await stream.close();

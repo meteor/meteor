@@ -181,7 +181,20 @@ expectTypeOf<Accounts.ValidateNewUserCallback>().returns.toEqualTypeOf<
 >();
 expectTypeOf(Accounts.validateNewUser).returns.toBeVoid();
 expectTypeOf(Accounts.validateLoginAttempt).toBeFunction();
+Accounts.validateLoginAttempt(attempt => {
+  expectTypeOf(attempt.rejectAndRevokeResumeToken).returns.toEqualTypeOf<false>();
+  return attempt.rejectAndRevokeResumeToken();
+});
 expectTypeOf<Accounts.IValidateLoginAttemptCbOpts>().toBeObject();
+declare const connection: Meteor.Connection;
+const resumeAttempt: Accounts.IValidateLoginAttemptCbOpts = {
+  type: "resume",
+  allowed: true,
+  connection,
+  methodName: "login",
+  methodArguments: [],
+};
+expectTypeOf(resumeAttempt).toMatchTypeOf<Accounts.IValidateLoginAttemptCbOpts>();
 expectTypeOf<Accounts.LogoutHookOptions>().toBeObject();
 expectTypeOf(Accounts.onLogout).toBeFunction();
 expectTypeOf<Accounts.IValidateLoginAttemptCbOpts["user"]>().toEqualTypeOf<

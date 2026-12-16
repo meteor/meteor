@@ -362,6 +362,16 @@ Tinytest.add(
         '_build/client.js': 'root-client/** root-client/*.css !root-client/meteor.css',
         '_build/client-tests.js': 'root-client/** !root-client/meteor.css',
       });
+
+      const rootEntry = { root: true, entrypoints: ['_build/client.js'] };
+      setMeteorAppIgnore(['client/draft notes.css'], rootEntry);
+      setMeteorAppIgnore('!root-client/meteor.css', rootEntry);
+      test.equal(JSON.parse(process.env.METEOR_IGNORE_ROOT_BY_ENTRYPOINT), {
+        '_build/client.js': [
+          'root-client/**', 'root-client/*.css', 'client/draft notes.css', '!root-client/meteor.css',
+        ],
+        '_build/client-tests.js': 'root-client/** !root-client/meteor.css',
+      });
     } finally {
       for (const [name, value] of previous) {
         if (value === undefined) delete process.env[name];

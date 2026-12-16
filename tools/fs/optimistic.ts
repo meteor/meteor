@@ -342,7 +342,8 @@ makeOptimistic("readJsonOrNull", (
 export function optimisticReadMeteorIgnore(
   meteorIgnorePath: string | null,
   customMeteorIgnore?: string,
-  rootMeteorIgnore?: string
+  rootMeteorIgnore?: string,
+  rootEntrypointIgnore?: string
 ) {
   // Another directory can trigger a rebuild before this file's watcher fires.
   // Read listed ignore files fresh; a null path needs no filesystem access.
@@ -351,13 +352,16 @@ export function optimisticReadMeteorIgnore(
     ? readFileOrNull(meteorIgnorePath)?.toString("utf8") ?? null
     : null;
 
-  return optimisticParseMeteorIgnore(contents, customMeteorIgnore, rootMeteorIgnore);
+  return optimisticParseMeteorIgnore(
+    contents, customMeteorIgnore, rootMeteorIgnore, rootEntrypointIgnore
+  );
 }
 
 const optimisticParseMeteorIgnore = wrap((
   contents: string | null,
   customMeteorIgnore?: string,
-  rootMeteorIgnore?: string
+  rootMeteorIgnore?: string,
+  rootEntrypointIgnore?: string
 ) => {
   let ignoreConfig = contents === null ? null : ignore().add(contents);
 
@@ -367,6 +371,10 @@ const optimisticParseMeteorIgnore = wrap((
       ignoreConfig = ignoreConfig || ignore();
       ignoreConfig = ignoreConfig.add(patterns.trim().split(/\s+/));
     }
+  }
+
+  if (rootEntrypointIgnore) {
+    ignoreConfig = (ignoreConfig || ignore()).add(rootEntrypointIgnore);
   }
 
   return ignoreConfig;
