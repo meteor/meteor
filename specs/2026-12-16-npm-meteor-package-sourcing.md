@@ -1,0 +1,192 @@
+---
+status: proposed
+project: meteor
+project-root: /Users/leonardo/Repositories/meteor
+created: 2026-12-16
+updated: 2026-12-16
+owner: Meteor packaging & Isobuild maintainers
+decision:
+supersedes:
+superseded-by:
+implementation:
+  commits: []
+  pull-request:
+---
+
+# Source Meteor packages from npm and retire Atmosphere
+
+## Outcome
+
+Existing Meteor (Atmosphere) packages can publish to npm without rewriting `package.js` or breaking `import "meteor/<name>"` consumers. A Phase 0 refactor converts core packaging contracts to strict TypeScript first, and Phases 1–4 move distribution to npm and retire Atmosphere and Troposphere.
+
+## Problem and evidence
+
+Measured at commit `c72d25b0f5`:
+
+- `ProjectContext._initializeCatalog()` in [project-context.js](../tools/project-context.js) builds a two-layer `LayeredCatalog` ([catalog.js](../tools/packaging/catalog/catalog.js)) from `LocalCatalog` ([catalog-local.js](../tools/packaging/catalog/catalog-local.js)) and `RemoteCatalog` ([catalog-remote.js](../tools/packaging/catalog/catalog-remote.js)). It never discovers Meteor packages inside `node_modules`.
+- [install-packages.js](../packages/modules/install-packages.js) mounts active Meteor packages under virtual `/node_modules/meteor/<name>.js`. On the server, [server.js](../packages/modules-runtime/server.js) intercepts missing `meteor/*` imports and throws before `Npm.require`.
+- [package-map.js](../tools/packaging/package-map.js) models only `kind: "local"` and `kind: "versioned"`. Only three files outside `tools/packaging/` inspect `PackageMap` `kind`: [project-context.js](../tools/project-context.js), [isopack-cache.js](../tools/isobuild/isopack-cache.js), and [commands-packages.js](../tools/cli/commands-packages.js) (which throws `unknown kind` on other values).
+- `tools/packaging/` contains 13 non-test JavaScript files totaling 4,783 LOC (Lines of Code) and 3 unit test files totaling 403 LOC. Eight keep-and-extend core files account for 1,563 LOC (`catalog.js`, `catalog-local.js`, `catalog-utils.js`, `package-map.js`, `release.js`, `package-source-bundle.js`, `typescript-declarations.js`, and `package-version-parser.js`). Five Atmosphere, Troposphere, and pre-0.9.0 Warehouse files account for 3,220 LOC (`catalog-remote.js`, `package-client.js`, `tropohouse.js`, `warehouse.js`, and `updater.js`).
+- Meteor's CLI (Command-Line Interface) runtime ([install-babel.js](../tools/tool-env/install-babel.js)) and Jest unit tests ([jest.config.js](../tools/unit-tests/jest.config.js) via `@swc/jest`) already compile `.ts` files. [tools/tsconfig.json](../tools/tsconfig.json) enables `strict`, `noImplicitAny`, `strictNullChecks`, and `noUnusedLocals`. However, CI (Continuous Integration) in [type-coverage.yml](../.github/workflows/type-coverage.yml) checks only `tsconfig.types.json` and `tsconfig.types-tests.json`, not `tools/tsconfig.json`.
+
+Open decisions (unresolved before Phase 3/4 sign-off):
+
+- Official npm scope name for core Meteor packages.
+- Directory layout for the global npm isopack cache.
+- Whether Phase 3 `package.json` auto-activation starts behind an opt-in flag or as the default.
+- Exact prebuilt isopack tarball schema for `"format": "isopack"`.
+
+## Scope and non-goals
+
+### In scope
+
+- **Phase 0:** Convert the 8 core `tools/packaging/` files to strict TypeScript, enforce `tsc --noEmit` in CI, and add unit tests for `LayeredCatalog`, `LocalCatalog`, and `PackageMap`.
+- **Phase 1:** Add `NpmCatalog`, generalize `LayeredCatalog` to N layers, add `kind: "npm"` to `PackageMap` and `IsopackCache`, and resolve `Npm.depends` from the package's `node_modules` tree.
+- **Phase 2:** Add authoring and CLI support (`meteor add` with npm specifiers and an npm publish metadata generator).
+- **Phase 3:** Publish core packages and `METEOR@x.y.z` release pin maps to npm, and support optional `package.json` auto-activation.
+- **Phase 4:** Gate `RemoteCatalog` and SQLite catalog sync behind a legacy opt-in flag, then remove Atmosphere and Troposphere package fetching.
+
+### Non-goals
+
+- Converting the 5 legacy Atmosphere, Troposphere, and Warehouse files (3,220 LOC) to TypeScript; keep them behind typed interfaces.
+- Changing runtime `packages/modules*` loaders or `import "meteor/<name>"` application syntax in Phases 0–3.
+- Removing Atmosphere before Phases 1–3 complete and pass acceptance checks.
+- Redesigning Cordova plugin distribution.
+
+## Contracts
+
+### 1. `package.json` `"meteor"` manifest
+
+An npm-sourced Meteor package declares a `"meteor"` object in its `package.json`:
+
+```json
+{
+  "name": "@aldeed/collection2",
+  "version": "4.1.0",
+  "dependencies": {
+    "simpl-schema": "^3.0.0"
+  },
+  "meteor": {
+    "packageName": "aldeed:collection2",
+    "format": "source",
+    "packageJs": "./package.js"
+  }
+}
+```
+
+- `packageName` maps the npm package name to the Meteor package identifier (`owner:name` or core name). Existing `api.use(...)` and `import "meteor/..."` references remain unchanged.
+- `format` is `"source"` (ships `package.js` and source files compiled by the app's Isobuild plugins) or `"isopack"` (ships prebuilt isopack artifacts under optional `isopackDir`).
+- `Npm.depends` declared inside `package.js` resolves against the npm package's own `node_modules` directory via standard Node resolution from `sourceRoot`. Build skips nested `.npm/package/` installs in [meteor-npm.js](../tools/isobuild/meteor-npm.js).
+
+### 2. Catalog precedence and singleton invariant
+
+- `LayeredCatalog` queries layers in strict order: `LocalCatalog` > `NpmCatalog` > `RemoteCatalog`.
+- `NpmCatalog` discovers packages by reading the application `package.json` and resolving each dependency with `require.resolve("<pkg>/package.json", { paths: [projectDir] })`. It recurses only into dependencies that contain a `"meteor"` block. It never scans `node_modules` trees directly, so npm, Yarn, and pnpm workspaces work uniformly.
+- Meteor packages remain singletons per application (`Package[name]` and `/node_modules/meteor/<name>.js`). `NpmCatalog` fails closed if two distinct npm packages or two installed versions claim the same `meteor.packageName`.
+- `ConstraintSolver` continues to validate `api.use("pkg@x.y.z")` version constraints across local, npm, and Atmosphere layers.
+
+### 3. `PackageMap` and `IsopackCache` contracts
+
+- `PackageMapEntry` becomes a discriminated union on `kind`: `"local" | "npm" | "versioned"`.
+- A `kind: "npm"` entry stores `{ kind: "npm", version, npmName, sourceRoot, integrity, isWorkspaceSymlink }`.
+- `PackageMap.toJSON()` and `PackageMap.isSupersetOfJSON()` preserve `kind: "npm"` and its `npmName`, `version`, and `sourceRoot` fields.
+- Non-symlinked `"npm"` packages skip `WatchSet` file watching and store compiled isopacks in an immutable cache keyed by `(packageName, version, integrity, targetArch, compilerPluginVersions)`. Symlinked workspace packages retain file watching.
+
+### 4. Activation and bidirectional compatibility
+
+- During Phases 1–2, `.meteor/packages` remains the active package list so weak and unordered dependencies keep current behavior.
+- Packages resolved from `NpmCatalog` may depend on Atmosphere packages, and Atmosphere packages may depend on `NpmCatalog` packages.
+- In Phase 3, top-level `package.json` dependencies containing a `"meteor"` manifest can auto-activate, making `.meteor/packages` optional.
+
+### 5. Replacement and retirement map
+
+| Capability | Current (Atmosphere) | Transition (Phases 1–3) | Post-Atmosphere (Phase 4) |
+| --- | --- | --- | --- |
+| Community packages | `RemoteCatalog` + [tropohouse.js](../tools/packaging/tropohouse.js) | `NpmCatalog` > `RemoteCatalog` | `NpmCatalog` + `LocalCatalog` |
+| Core packages | Checkout or Tropohouse | Checkout or `NpmCatalog` | Official npm scope (TBD) |
+| Release manifests (`METEOR@x.y.z`) | Troposphere DDP (Distributed Data Protocol) | Dual: Atmosphere + npm manifest | npm release package |
+| `meteor-tool` binary | Tropohouse + `npm-packages/meteor-installer` | Same | npm + `meteor-installer` |
+| App imports (`meteor/*`) | Virtual `/node_modules/meteor/` | Unchanged | Unchanged |
+| Local overrides | `LocalCatalog` + `METEOR_PACKAGE_DIRS` | Unchanged (highest priority) | Unchanged |
+| SQLite catalog sync | [catalog-remote.js](../tools/packaging/catalog/catalog-remote.js) | Fallback when not in `NpmCatalog` | Legacy flag, then removed |
+
+## Design
+
+```text
+ProjectContext._initializeCatalog()  [tools/project-context.js]
+  |
+  +-- 1. LocalCatalog   (app/packages, METEOR_PACKAGE_DIRS)   mutable, watched
+  +-- 2. NpmCatalog     (package.json graph with "meteor")    immutable unless symlinked
+  +-- 3. RemoteCatalog  (Atmosphere SQLite / DDP)             transition fallback -> retired
+  |
+  v
+ConstraintSolver + PackageMap  [tools/packaging/package-map.ts]
+  |  kind: "local" | "npm" | "versioned"
+  v
+IsopackCache  [tools/isobuild/isopack-cache.js]
+  |  builds from PackageSource; skips nested .npm/package/ for kind: "npm"
+  v
+Bundler / App (import "meteor/<name>" unchanged)
+```
+
+### Phase 0: Core `tools/packaging/` TypeScript refactor
+
+Convert the 8 core files (1,563 LOC) into strict TypeScript: [catalog.js](../tools/packaging/catalog/catalog.js), [catalog-local.js](../tools/packaging/catalog/catalog-local.js), [catalog-utils.js](../tools/packaging/catalog/catalog-utils.js), [package-map.js](../tools/packaging/package-map.js), [release.js](../tools/packaging/release.js), [package-source-bundle.js](../tools/packaging/package-source-bundle.js), [typescript-declarations.js](../tools/packaging/typescript-declarations.js), and [package-version-parser.js](../tools/packaging/package-version-parser.js). Keep [catalog-remote.js](../tools/packaging/catalog/catalog-remote.js), [package-client.js](../tools/packaging/package-client.js), [tropohouse.js](../tools/packaging/tropohouse.js), [warehouse.js](../tools/packaging/warehouse.js), and [updater.js](../tools/packaging/updater.js) in JavaScript behind typed adapter interfaces.
+
+Mechanical changes outside `tools/packaging/`:
+
+- Drop `.js` suffixes in imports and `jest.mock(...)` calls across ~45 caller sites in `tools/` (matching [files.ts](../tools/fs/files.ts) and [resolver.ts](../tools/isobuild/resolver.ts)).
+- Add a strict `tsc --noEmit` check for migrated `tools/packaging/` files in [package.json](../package.json) and [type-coverage.yml](../.github/workflows/type-coverage.yml).
+- Add `tools/**/*.test.ts` to `testMatch` in [jest.config.js](../tools/unit-tests/jest.config.js) if converted tests use `.ts`.
+
+### Phases 1–4: Behavioral touchpoints outside `tools/packaging/`
+
+Only five areas outside `tools/packaging/` require behavioral updates:
+
+1. [project-context.js](../tools/project-context.js): instantiate `NpmCatalog`, pass `[localCatalog, npmCatalog, officialCatalog]` to `LayeredCatalog`, handle `kind === "npm"` rebuild checks, and read Phase 3 auto-activated `package.json` entries.
+2. [isopack-cache.js](../tools/isobuild/isopack-cache.js): support `kind === "npm"` across build, rebuild, and cache lookup paths, skipping `WatchSet` registration for non-symlinked packages.
+3. [package-source.js](../tools/isobuild/package-source.js) and [meteor-npm.js](../tools/isobuild/meteor-npm.js): skip `.npm/package/` installs for `kind === "npm"` and resolve `Npm.depends` from the package's `node_modules`.
+4. [commands-packages.js](../tools/cli/commands-packages.js): handle `mapInfo.kind === "npm"`, let `meteor add` accept npm specifiers, and add a publish metadata helper.
+5. [sandbox.js](../tools/tool-testing/sandbox.js) and `tools/tests/`: update self-test sandboxes and add integration tests for npm-sourced packages.
+
+## Security and data
+
+- **Code execution boundary:** Evaluating `package.js` executes package-author JavaScript at build time, unchanged from Atmosphere source packages. `NpmCatalog` reads only packages reachable from the application's dependency graph rather than scanning arbitrary filesystem paths.
+- **Name collision and hijacking:** `NpmCatalog` rejects builds where two different npm packages or two versions claim the same `meteor.packageName`.
+- **Path containment:** `meteor.packageJs` and `meteor.isopackDir` must resolve within the resolved npm package `sourceRoot`; paths escaping `sourceRoot` fail build validation.
+- **Persisted data and credentials:** Dependency integrity relies on the user's npm, Yarn, or pnpm lockfile. Compiled isopacks remain in `.meteor/local/isopacks` (and an optional global cache). `NpmCatalog` reads no registry credentials and stores no tokens.
+
+## Acceptance criteria
+
+- **Phase 0:** All callers and mocks resolve the 8 migrated `tools/packaging/` `.ts` modules identically at runtime and under Jest; strict TypeScript rejects untyped `any` leaks on `Catalog`, `PackageMap`, and `Release` boundaries.
+- **Phase 1:** An application using an npm-installed package with `"meteor"` metadata builds and serves `import "meteor/<packageName>"` without an Atmosphere fetch, resolves its `Npm.depends` from `node_modules` without creating `.npm/package/`, enforces version constraints across `LocalCatalog`, `NpmCatalog`, and `RemoteCatalog`, and fails cleanly on duplicate `meteor.packageName` claims or path escapes.
+- **Phase 2:** Running `meteor add <npm-spec>` installs the package and enables it in the project; running the authoring helper generates valid `package.json` `"meteor"` metadata and transfers `Npm.depends` into `dependencies`.
+- **Phase 3:** An application with no Atmosphere network access builds using core packages and release pins sourced from npm; workspace symlinks rebuild on file changes while registry packages reuse cached isopacks.
+- **Phase 4:** Default builds succeed without querying Atmosphere or syncing the SQLite remote catalog, and legacy Atmosphere resolution runs only when explicitly opted in prior to removal.
+
+## Risks and recovery
+
+- **Missed `.js` import or `jest.mock` paths (Phase 0):** Runtime or unit tests fail with module-not-found errors. Fix forward by updating remaining caller paths; rollback reverts the rename commit cleanly.
+- **pnpm strict isolation or symlink loops (Phase 1):** Direct resolution via `require.resolve(..., { paths: [projectDir] })` avoids hoisting assumptions; detect symlink targets with `fs.realpathSync` so cycles terminate and workspace links stay watched.
+- **Duplicate singleton versions in transitive `node_modules` (Phase 1):** Multiple npm packages may pull incompatible major versions of one Meteor package. Fail with an actionable dependency path and package-manager `overrides` / `resolutions` guidance.
+- **Bootstrap order with compiler plugins (Phase 1–3):** Build plugins installed via npm must build before packages that use them, reusing Isobuild's existing plugin-first ordering.
+- **Irreversible Atmosphere shutdown (Phase 4):** Keep `RemoteCatalog` behind an explicit legacy flag for at least one release cycle before deleting [catalog-remote.js](../tools/packaging/catalog/catalog-remote.js) and [tropohouse.js](../tools/packaging/tropohouse.js), and settle all four open decisions in a dedicated decision record before Phase 3.
+
+## Execution checklist
+
+- [ ] Phase 0: Define strict `Catalog`, `VersionRecord`, `PackageRecord`, and `PackageMapEntry` types and convert the 8 core `tools/packaging/` files.
+- [ ] Phase 0: Update caller imports and `jest.mock` targets, add unit tests for `LayeredCatalog` and `PackageMap`, and enable strict CI `tsc --noEmit` on `tools/packaging/`.
+- [ ] Phase 1: Implement `NpmCatalog`, N-layer `LayeredCatalog`, `kind: "npm"` in `PackageMap` and `IsopackCache`, and `node_modules` dependency resolution.
+- [ ] Phase 2: Add `meteor add` npm support and the package authoring/publish metadata helper.
+- [ ] Phase 3: Publish core packages and release manifests to npm and support optional `package.json` auto-activation.
+- [ ] Phase 4: Gate Atmosphere behind a legacy opt-in flag, then remove Atmosphere and Troposphere fetching.
+
+## Verification results
+
+All implementation and verification steps remain pending.
+
+Planned verification methods once implementation starts:
+
+- Typecheck: strict `tsc --noEmit` over migrated `tools/` files (to be wired in [package.json](../package.json) and [type-coverage.yml](../.github/workflows/type-coverage.yml)).
+- Unit tests: `npm run test:unit` including new tests for `LayeredCatalog`, `NpmCatalog`, `PackageMap`, and manifest validation.
+- Self-tests: targeted `./meteor self-test` suites (`package-tests`, `releases`, `sandbox-cold-catalog`, and new npm-sourcing integration tests covering npm, Yarn, pnpm workspaces, duplicate-version errors, and offline builds).
