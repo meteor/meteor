@@ -4666,6 +4666,52 @@ Tinytest.addAsync(
 );
 
 Tinytest.addAsync(
+  'changestream - a limited cursor shows a collection reseeded right after its drop',
+  async function (test) {
+    const c = makeCollection();
+    for (const [rank, _id] of ['a', 'b', 'c', 'd', 'e'].entries()) {
+      await c.insertAsync({ _id, rank, old: true });
+    }
+    const listed = {};
+    const handle = await c.find({}, { sort: { rank: 1 }, limit: 2 }).observeAsync({
+      added(doc) { listed[doc._id] = doc; },
+      changed(doc) { listed[doc._id] = doc; },
+      removed(doc) { delete listed[doc._id]; },
+    });
+    try {
+      test.isTrue(isChangeStreamDriver(handle));
+      test.equal(Object.keys(listed).sort(), ['a', 'b']);
+
+      // As a method that resets its data would: no wait for the stream to
+      // restart in between, and 'b' and 'd' come back with other fields. 'a'
+      // does not come back. No delete event says so, and it ranks before
+      // everything new: a window that kept it would list it for good.
+      const d = { _id: 'd', rank: 1 };
+      const b = { _id: 'b', rank: 2 };
+      const f = { _id: 'f', rank: 3 };
+      let atFire = null;
+      const reseeded = withFence(async () => {
+        await c.dropCollectionAsync();
+        for (const doc of [d, b, f]) await c.insertAsync(doc);
+      }).then(() => { atFire = EJSON.clone(listed); });
+
+      test.isTrue(await waitFor(() => atFire, 10000), 'the fence fires');
+      if (atFire) await reseeded;
+      // The inserts are fenced writes, so the fence waits for the resync.
+      test.equal(atFire, { b, d }, 'the new window is there before the fence fires');
+
+      // The buffer was rebuilt with it.
+      await c.removeAsync('d');
+      await waitFor(() => EJSON.equals(listed, { b, f }), 5000);
+      test.equal(listed, { b, f });
+    } finally {
+      await handle.stop();
+      await c.dropCollectionAsync();
+    }
+  }
+);
+
+Tinytest.addAsync(
   'changestream - limited cursors that MongoDB and Minimongo could order differently are polled',
   async function (test) {
     const c = makeCollection();
