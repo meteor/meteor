@@ -1,7 +1,7 @@
 import { each, size, compact } from "underscore";
 import { inCheckout } from "../fs/files";
 import buildmessage from "../utils/buildmessage.js";
-import packageVersionParser from "../packaging/package-version-parser.js";
+import * as packageVersionParser from "../packaging/package-version-parser";
 
   /**
    * @summary Class of the 'Package' object visible in package.js

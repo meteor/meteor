@@ -10,7 +10,7 @@ var Console = require('../../console/console.js').Console;
 
 var tropohouse = require('../tropohouse.js');
 var packageClient = require('../package-client.js');
-var VersionParser = require('../package-version-parser.js');
+var VersionParser = require('../package-version-parser');
 var Profile = require('../../tool-env/profile').Profile;
 
 // XXX: Rationalize these flags.  Maybe use the logger?

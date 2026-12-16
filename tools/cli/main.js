@@ -13,9 +13,9 @@ var Console = require('../console/console.js').Console;
 var files = require('../fs/files');
 var warehouse = require('../packaging/warehouse.js');
 var tropohouse = require('../packaging/tropohouse.js');
-var release = require('../packaging/release.js');
+var release = require('../packaging/release');
 var projectContextModule = require('../project-context.js');
-var catalog = require('../packaging/catalog/catalog.js');
+var catalog = require('../packaging/catalog/catalog');
 var buildmessage = require('../utils/buildmessage.js');
 var httpHelpers = require('../utils/http-helpers.js');
 const { makeGlobalAsyncLocalStorage } = require("../utils/fiber-helpers");
@@ -464,7 +464,7 @@ var springboard = async function (rel, options) {
     process.exit(1);
   }
 
-  const packageMapModule = require('../packaging/package-map.js');
+  const packageMapModule = require('../packaging/package-map');
   const packageMap = new packageMapModule.PackageMap({
     [toolsPkg]: toolsVersion,
   });
@@ -1099,7 +1099,7 @@ makeGlobalAsyncLocalStorage().run({}, async function () {
             }
             // Treat this like a failure to refresh the catalog
             // (map the old world to the new world)
-            catalog.refreshFailed = true;
+            catalog.setRefreshFailed(true);
           } else {
             throw e;
           }
@@ -1117,7 +1117,7 @@ makeGlobalAsyncLocalStorage().run({}, async function () {
       // Let's do some processing here. If the user/release file specified a
       // track, we need to display that correctly, and if they didn't, we should
       // make it clear that we are talking about the default track.
-      var catalogUtils = require('../packaging/catalog/catalog-utils.js');
+      var catalogUtils = require('../packaging/catalog/catalog-utils');
       var trackAndVersion = catalogUtils.splitReleaseName(releaseName);
       var displayRelease = catalogUtils.displayRelease(
         trackAndVersion[0], trackAndVersion[1]);

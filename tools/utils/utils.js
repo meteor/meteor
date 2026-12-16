@@ -4,7 +4,7 @@ var os = require('os');
 var archinfo = require('./archinfo');
 var buildmessage = require('./buildmessage.js');
 var files = require('../fs/files');
-var packageVersionParser = require('../packaging/package-version-parser.js');
+var packageVersionParser = require('../packaging/package-version-parser');
 
 var utils = exports;
 

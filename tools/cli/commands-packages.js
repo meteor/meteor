@@ -9,24 +9,24 @@ var httpHelpers = require('../utils/http-helpers.js');
 var compiler = require('../isobuild/compiler.js');
 var PackageSource = require('../isobuild/package-source.js');
 var archinfo = require('../utils/archinfo');
-var catalog = require('../packaging/catalog/catalog.js');
+var catalog = require('../packaging/catalog/catalog');
 var catalogRemote = require('../packaging/catalog/catalog-remote.js');
 var isopack = require('../isobuild/isopack.js');
 var Console = require('../console/console.js').Console;
 var projectContextModule = require('../project-context.js');
 var colonConverter = require('../utils/colon-converter.js');
-var catalogUtils = require('../packaging/catalog/catalog-utils.js');
+var catalogUtils = require('../packaging/catalog/catalog-utils');
 
-var release = require('../packaging/release.js');
-var packageVersionParser = require('../packaging/package-version-parser.js');
+var release = require('../packaging/release');
+var packageVersionParser = require('../packaging/package-version-parser');
 var updater = require('../packaging/updater.js');
-var packageMapModule = require('../packaging/package-map.js');
+var packageMapModule = require('../packaging/package-map');
 var packageClient = require('../packaging/package-client.js');
 var tropohouse = require('../packaging/tropohouse.js');
 var {
   TYPES_BUILD_DIR,
   usePrebuiltTypeScriptDeclarations
-} = require('../packaging/typescript-declarations.js');
+} = require('../packaging/typescript-declarations');
 
 import {
   ensureDevBundleDependencies,

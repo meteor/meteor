@@ -3,7 +3,7 @@ var selftest = require('../tool-testing/selftest.js');
 var Sandbox = selftest.Sandbox;
 var Run = selftest.Run;
 var files = require('../fs/files');
-var release = require('../packaging/release.js');
+var release = require('../packaging/release');
 
 // old tests don't get to test --release, and always run this release
 var maybeFixRelease = function (env) {

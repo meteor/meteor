@@ -1,6 +1,6 @@
 const selftest = require('../tool-testing/selftest.js');
-const catalog = require('../packaging/catalog/catalog.js');
-const catalogLocal = require('../packaging/catalog/catalog-local.js');
+const catalog = require('../packaging/catalog/catalog');
+const catalogLocal = require('../packaging/catalog/catalog-local');
 const buildmessage = require('../utils/buildmessage.js');
 const files = require('../fs/files');
 

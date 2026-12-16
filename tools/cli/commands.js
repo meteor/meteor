@@ -11,7 +11,7 @@ var runLog = require('../runners/run-log.js');
 var utils = require('../utils/utils.js');
 var httpHelpers = require('../utils/http-helpers.js');
 var archinfo = require('../utils/archinfo');
-var catalog = require('../packaging/catalog/catalog.js');
+var catalog = require('../packaging/catalog/catalog');
 var stats = require('../meteor-services/stats.js');
 var Console = require('../console/console.js').Console;
 const {
@@ -28,7 +28,7 @@ const inquirer = require('inquirer');
 const semver = require("semver");
 
 var projectContextModule = require('../project-context.js');
-var release = require('../packaging/release.js');
+var release = require('../packaging/release');
 
 const { Profile } = require("../tool-env/profile");
 const open = require('open')

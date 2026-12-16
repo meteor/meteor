@@ -9,14 +9,14 @@ var _ = require('underscore');
 
 var archinfo = require('./utils/archinfo');
 var buildmessage = require('./utils/buildmessage.js');
-var catalog = require('./packaging/catalog/catalog.js');
-var catalogLocal = require('./packaging/catalog/catalog-local.js');
+var catalog = require('./packaging/catalog/catalog');
+var catalogLocal = require('./packaging/catalog/catalog-local');
 var Console = require('./console/console.js').Console;
 var files = require('./fs/files');
 var isopackCacheModule = require('./isobuild/isopack-cache.js');
 import { loadIsopackage } from './tool-env/isopackets.js';
-var packageMapModule = require('./packaging/package-map.js');
-var release = require('./packaging/release.js');
+var packageMapModule = require('./packaging/package-map');
+var release = require('./packaging/release');
 var tropohouse = require('./packaging/tropohouse.js');
 var utils = require('./utils/utils.js');
 var watch = require('./fs/watch');
@@ -24,7 +24,7 @@ var Profile = require('./tool-env/profile').Profile;
 
 // This variable was duplicated due to an issue on importing it.
 // The issue only happens on node 14, and is most surely related to this: https://nodejs.org/en/blog/release/v14.0.0/
-// !!! When changing this, also change on tools/packaging/catalog/catalog-local.js !!!
+// !!! When changing this, also change on tools/packaging/catalog/catalog-local.ts !!!
 const KNOWN_ISOBUILD_FEATURE_PACKAGES = {
   // This package directly calls Plugin.registerCompiler. Package authors
   // must explicitly depend on this feature package to use the API.
@@ -1733,7 +1733,7 @@ Object.assign(exports.ReleaseFile.prototype, {
 
     self.unnormalizedReleaseName = lines[0];
 
-    const catalogUtils = require('./packaging/catalog/catalog-utils.js');
+    const catalogUtils = require('./packaging/catalog/catalog-utils');
     var parts = catalogUtils.splitReleaseName(self.unnormalizedReleaseName);
     self.fullReleaseName = parts[0] + '@' + parts[1];
     self.displayReleaseName = catalogUtils.displayRelease(parts[0], parts[1]);

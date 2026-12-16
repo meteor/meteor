@@ -3,7 +3,7 @@ var buildmessage = require('../utils/buildmessage.js');
 var utils = require('../utils/utils.js');
 var compiler = require('./compiler.js');
 var archinfo = require('../utils/archinfo');
-var catalog = require('../packaging/catalog/catalog.js');
+var catalog = require('../packaging/catalog/catalog');
 
 // It's important that we import these functions individually instead of
 // importing the whole files.* namespace, because now it's easier to tell
