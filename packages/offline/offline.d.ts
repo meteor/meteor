@@ -24,20 +24,23 @@ export namespace Offline {
     details?: unknown;
   }
 
-  interface CallBase {
+  interface PendingCall {
     id: string;
     name: string;
     /** Parsed back from the EJSON copy. */
     args: unknown[];
     /** Milliseconds since the Unix epoch, strictly increasing: calls made in the same millisecond keep their order. */
     queuedAt: number;
-  }
-
-  interface PendingCall extends CallBase {
     status: "pending";
   }
 
-  interface FailedCall extends CallBase {
+  interface FailedCall {
+    id: string;
+    name: string;
+    /** Parsed back from the EJSON copy. */
+    args: unknown[];
+    /** Milliseconds since the Unix epoch, strictly increasing: calls made in the same millisecond keep their order. */
+    queuedAt: number;
     status: "failed";
     error: CallError;
   }

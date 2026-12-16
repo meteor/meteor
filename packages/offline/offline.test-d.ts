@@ -73,6 +73,7 @@ Offline.on("ready", async (event) => {
 
 expectTypeOf(Offline.pending).returns.toEqualTypeOf<Promise<Offline.PendingCall[]>>();
 expectTypeOf(Offline.failed).returns.toEqualTypeOf<Promise<Offline.FailedCall[]>>();
+expectTypeOf<Offline.Call>().toEqualTypeOf<Offline.PendingCall | Offline.FailedCall>();
 expectTypeOf<Offline.PendingCall>().toMatchTypeOf<Offline.Call>();
 expectTypeOf<Offline.FailedCall>().toMatchTypeOf<Offline.Call>();
 expectTypeOf<Offline.FailedCall["error"]>().toEqualTypeOf<Offline.CallError>();
