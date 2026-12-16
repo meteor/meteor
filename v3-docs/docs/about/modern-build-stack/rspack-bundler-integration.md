@@ -231,8 +231,9 @@ You can use flags to control the final configuration based on the environment. T
 | `isBuild`           | boolean  | True when building the project with `meteor build`                                                                                |
 | `swcConfigOptions`  | object   | Project-level SWC config available for reusing                                                                                    |
 | `HtmlRspackPlugin`  | function | Custom HtmlRspackPlugin function for extending the config                                                                         |
-| `compileWithMeteor` | function | Forces given npm deps ([Condition](https://rspack.rs/config/module#condition)[]) to be compiled by Meteor                         |
+| `compileWithMeteor` | function | Adds dependencies to Rspack’s [`externals`](https://rspack.rs/config/externals) so the runtime loads them                         |
 | `compileWithRspack` | function | Forces given npm deps ([Condition](https://rspack.rs/config/module#condition)[]) to be compiled by Rspack                         |
+| `configureNativeAddonExternalization` | function | Configures automatic server-side native addon externalization and its package-specific overrides                    |
 | `setCache`          | function | Enables or disables cache. Accepts true (persistent, default), false, or 'memory'                                                 |
 | `splitVendorChunk`  | function | Splits vendor libraries so they are automatically served from a separate chunk                                                    |
 | `extendSwcConfig`   | function | Smart-merges custom options into Meteor's default [SWC loader configuration](https://rspack.rs/guide/features/builtin-swc-loader#options), applying only to app code |
@@ -307,7 +308,7 @@ Ensure your app defines these entry files with the correct paths where each modu
 
 Defining entry points improves performance even with the Meteor bundler, as Meteor stops scanning and eagerly loading unnecessary files. For Meteor-Rspack integration, this is required, since it does not support automatic code discovery for efficiency.
 
-In Meteor-Rspack integration, all app code is ignored by Meteor and handled by Rspack. By default, Meteor still processes eagerly HTML files in the entry folder (e.g. `client/*.html` in most apps). CSS files in the entry folder are automatically delegated to Rspack when a CSS loader is configured, see [CSS](#css) for details. If no CSS loader is present, Meteor handles them as before.
+In Meteor-Rspack integration, all app code is ignored by Meteor and handled by Rspack. By default, Meteor still processes eager HTML files recursively below the entry folder, including files such as `client/main.html` and `client/widgets/card.html`. CSS files are delegated to Rspack only when they are part of its module graph and a matching CSS loader is configured. Unimported stylesheets remain available to Meteor's eager compiler. Explicitly configured `meteor.modules` entries remain included, unless a later `.meteorignore` rule excludes them. As elsewhere in Meteor, the last matching ignore rule takes precedence.
 
 If you need Meteor to handle CSS or HTML files outside the main entry folder, add them to the `modules` field. This field accepts an array of strings, each pointing to a file or folder.
 
@@ -682,9 +683,9 @@ With the Meteor–Rspack integration, `zodern:melte` no longer works. Use the of
 
 ### CSS
 
-Meteor-Rspack comes with built-in CSS support. You can import any CSS file into your code, and it will be processed and included in your HTML skeleton automatically. In addition, any CSS file placed in the same folder as your Meteor entry point will be processed and added as global styles without the need for explicit imports.
+Meteor-Rspack comes with built-in CSS support. CSS imported into the Rspack module graph is processed and included in the generated HTML automatically. Unimported CSS in or below the client entry folder remains available to Meteor's eager CSS compiler, including stylesheets in nested directories.
 
-When Rspack is configured with a CSS rule, whether through `postcss-loader`, `type: "css"`, or any other CSS-handling loader, Meteor automatically detects the handled file extensions after Rspack's first compilation and stops processing those files itself. This means you do not need to manually add CSS files to `.meteorignore` or otherwise tell Meteor to skip them. The same automatic delegation applies to Less and SCSS when their respective loaders are configured. If no CSS rule is present in the rspack configuration, Meteor continues to handle stylesheets as it normally would.
+When Rspack is configured with a CSS rule, whether through `postcss-loader`, `type: "css"`, or another CSS loader, Meteor delegates the exact entry-folder stylesheets that Rspack compiled. It does not delegate every file with the same extension. This prevents duplicate compilation while preserving Meteor's eager loading behavior for unimported stylesheets. Explicit `meteor.modules` entries and later `.meteorignore` rules keep their normal precedence. For Less and Sass, use a literal extension in each rule, such as `/\.less$/i`, `/\.scss$/i`, or `/\.sass$/i`. Rspack can compile files with a grouped rule such as `/\.s[ac]ss$/i`, but Meteor cannot detect the extensions from that rule and may also compile those files.
 
 ### CSS Modules
 
@@ -728,7 +729,7 @@ For more details, check [the official Rspack CSS Modules guide](https://rspack.r
 
 ### Less
 
-Less support is available in Meteor-Rspack. You need to replace the existing [Meteor `less` package](https://github.com/meteor/meteor/tree/master/packages/non-core/less) or similar with the Rspack configuration.
+Less support is available in Meteor-Rspack. You can replace the existing [Meteor `less` package](https://github.com/meteor/meteor/tree/master/packages/non-core/less) with a Rspack configuration, or keep it for unimported entry-folder stylesheets. With the rule below, Meteor delegates imported Less files to Rspack so they compile once.
 
 #### Install
 
@@ -760,7 +761,7 @@ For details, check [the official Rspack and Less guide](https://rspack.rs/guide/
 
 ### SCSS
 
-SCSS support is available in Meteor-Rspack. You need to replace the existing Meteor [`fourseven:scss`package](https://github.com/Meteor-Community-Packages/meteor-scss) or similar with the Rspack configuration.
+SCSS support is available in Meteor-Rspack. You can replace the existing Meteor [`fourseven:scss` package](https://github.com/Meteor-Community-Packages/meteor-scss) with a Rspack configuration, or keep it for unimported entry-folder stylesheets. With the rule below, Meteor delegates imported SCSS files to Rspack so they compile once.
 
 #### Install
 
@@ -857,6 +858,7 @@ You can still use HTML files near your Meteor client entry point to define custo
 **Meteor.compileWithRspack(deps: [Condition](https://rspack.rs/config/module#condition)[], options?: [SwcLoaderOptions](https://v0.rspack.dev/guide/features/builtin-swc-loader#options))**
 
 This helper forces **Rspack (via SWC and custom loaders)** to parse and transpile specific npm dependencies during the build.
+It takes precedence over automatic native addon detection for the selected dependencies.
 
 Use this when a dependency:
 
@@ -877,15 +879,19 @@ module.exports = defineConfig(Meteor => ({
 
 ### Delegating Dependencies to Meteor
 
-**Meteor.compileWithMeteor(deps: [Condition](https://rspack.rs/config/module#condition)[])**
+**Meteor.compileWithMeteor(deps)**
 
-This helper marks specific npm dependencies as externals, meaning they are skipped by Rspack and instead handled by Meteor/Node at runtime.
+This helper adds the listed dependencies to Rspack’s [`externals`](https://rspack.rs/config/externals) configuration. Rspack leaves those dependencies out of the bundle. On the Meteor server, Node loads them at runtime using `require()`.
+
+Meteor externalizes `bcrypt` by default. Use `compileWithMeteor` to externalize additional packages by name, or opt in below to detect installed packages with native binaries or common native runtime loaders.
 
 Use this when a dependency:
 
 * Contains native or binary code (e.g. sharp)
 * Belongs to a Meteor Atmosphere package that maintains internal state
 * Comes precompiled or is large enough to run better outside the bundle
+
+Native dependencies are included in production server bundles through Meteor's npm dependency handling. Install production dependencies as described by the generated bundle's `README`, use the Node version named there, and build native binaries for the deployment operating system and architecture.
 
 ```js
 const { defineConfig } = require('@meteorjs/rspack');
@@ -895,6 +901,49 @@ module.exports = defineConfig(Meteor => ({
   ...(Meteor.isServer ? Meteor.compileWithMeteor(['sharp']) : {}),
 }));
 ```
+
+### Configuring native addon externalization
+
+**Meteor.configureNativeAddonExternalization(options)**
+
+Native addon detection is opt-in. Meteor checks installed server packages for indicators such as `binding.gyp`, `gypfile: true`, compiled `.node` files, and common native runtime loaders.
+
+::: tip When a native addon fails to bundle
+If Rspack fails to parse a `.node` file or resolve a native binding, try `Meteor.compileWithMeteor(['package-name'])` for the affected dependency. To try automatic detection across server dependencies, enable it below and verify that the production bundle starts in a clean deployment directory.
+:::
+
+Node resolves detected packages through `require()` at runtime. A package with an `import`-only export can still build successfully and then fail when the server loads it. Keep packages that rely on Rspack resolution or loaders in the bundle using `compileWithRspack` or `forceBundle`.
+
+This config enables detection for the server and keeps one package in the bundle.
+
+```js
+const { defineConfig } = require('@meteorjs/rspack');
+
+module.exports = defineConfig(Meteor => ({
+  ...(Meteor.isServer && {
+    ...Meteor.configureNativeAddonExternalization({ enabled: true }),
+    ...Meteor.compileWithRspack(['false-positive-package']),
+  }),
+}));
+```
+
+If you already provide a custom loader and only need to override native detection, use `forceBundle`:
+
+```js
+module.exports = defineConfig(Meteor => ({
+  ...Meteor.configureNativeAddonExternalization({
+    enabled: true,
+    forceBundle: ['false-positive-package'],
+  }),
+}));
+```
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `enabled` | boolean | `false` | Enables automatic native addon detection for server builds |
+| `forceBundle` | [Condition](https://rspack.rs/config/module#condition)[] | `[]` | Packages or resolved paths that must remain in the Rspack compilation |
+
+Disabling externalization does not teach Rspack how to parse a `.node` binary. If the selected code imports a binary directly, provide an appropriate Rspack loader or another strategy for copying and loading that binary. Verify production bundles from a clean deployment directory because forced bundles can have different runtime and platform requirements.
 
 ---
 
@@ -1464,4 +1513,8 @@ The `(meteor update --npm 2>/dev/null || true)` wrapper is for compatibility. Th
 
 ::: info
 To avoid this issue entirely, run `meteor update --npm` locally after upgrading Meteor, or run the app once so the bumps are applied, then commit and push both the Meteor update and the updated NPM dependencies.
+:::
+
+::: tip NODE_ENV=production
+npm skips `devDependencies` when `NODE_ENV=production` is set, and Rspack's build tools such as `@meteorjs/rspack` are installed as `devDependencies`. Install with `meteor npm install --include=dev`, or set `NODE_ENV=production` only after the install step. On Meteor 3.4 and 3.5, Meteor's own automatic install has the same limitation, so use `--include=dev` if the error persists after `meteor update --npm`.
 :::
