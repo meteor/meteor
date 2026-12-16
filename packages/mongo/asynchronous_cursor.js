@@ -29,8 +29,18 @@ export class AsynchronousCursor {
     var cursor = this;
     return {
       async next() {
-        const value = await cursor._nextObjectPromise();
-        return { done: !value, value };
+        try {
+          const value = await cursor._nextObjectPromise();
+          return { done: !value, value };
+        } catch (e) {
+          // `for await` doesn't call return() if next() throws
+          await cursor.close();
+          throw e;
+        }
+      },
+      async return() {
+        await cursor.close();
+        return { done: true, value: undefined };
       },
     };
   }
@@ -144,7 +154,7 @@ export class AsynchronousCursor {
         // ignore
       }
     }
-    this._dbCursor.close();
+    await this._dbCursor.close();
   }
 
   fetch() {
