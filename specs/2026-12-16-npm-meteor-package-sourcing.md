@@ -110,6 +110,14 @@ An npm-sourced Meteor package declares a `"meteor"` object in its `package.json`
 | Local overrides | `LocalCatalog` + `METEOR_PACKAGE_DIRS` | Unchanged (highest priority) | Unchanged |
 | SQLite catalog sync | [catalog-remote.js](../tools/packaging/catalog/catalog-remote.js) | Fallback when not in `NpmCatalog` | Legacy flag, then removed |
 
+### 6. Pre-publish simulation and `meteor test-packages`
+
+- **Pre-publish simulation:** Package authors test unpublished npm packages through two local workflows:
+  1. `npm pack` plus a `file:./pkg-1.0.0.tgz` dependency in a test app to verify real tarball contents, `package.json` `"meteor"` metadata, `Npm.depends` resolution, and non-symlinked immutable caching.
+  2. `npm link`, `file:../pkg`, or `workspace:*` symlinks (`isWorkspaceSymlink: true`) to verify live watch rebuilds during development.
+- **`meteor test-packages` for local and npm packages:** Running `meteor test-packages` against a local npm-formatted package directory continues through `explicitlyAddedLocalPackageDirs` and resolves `Package.onTest` plus the package's `devDependencies` from its own `node_modules`. Running `meteor test-packages` against a package installed via `NpmCatalog` executes `Package.onTest` without Atmosphere access.
+- **Offline automated simulation:** Automated tests simulate npm packages without a live registry using generated temporary `node_modules` fixtures, local `npm pack` tarballs, and an in-process local mock HTTP registry.
+
 ## Design
 
 ```text
@@ -149,6 +157,11 @@ Only five areas outside `tools/packaging/` require behavioral updates:
 4. [commands-packages.js](../tools/cli/commands-packages.js): handle `mapInfo.kind === "npm"`, let `meteor add` accept npm specifiers, and add a publish metadata helper.
 5. [sandbox.js](../tools/tool-testing/sandbox.js) and `tools/tests/`: update self-test sandboxes and add integration tests for npm-sourced packages.
 
+### Simulation and test architecture
+
+- **Unit tests (Jest):** Generate temporary directory trees with `package.json`, `node_modules/@scope/pkg/package.json`, `package.js`, and symlinks to simulate npm, Yarn, and pnpm store layouts.
+- **Self-tests and E2E (End-to-End) tests:** Install local `npm pack` `.tgz` tarballs via `file:` specs to test real archive layouts and non-symlinked caching. Run an in-process mock HTTP npm registry in `tools/tests/` bound to `127.0.0.1` on an ephemeral port, register teardown hooks to close it, and pass its URL via `npm_config_registry` so `meteor add <npm-spec>` and `npm install` run fully offline.
+
 ## Security and data
 
 - **Code execution boundary:** Evaluating `package.js` executes package-author JavaScript at build time, unchanged from Atmosphere source packages. `NpmCatalog` reads only packages reachable from the application's dependency graph rather than scanning arbitrary filesystem paths.
@@ -160,7 +173,7 @@ Only five areas outside `tools/packaging/` require behavioral updates:
 
 - **Phase 0:** All callers and mocks resolve the 8 migrated `tools/packaging/` `.ts` modules identically at runtime and under Jest; strict TypeScript rejects untyped `any` leaks on `Catalog`, `PackageMap`, and `Release` boundaries.
 - **Phase 1:** An application using an npm-installed package with `"meteor"` metadata builds and serves `import "meteor/<packageName>"` without an Atmosphere fetch, resolves its `Npm.depends` from `node_modules` without creating `.npm/package/`, enforces version constraints across `LocalCatalog`, `NpmCatalog`, and `RemoteCatalog`, and fails cleanly on duplicate `meteor.packageName` claims or path escapes.
-- **Phase 2:** Running `meteor add <npm-spec>` installs the package and enables it in the project; running the authoring helper generates valid `package.json` `"meteor"` metadata and transfers `Npm.depends` into `dependencies`.
+- **Phase 2:** Running `meteor add <npm-spec>` installs the package and enables it in the project; running the authoring helper generates valid `package.json` `"meteor"` metadata and transfers `Npm.depends` into `dependencies`. Installing an unpublished package via `npm pack` (`file:*.tgz`) or symlink (`npm link` / `workspace:*`) validates `"meteor"` metadata, resolves `Npm.depends`, and executes `meteor test-packages` (including `Package.onTest` and `devDependencies`) without publishing to npm or querying Atmosphere.
 - **Phase 3:** An application with no Atmosphere network access builds using core packages and release pins sourced from npm; workspace symlinks rebuild on file changes while registry packages reuse cached isopacks.
 - **Phase 4:** Default builds succeed without querying Atmosphere or syncing the SQLite remote catalog, and legacy Atmosphere resolution runs only when explicitly opted in prior to removal.
 
@@ -177,7 +190,8 @@ Only five areas outside `tools/packaging/` require behavioral updates:
 - [ ] Phase 0: Define strict `Catalog`, `VersionRecord`, `PackageRecord`, and `PackageMapEntry` types and convert the 8 core `tools/packaging/` files.
 - [ ] Phase 0: Update caller imports and `jest.mock` targets, add unit tests for `LayeredCatalog` and `PackageMap`, and enable strict CI `tsc --noEmit` on `tools/packaging/`.
 - [ ] Phase 1: Implement `NpmCatalog`, N-layer `LayeredCatalog`, `kind: "npm"` in `PackageMap` and `IsopackCache`, and `node_modules` dependency resolution.
-- [ ] Phase 2: Add `meteor add` npm support and the package authoring/publish metadata helper.
+- [ ] Phase 1: Add offline Jest fixture generators (npm, Yarn, pnpm layouts) and in-process mock HTTP npm registry helpers in `tools/tests/`.
+- [ ] Phase 2: Add `meteor add` npm support, the package authoring/publish metadata helper, and `meteor test-packages` support for local and `NpmCatalog` packages with `devDependencies`.
 - [ ] Phase 3: Publish core packages and release manifests to npm and support optional `package.json` auto-activation.
 - [ ] Phase 4: Gate Atmosphere behind a legacy opt-in flag, then remove Atmosphere and Troposphere fetching.
 
@@ -189,4 +203,4 @@ Planned verification methods once implementation starts:
 
 - Typecheck: strict `tsc --noEmit` over migrated `tools/` files (to be wired in [package.json](../package.json) and [type-coverage.yml](../.github/workflows/type-coverage.yml)).
 - Unit tests: `npm run test:unit` including new tests for `LayeredCatalog`, `NpmCatalog`, `PackageMap`, and manifest validation.
-- Self-tests: targeted `./meteor self-test` suites (`package-tests`, `releases`, `sandbox-cold-catalog`, and new npm-sourcing integration tests covering npm, Yarn, pnpm workspaces, duplicate-version errors, and offline builds).
+- Self-tests: targeted `./meteor self-test` suites (`package-tests`, `releases`, `sandbox-cold-catalog`, and new npm-sourcing integration tests covering npm, Yarn, pnpm workspaces, `npm pack` `file:` tarballs, `npm link` symlinks, in-process mock HTTP registry `meteor add` flows, `meteor test-packages` with `devDependencies`, duplicate-version errors, and offline builds).
