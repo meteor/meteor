@@ -564,7 +564,9 @@ Object.assign(PackageSource.prototype, {
     }
 
     const packageFileHashes = Object.create(null);
-    const packageJsPath = files.pathJoin(self.sourceRoot, 'package.js');
+    const packageJsPath = options.packageJsPath
+      ? files.pathResolve(self.sourceRoot, options.packageJsPath)
+      : files.pathJoin(self.sourceRoot, 'package.js');
     const packageJsCode = optimisticReadFile(packageJsPath);
     packageFileHashes[packageJsPath] =
       optimisticHashOrNull(packageJsPath);
@@ -820,10 +822,20 @@ Object.assign(PackageSource.prototype, {
     // ancestor of the latter, so that a build plugin does NOT see the
     // package's node_modules.  XXX maybe there should be separate NPM
     // dirs for use vs test?
-    self.npmCacheDirectory =
-      files.pathResolve(files.pathJoin(self.sourceRoot, '.npm', 'package'));
-    self.npmDevCacheDirectory =
+    if (options.usePackageNodeModules) {
+      self.usePackageNodeModules = true;
+      self.npmCacheDirectory = null;
+      self.npmDevCacheDirectory = null;
+      self.packageNodeModulesPath =
+        files.pathResolve(files.pathJoin(self.sourceRoot, 'node_modules'));
+    } else {
+      self.usePackageNodeModules = false;
+      self.npmCacheDirectory =
+        files.pathResolve(files.pathJoin(self.sourceRoot, '.npm', 'package'));
+      self.npmDevCacheDirectory =
         files.pathResolve(files.pathJoin(self.sourceRoot, '.npm', 'devPackage'));
+      self.packageNodeModulesPath = null;
+    }
     self.npmDependencies = Npm._dependencies;
     self.npmDevDependencies = Npm._devDependencies;
     self.npmDiscards = Npm._discards;

@@ -20,7 +20,7 @@ jest.mock("../console/console.js", () => ({
 }));
 
 import { PackageMap, PackageMapDelta } from "./package-map";
-import type { PackageSourceLike } from "./types";
+import type { NpmPackageDescriptor, PackageSourceLike } from "./types";
 
 function makePackageSource(name: string, sourceRoot: string): PackageSourceLike {
   return {
@@ -145,6 +145,93 @@ describe("PackageMap", () => {
     expect(() =>
       PackageMap.fromReleaseVersion({ tool: "invalid-tool", packages: {} })
     ).toThrow("bad tool in release: invalid-tool");
+  });
+
+  test("classifies kind npm with local > npm > versioned precedence and round-trips integrity", () => {
+    const localSource = makePackageSource("override:pkg", "/app/packages/override");
+    const npmSource = makePackageSource("npm:pkg", "/app/node_modules/@scope/pkg");
+
+    const descriptors: Record<string, NpmPackageDescriptor> = {
+      "override:pkg": {
+        packageName: "override:pkg",
+        npmName: "@scope/override",
+        version: "1.0.0",
+        format: "source",
+        sourceRoot: "/app/node_modules/@scope/override",
+        packageJsPath: "/app/node_modules/@scope/override/package.js",
+        isopackDirPath: null,
+        integrity: "hash-override",
+        isWorkspaceSymlink: false,
+      },
+      "npm:pkg": {
+        packageName: "npm:pkg",
+        npmName: "@scope/pkg",
+        version: "2.3.0",
+        format: "source",
+        sourceRoot: "/app/node_modules/@scope/pkg",
+        packageJsPath: "/app/node_modules/@scope/pkg/package.js",
+        isopackDirPath: null,
+        integrity: "hash-npm-pkg",
+        isWorkspaceSymlink: true,
+      },
+    };
+
+    const map = new PackageMap(
+      {
+        "override:pkg": "1.0.0",
+        "npm:pkg": "2.3.0",
+        "remote:pkg": "0.9.0",
+      },
+      {
+        localCatalog: {
+          getPackageSource: (name) =>
+            name === "override:pkg" ? localSource : null,
+        },
+        npmCatalog: {
+          getPackageDescriptor: (name) => descriptors[name] || null,
+          getPackageSource: (name) => (name === "npm:pkg" ? npmSource : null),
+        },
+      }
+    );
+
+    expect(map.getInfo("override:pkg")?.kind).toBe("local");
+    expect(map.getInfo("npm:pkg")).toEqual({
+      kind: "npm",
+      version: "2.3.0",
+      npmName: "@scope/pkg",
+      format: "source",
+      sourceRoot: "/app/node_modules/@scope/pkg",
+      isopackDirPath: null,
+      integrity: "hash-npm-pkg",
+      isWorkspaceSymlink: true,
+      packageSource: npmSource,
+    });
+    expect(map.getInfo("remote:pkg")?.kind).toBe("versioned");
+
+    const json = map.toJSON();
+    expect(json["npm:pkg"]).toEqual({
+      kind: "npm",
+      npmName: "@scope/pkg",
+      version: "2.3.0",
+      sourceRoot: "/app/node_modules/@scope/pkg",
+      integrity: "hash-npm-pkg",
+    });
+
+    expect(map.isSupersetOfJSON({ "npm:pkg": json["npm:pkg"] })).toBe(true);
+    expect(
+      map.isSupersetOfJSON({
+        "npm:pkg": {
+          kind: "npm",
+          npmName: "@scope/pkg",
+          version: "2.3.0",
+          sourceRoot: "/app/node_modules/@scope/pkg",
+          integrity: "different-hash",
+        },
+      })
+    ).toBe(false);
+
+    const subset = map.makeSubsetMap(["npm:pkg"]);
+    expect(subset.getInfo("npm:pkg")?.kind).toBe("npm");
   });
 });
 

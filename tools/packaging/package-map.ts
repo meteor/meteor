@@ -1,6 +1,7 @@
 import * as packageVersionParser from "./package-version-parser";
 import type {
   ConsoleBoundary,
+  NpmPackageDescriptor,
   PackageMapEntry,
   PackageMapJSONEntry,
   PackageSourceLike,
@@ -8,6 +9,11 @@ import type {
 } from "./types";
 
 interface LocalCatalogLike {
+  getPackageSource(name: string): PackageSourceLike | null;
+}
+
+interface NpmCatalogLike {
+  getPackageDescriptor(name: string): NpmPackageDescriptor | null;
   getPackageSource(name: string): PackageSourceLike | null;
 }
 
@@ -29,21 +35,24 @@ const hasOwn = Object.prototype.hasOwnProperty;
 
 export interface PackageMapOptions {
   localCatalog?: LocalCatalogLike | null;
+  npmCatalog?: NpmCatalogLike | null;
 }
 
 /**
  * Represents the choices of package versions being used for a project,
- * distinguishing local packages from prebuilt versioned packages.
+ * distinguishing local, npm-sourced, and prebuilt versioned packages.
  */
 export class PackageMap {
   private _map: Record<string, PackageMapEntry> = {};
   private _localCatalog: LocalCatalogLike | null;
+  private _npmCatalog: NpmCatalogLike | null;
 
   constructor(
     versions: Record<string, string>,
     options: PackageMapOptions = {}
   ) {
     this._localCatalog = options.localCatalog || null;
+    this._npmCatalog = options.npmCatalog || null;
 
     for (const [packageName, version] of Object.entries(versions)) {
       // If the constraint solver told us that we needed an isobuild feature,
@@ -61,13 +70,32 @@ export class PackageMap {
           version,
           packageSource,
         };
-      } else {
-        this._map[packageName] = {
-          kind: "versioned",
-          version,
-          packageSource: null,
-        };
+        continue;
       }
+
+      const npmDescriptor =
+        this._npmCatalog &&
+        this._npmCatalog.getPackageDescriptor(packageName);
+      if (npmDescriptor) {
+        this._map[packageName] = {
+          kind: "npm",
+          version,
+          npmName: npmDescriptor.npmName,
+          format: npmDescriptor.format,
+          sourceRoot: npmDescriptor.sourceRoot,
+          isopackDirPath: npmDescriptor.isopackDirPath,
+          integrity: npmDescriptor.integrity,
+          isWorkspaceSymlink: npmDescriptor.isWorkspaceSymlink,
+          packageSource: this._npmCatalog!.getPackageSource(packageName),
+        };
+        continue;
+      }
+
+      this._map[packageName] = {
+        kind: "versioned",
+        version,
+        packageSource: null,
+      };
     }
   }
 
@@ -99,6 +127,7 @@ export class PackageMap {
     }
     return new PackageMap(subsetVersions, {
       localCatalog: this._localCatalog,
+      npmCatalog: this._npmCatalog,
     });
   }
 
@@ -109,6 +138,14 @@ export class PackageMap {
         ret[packageName] = {
           kind: "local",
           sourceRoot: info.packageSource.sourceRoot,
+        };
+      } else if (info.kind === "npm") {
+        ret[packageName] = {
+          kind: "npm",
+          npmName: info.npmName,
+          version: info.version,
+          sourceRoot: info.sourceRoot,
+          integrity: info.integrity,
         };
       } else {
         ret[packageName] = {
@@ -144,6 +181,14 @@ export class PackageMap {
       }
       if (thisInfo.kind === "local" && jsonInfo.kind === "local") {
         return thisInfo.packageSource.sourceRoot === jsonInfo.sourceRoot;
+      }
+      if (thisInfo.kind === "npm" && jsonInfo.kind === "npm") {
+        return (
+          thisInfo.npmName === jsonInfo.npmName &&
+          thisInfo.version === jsonInfo.version &&
+          thisInfo.sourceRoot === jsonInfo.sourceRoot &&
+          thisInfo.integrity === jsonInfo.integrity
+        );
       }
       if (thisInfo.kind === "versioned" && jsonInfo.kind === "versioned") {
         return thisInfo.version === jsonInfo.version;

@@ -11,6 +11,7 @@ var archinfo = require('./utils/archinfo');
 var buildmessage = require('./utils/buildmessage.js');
 var catalog = require('./packaging/catalog/catalog');
 var catalogLocal = require('./packaging/catalog/catalog-local');
+var catalogNpm = require('./packaging/catalog/catalog-npm');
 var Console = require('./console/console.js').Console;
 var files = require('./fs/files');
 var isopackCacheModule = require('./isobuild/isopack-cache.js');
@@ -285,6 +286,7 @@ Object.assign(ProjectContext.prototype, {
     // Initialized by initializeCatalog.
     self.projectCatalog = null;
     self.localCatalog = null;
+    self.npmCatalog = null;
     // Once the catalog is read and the names of the "explicitly
     // added" packages are determined, they will be listed here.
     // (See explicitlyAddedLocalPackageDirs.)
@@ -726,7 +728,8 @@ Object.assign(ProjectContext.prototype, {
           return;
 
         self.packageMap = new packageMapModule.PackageMap(solution.answer, {
-          localCatalog: self.localCatalog
+          localCatalog: self.localCatalog,
+          npmCatalog: self.npmCatalog
         });
 
         // Provide the packageVersionMap to plugins via global scope
@@ -873,8 +876,12 @@ Object.assign(ProjectContext.prototype, {
         "scanning local packages",
         async function () {
           self.localCatalog = new catalogLocal.LocalCatalog();
-          self.projectCatalog = new catalog.LayeredCatalog(
-            self.localCatalog, self._officialCatalog);
+          self.npmCatalog = new catalogNpm.NpmCatalog();
+          self.projectCatalog = new catalog.LayeredCatalog([
+            self.localCatalog,
+            self.npmCatalog,
+            self._officialCatalog
+          ]);
 
           var searchDirs = self._localPackageSearchDirs();
           await self.localCatalog.initialize({
@@ -885,6 +892,14 @@ Object.assign(ProjectContext.prototype, {
           if (buildmessage.jobHasMessages()) {
             // Even if this fails, we want to leave self.localCatalog assigned,
             // so that it gets counted included in the projectWatchSet.
+            return;
+          }
+
+          await self.npmCatalog.initialize({
+            projectDir: self.projectDir
+          });
+
+          if (buildmessage.jobHasMessages()) {
             return;
           }
 
@@ -927,15 +942,34 @@ Object.assign(ProjectContext.prototype, {
 
   _addLocalPackageConstraints: async function (depsAndConstraints) {
     var self = this;
+    const localNames = new Set();
     const packageNames = await self.localCatalog.getAllPackageNames();
     packageNames.forEach((packageName) => {
+      localNames.add(packageName);
       var versionRecord = self.localCatalog.getLatestVersion(packageName);
       var constraint = utils.parsePackageConstraint(
           packageName + "@=" + versionRecord.version);
       // Add a constraint ("this is the only version available") but no
       // dependency (we don't automatically use all local packages!)
       depsAndConstraints.constraints.push(constraint);
-    })
+    });
+
+    if (self.npmCatalog && self.npmCatalog.initialized) {
+      const npmNames = self.npmCatalog.getAllPackageNames();
+      npmNames.forEach((packageName) => {
+        if (localNames.has(packageName)) {
+          return;
+        }
+        const versionRecord = self.npmCatalog.getLatestVersion(packageName);
+        if (versionRecord) {
+          depsAndConstraints.constraints.push(
+            utils.parsePackageConstraint(
+              packageName + "@=" + versionRecord.version
+            )
+          );
+        }
+      });
+    }
   },
 
   _addReleaseConstraints: function (depsAndConstraints) {
@@ -1028,7 +1062,9 @@ Object.assign(ProjectContext.prototype, {
 
     await self.packageMap.eachPackage((name, packageInfo) => {
       if (packageInfo.kind === 'local') {
-        addWatchRoot(packageInfo.packageSource.sourceRoot)
+        addWatchRoot(packageInfo.packageSource.sourceRoot);
+      } else if (packageInfo.kind === 'npm' && packageInfo.isWorkspaceSymlink) {
+        addWatchRoot(packageInfo.sourceRoot);
       }
     });
 
@@ -1037,6 +1073,7 @@ Object.assign(ProjectContext.prototype, {
       includeCordovaUnibuild: (self._forceIncludeCordovaUnibuild
                                || self.platformList.usesCordova()),
       cacheDir: self.getProjectLocalDirectory('isopacks'),
+      npmCacheDir: process.env.METEOR_NPM_ISOPACK_CACHE_DIR || null,
       pluginCacheDirRoot: self.getProjectLocalDirectory('plugin-cache'),
       tropohouse: self.tropohouse,
       previousIsopackCache: self._previousIsopackCache,

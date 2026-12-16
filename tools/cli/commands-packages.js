@@ -1464,12 +1464,14 @@ main.registerCommand({
 
           const mapInfo = projectContext.packageMap.getInfo(packageName);
           const isLocal = mapInfo && mapInfo.kind === 'local';
+          const isNpm = mapInfo && mapInfo.kind === 'npm';
 
           const infoSource = Object.assign({}, showDetails ? packageToPrint : {}, {
             version: packageToPrint.version,
             local: isLocal,
+            npm: isNpm,
             weak: isWeak,
-            newerVersion: !isLocal && await getNewerVersion(packageName, packageToPrint.version, catalog.official)
+            newerVersion: !isLocal && !isNpm && await getNewerVersion(packageName, packageToPrint.version, catalog.official)
           });
 
           Object.entries(infoSource).forEach(([key, value]) => {
@@ -1584,6 +1586,8 @@ main.registerCommand({
     if (mapInfo.kind === 'local') {
       versionAddendum = "+";
       anyBuiltLocally = true;
+    } else if (mapInfo.kind === 'npm') {
+      versionAddendum = " (npm)";
     } else if (mapInfo.kind === 'versioned') {
       if (await getNewerVersion(packageName, mapInfo.version, catalog.official)) {
         versionAddendum = "*";

@@ -1136,7 +1136,8 @@ Object.assign(Isopack.prototype, {
           // plugin), as well as any files making up plugins in our package.
           pluginDependencies: self.pluginWatchSet.toJSON(),
           pluginProviderPackageMap: self.pluginProviderPackageMap.toJSON(),
-          includeCordovaUnibuild: self.hasCordovaUnibuild()
+          includeCordovaUnibuild: self.hasCordovaUnibuild(),
+          ...(options.npmIntegrity ? { npmIntegrity: options.npmIntegrity } : {})
         };
       }
 

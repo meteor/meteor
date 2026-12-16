@@ -54,6 +54,7 @@ export class IsopackCache {
 
     // cacheDir may be null; in this case, we just don't ever save things to disk.
     self.cacheDir = options.cacheDir;
+    self._npmCacheDir = options.npmCacheDir || null;
 
     // Root directory for caches used by build plugins.  Can be null, in which
     // case we never give the build plugins a cache.  The directory structure is:
@@ -175,6 +176,10 @@ export class IsopackCache {
         return packageInfo.packageSource.sourceRoot;
       }
 
+      if (packageInfo.kind === "npm") {
+        return packageInfo.sourceRoot;
+      }
+
       if (packageInfo.kind === "versioned") {
         const isopackPath = this._tropohouse.packagePath(
           name,
@@ -273,7 +278,11 @@ export class IsopackCache {
           (packageInfo.kind === 'local' &&
            previousInfo.kind === 'local' &&
            (packageInfo.packageSource.sourceRoot ===
-            previousInfo.packageSource.sourceRoot))) {
+            previousInfo.packageSource.sourceRoot)) ||
+          (packageInfo.kind === 'npm' &&
+           previousInfo.kind === 'npm' &&
+           packageInfo.integrity === previousInfo.integrity &&
+           packageInfo.sourceRoot === previousInfo.sourceRoot)) {
         previousIsopack = self._previousIsopackCache._isopacks[name];
       }
     }
@@ -348,6 +357,58 @@ export class IsopackCache {
       // plugin are loaded.
       for (const packageToLoad of packagesToLoad) {
         await ensureLoaded(packageToLoad);
+      }
+    } else if (packageInfo.kind === 'npm') {
+      if (packageInfo.format === 'isopack' && packageInfo.isopackDirPath) {
+        let isopack = previousIsopack;
+        let packagesToLoad = [];
+        if (isopack) {
+          packagesToLoad = await isopack.getStrongOrderedUsedAndImpliedPackages();
+        } else {
+          await buildmessage.enterJob(
+            `loading npm package ${name}@${packageInfo.version}`,
+            async function () {
+              let pluginCacheDir;
+              if (self._pluginCacheDirRoot) {
+                pluginCacheDir = self._pluginCacheDirForVersion(
+                  name,
+                  packageInfo.version
+                );
+                files.mkdir_p(pluginCacheDir);
+              }
+              const Isopack = isopackModule.Isopack;
+              isopack = new Isopack();
+              await isopack.initFromPath(name, packageInfo.isopackDirPath, {
+                pluginCacheDir,
+              });
+              if (buildmessage.jobHasMessages()) {
+                return;
+              }
+              packagesToLoad = await isopack.getStrongOrderedUsedAndImpliedPackages();
+            }
+          );
+        }
+        self._isopacks[name] = isopack;
+        for (const packageToLoad of packagesToLoad) {
+          await ensureLoaded(packageToLoad);
+        }
+      } else {
+        const packageNames =
+          packageInfo.packageSource.getPackagesToLoadFirst(self._packageMap);
+        await buildmessage.enterJob(
+          `preparing to build npm package ${name}`,
+          async function () {
+            for (const depName of packageNames) {
+              await ensureLoaded(depName);
+            }
+            if (buildmessage.jobHasMessages()) {
+              return;
+            }
+            await Profile.time('IsopackCache Build npm isopack', async () => {
+              await self._loadNpmSourcePackage(name, packageInfo, previousIsopack);
+            });
+          }
+        );
       }
     } else {
       throw Error("unknown packageInfo kind?");
@@ -438,6 +499,107 @@ export class IsopackCache {
       self.allLoadedLocalPackagesWatchSet.merge(isopack.getMergedWatchSet());
       self._isopacks[name] = isopack;
     });
+  }
+
+  async _loadNpmSourcePackage(name, packageInfo, previousIsopack) {
+    const self = this;
+    buildmessage.assertInCapture();
+    if (packageInfo.isWorkspaceSymlink) {
+      return await self._loadLocalPackage(name, packageInfo, previousIsopack);
+    }
+
+    await buildmessage.enterJob(`building npm package ${name}`, async function () {
+      let isopack = null;
+      if (
+        previousIsopack &&
+        self._includeCordovaUnibuild === previousIsopack.hasCordovaUnibuild() &&
+        self._packageMap.isSupersetOfJSON(
+          previousIsopack.pluginProviderPackageMap.toJSON()
+        )
+      ) {
+        isopack = previousIsopack;
+      } else {
+        let pluginCacheDir;
+        if (self._pluginCacheDirRoot) {
+          pluginCacheDir = self._pluginCacheDirForVersion(
+            name,
+            packageInfo.version
+          );
+        }
+
+        const cacheDirForPkg = self._npmIsopackDir(name, packageInfo.integrity);
+        const buildInfoPath =
+          cacheDirForPkg &&
+          files.pathJoin(cacheDirForPkg, 'isopack-buildinfo.json');
+        const isopackBuildInfoJson =
+          buildInfoPath && files.readJSONOrNull(buildInfoPath);
+        const upToDate = Boolean(
+          isopackBuildInfoJson &&
+            self._includeCordovaUnibuild ===
+              isopackBuildInfoJson.includeCordovaUnibuild &&
+            isopackBuildInfoJson.builtBy === compiler.BUILT_BY &&
+            isopackBuildInfoJson.npmIntegrity === packageInfo.integrity &&
+            self._packageMap.isSupersetOfJSON(
+              isopackBuildInfoJson.pluginProviderPackageMap
+            )
+        );
+
+        if (upToDate) {
+          pluginCacheDir && files.mkdir_p(pluginCacheDir);
+          isopack = new isopackModule.Isopack();
+          await isopack.initFromPath(name, cacheDirForPkg, {
+            isopackBuildInfoJson,
+            pluginCacheDir,
+          });
+          isopack.setPluginProviderPackageMap(
+            self._packageMap.makeSubsetMap(
+              Object.keys(isopackBuildInfoJson.pluginProviderPackageMap)
+            )
+          );
+        } else {
+          if (pluginCacheDir) {
+            await files.rm_recursive_deferred(pluginCacheDir);
+            files.mkdir_p(pluginCacheDir);
+          }
+
+          isopack = await compiler.compile(packageInfo.packageSource, {
+            packageMap: self._packageMap,
+            isopackCache: self,
+            includeCordovaUnibuild: self._includeCordovaUnibuild,
+            includePluginProviderPackageMap: true,
+            pluginCacheDir,
+          });
+
+          if (!buildmessage.jobHasMessages() && cacheDirForPkg) {
+            files.mkdir_p(cacheDirForPkg);
+            await isopack.saveToPath(cacheDirForPkg, {
+              includeIsopackBuildInfo: true,
+              isopackCache: self,
+              npmIntegrity: packageInfo.integrity,
+            });
+            isopack.isopackPath = cacheDirForPkg;
+          }
+
+          requestGarbageCollection();
+        }
+      }
+
+      self._isopacks[name] = isopack;
+    });
+  }
+
+  _npmIsopackDir(packageName, integrity) {
+    if (this._npmCacheDir) {
+      return files.pathJoin(
+        this._npmCacheDir,
+        colonConverter.convert(packageName),
+        integrity
+      );
+    }
+    if (this.cacheDir) {
+      return this._isopackDir(packageName);
+    }
+    return null;
   }
 
   // Runs appropriate linters on a package. It also augments their unibuilds'

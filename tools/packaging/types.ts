@@ -70,6 +70,8 @@ export interface PackageSourceLike {
       name?: string;
       buildingIsopackets?: boolean;
       buildingSelfTestCatalog?: boolean;
+      usePackageNodeModules?: boolean;
+      packageJsPath?: string;
     }
   ): Promise<void>;
   getDependencyMetadata(options?: {
@@ -78,6 +80,7 @@ export interface PackageSourceLike {
     skipUnordered?: boolean;
   }): Record<string, PackageDependencyConstraint> | null;
   containsPlugins(): boolean;
+  getPackagesToLoadFirst?(packageMap: unknown): string[];
 }
 
 export type MaybePromise<T> = T | Promise<T>;
@@ -103,10 +106,59 @@ export interface Catalog {
   ): MaybePromise<VersionRecord | null>;
 }
 
+export type NpmMeteorPackageFormat = "source" | "isopack";
+
+export interface NpmMeteorManifest {
+  packageName: string;
+  format?: NpmMeteorPackageFormat;
+  packageJs?: string;
+  isopackDir?: string;
+}
+
+export interface NpmPackageDescriptor {
+  packageName: string;
+  npmName: string;
+  version: string;
+  format: NpmMeteorPackageFormat;
+  sourceRoot: string;
+  packageJsPath: string | null;
+  isopackDirPath: string | null;
+  integrity: string;
+  isWorkspaceSymlink: boolean;
+}
+
+export interface NpmCatalogConflict {
+  packageName: string;
+  kind: "duplicate-npm-package" | "duplicate-version";
+  existing: {
+    npmName: string;
+    version: string;
+    sourceRoot: string;
+  };
+  conflicting: {
+    npmName: string;
+    version: string;
+    sourceRoot: string;
+  };
+  message: string;
+}
+
 export interface LocalPackageMapEntry {
   kind: "local";
   version: string;
   packageSource: PackageSourceLike;
+}
+
+export interface NpmPackageMapEntry {
+  kind: "npm";
+  version: string;
+  npmName: string;
+  format: NpmMeteorPackageFormat;
+  sourceRoot: string;
+  isopackDirPath: string | null;
+  integrity: string;
+  isWorkspaceSymlink: boolean;
+  packageSource: PackageSourceLike | null;
 }
 
 export interface VersionedPackageMapEntry {
@@ -117,10 +169,18 @@ export interface VersionedPackageMapEntry {
 
 export type PackageMapEntry =
   | LocalPackageMapEntry
+  | NpmPackageMapEntry
   | VersionedPackageMapEntry;
 
 export type PackageMapJSONEntry =
   | { kind: "local"; sourceRoot: string }
+  | {
+      kind: "npm";
+      npmName: string;
+      version: string;
+      sourceRoot: string;
+      integrity: string;
+    }
   | { kind: "versioned"; version: string };
 
 export interface ReleaseManifest {

@@ -125,25 +125,32 @@ compiler.compile = Profile(function (packageSource, options) {
   // need to delete dependencies we used to have.
   var nodeModulesPath = null;
   var devNodeModulesPath = null;
-  if (packageSource.npmCacheDirectory) {
-    if (await meteorNpm.updateDependencies(packageSource.name,
-                                     packageSource.npmCacheDirectory,
-                                     packageSource.npmDependencies)) {
-      nodeModulesPath = files.pathJoin(
-        packageSource.npmCacheDirectory,
-        'node_modules'
-      );
+  if (packageSource.usePackageNodeModules) {
+    if (packageSource.packageNodeModulesPath &&
+        files.exists(packageSource.packageNodeModulesPath)) {
+      nodeModulesPath = packageSource.packageNodeModulesPath;
     }
-  }
-
-  if (packageSource.npmDevCacheDirectory) {
-    if (await meteorNpm.updateDependencies(packageSource.name,
-        packageSource.npmDevCacheDirectory,
-        packageSource.npmDevDependencies)) {
-      devNodeModulesPath = files.pathJoin(
-          packageSource.npmDevCacheDirectory,
+  } else {
+    if (packageSource.npmCacheDirectory) {
+      if (await meteorNpm.updateDependencies(packageSource.name,
+                                       packageSource.npmCacheDirectory,
+                                       packageSource.npmDependencies)) {
+        nodeModulesPath = files.pathJoin(
+          packageSource.npmCacheDirectory,
           'node_modules'
-      );
+        );
+      }
+    }
+
+    if (packageSource.npmDevCacheDirectory) {
+      if (await meteorNpm.updateDependencies(packageSource.name,
+          packageSource.npmDevCacheDirectory,
+          packageSource.npmDevDependencies)) {
+        devNodeModulesPath = files.pathJoin(
+            packageSource.npmDevCacheDirectory,
+            'node_modules'
+        );
+      }
     }
   }
 
