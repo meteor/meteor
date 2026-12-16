@@ -44,7 +44,7 @@ scripts/           # Build & release automation
 
 CI Plan (`scripts/ci/plan.js`) picks the suites a pull request needs from its changed files and the package graph.
 
-- Preview it: `git diff --no-renames --name-only origin/devel... | node scripts/ci/plan.js --base devel --head "$(git branch --show-current)" --files - --summary`
+- Preview it: `git -c core.quotePath=false diff --no-renames --name-only origin/devel... | node scripts/ci/plan.js --base devel --head "$(git branch --show-current)" --files - --summary`
 - Add the `ci: full` label when the change can break code the package graph does not see (a weak dependency, an environment variable another package reads), or when asked for a full run. The plan summary lists weak dependents it skipped.
 - Name release branches `release-X.Y` or `release-X.Y.Z`. A pull request from one into `devel` plans a full run. Other names, such as `release-3.7-fix`, do not.
 - A new path must belong to a suite in `scripts/ci/plan.js`, or to `FILES_OUTSIDE_SUITES`. Unclaimed files plan a full run.
