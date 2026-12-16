@@ -17,6 +17,11 @@ import { MongoDB } from './mongo_common';
  * fresh start time, and reconciles each driver with the collection for the events
  * lost during the gap (see _restart / _resyncDrivers).
  */
+// Events after which the collection no longer holds the documents its drivers
+// publish: it was dropped or renamed away (alone or with its database), or the
+// server is invalidating the cursor for one of those reasons.
+const COLLECTION_GONE_OPERATIONS = ['drop', 'rename', 'dropDatabase', 'invalidate'];
+
 export class SharedChangeStream {
   constructor(mongoHandle, collectionName, onEmpty) {
     this._mongoHandle = mongoHandle;
@@ -295,6 +300,11 @@ export class SharedChangeStream {
     // with every driver's fence hold already in place.
     if (this._stopped || this._historyLost) return;
 
+    if (COLLECTION_GONE_OPERATIONS.includes(change?.operationType)) {
+      this._recoverFromCollectionGone(change.operationType);
+      return;
+    }
+
     // A stream that caches no token (one substituted for the driver's) hands
     // over null. The event's own _id is then the position to resume from, for
     // a fragment of a split event as much as for a whole one.
@@ -362,6 +372,26 @@ export class SharedChangeStream {
     this._historyLost = true;
     this._noteFailure();
     this._scheduleRestart(this._restartDelay(100));
+  }
+
+  // The collection's documents went away without a delete event for any of
+  // them, so every driver still publishes them. Reconcile the drivers with
+  // what is there now through the history-lost resync, as the oplog driver
+  // re-polls on a drop. The server ends the cursor after these events and
+  // next() rejects (see _onStreamError); scheduling the restart here does not
+  // depend on that.
+  _recoverFromCollectionGone(operationType) {
+    console.error('ChangeStream collection dropped or renamed, resyncing its observers:', {
+      collectionName: this._collectionName,
+      operationType,
+    });
+    this._pendingSplitEvent = null;
+    this._resumeToken = null;
+    this._historyLost = true;
+    this._noteFailure();
+    this._scheduleRestart(this._restartDelay(
+      Meteor?.settings?.packages?.mongo?.changeStream?.delay?.close || 100
+    ));
   }
 
   // Non-resumable == resuming from the stored token can never succeed, so we must
