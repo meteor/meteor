@@ -184,7 +184,6 @@ delete () {
     rm -rf "$1"
 }
 
-delete sqlite3/deps
 delete wordwrap/test
 delete moment/min
 

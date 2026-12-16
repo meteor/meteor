@@ -55,7 +55,7 @@ var runOldTest = async function (filename, extraEnv) {
 selftest.define("watch", ["slow"], async function () {
   var runFuture = runOldTest.future();
   var futures = [
-    // Run with pathwatcher (if possible)
+    // Run with native watcher (if possible)
     runFuture('test-watch'),
     // Run with fs.watchFile fallback
     runFuture('test-watch', {

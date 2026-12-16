@@ -5,13 +5,19 @@ const mockSubscribe = jest.fn(async () => ({ unsubscribe: mockUnsubscribe }));
 const mockWatchFile = jest.fn();
 const mockUnwatchFile = jest.fn();
 let mockIsCheckout = false;
+let mockParcelShouldFail = false;
 
 jest.mock(
   "@parcel/watcher",
-  () => ({
-    __esModule: true,
-    default: { subscribe: mockSubscribe },
-  }),
+  () => {
+    if (mockParcelShouldFail) {
+      throw new Error("no prebuilt binary for platform");
+    }
+    return {
+      __esModule: true,
+      default: { subscribe: mockSubscribe },
+    };
+  },
   { virtual: true },
 );
 
@@ -62,6 +68,7 @@ const watch = (filePath, callback = jest.fn()) => {
 
 beforeEach(() => {
   mockIsCheckout = false;
+  mockParcelShouldFail = false;
   delete process.env.METEOR_WAREHOUSE_DIR;
   mockSubscribe.mockClear();
   mockUnsubscribe.mockClear();
@@ -130,4 +137,31 @@ test("honors METEOR_WAREHOUSE_DIR and watches local packages", async () => {
   expect(mockSubscribe).toHaveBeenCalledTimes(1);
   expect(mockSubscribe.mock.calls[0][0]).toBe("/app/packages/local-package/client");
   expect(mockWatchFile).not.toHaveBeenCalled();
+});
+
+test("falls back cleanly to watchFile polling when @parcel/watcher fails to load", async () => {
+  const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+  let isolatedSafeWatcher;
+  mockParcelShouldFail = true;
+
+  try {
+    jest.resetModules();
+    isolatedSafeWatcher = require("./safe-watcher.ts");
+    const handle = isolatedSafeWatcher.watch("/app/imports/fallback.js", jest.fn());
+
+    expect(() => isolatedSafeWatcher.addWatchRoot("/app/imports")).not.toThrow();
+    expect(warnSpy).toHaveBeenCalled();
+    expect(mockWatchFile).toHaveBeenCalledWith(
+      "/app/imports/fallback.js",
+      expect.any(Object),
+      expect.any(Function)
+    );
+    handle.close();
+  } finally {
+    mockParcelShouldFail = false;
+    if (isolatedSafeWatcher) {
+      await isolatedSafeWatcher.closeAllWatchers();
+    }
+    warnSpy.mockRestore();
+  }
 });

@@ -20,6 +20,10 @@ var buildmessage = require('../utils/buildmessage.js');
 var httpHelpers = require('../utils/http-helpers.js');
 const { makeGlobalAsyncLocalStorage } = require("../utils/fiber-helpers");
 const archinfo = require('../utils/archinfo');
+const {
+  spawnSpringboardProcess,
+  exitWithSpringboardResult,
+} = require('./springboard-spawn.js');
 import { isEmacs } from "../utils/utils.js";
 
 var main = exports;
@@ -562,20 +566,12 @@ var springboard = async function (rel, options) {
     isWindows ? "meteor.bat" : "meteor",
   );
 
-  if (isWindows) {
-    process.exit(await new Promise(function (resolve) {
-      var execPath = files.convertToOSPath(executable);
-      var child = require("child_process").spawn(execPath, newArgv, {
-        env: process.env,
-        stdio: 'inherit',
-        shell: true,
-      }).on('exit', resolve);
-    }));
-  }
-
-  // Now exec; we're not coming back.
-  require('kexec')(executable, newArgv);
-  throw Error('exec failed?');
+  const result = await spawnSpringboardProcess(
+    files.convertToOSPath(executable),
+    newArgv,
+    { env: process.env, isWindows },
+  );
+  exitWithSpringboardResult(result);
 };
 
 // Springboard to a pre-0.9.0 release.
@@ -590,9 +586,12 @@ var oldSpringboard = async function (toolsVersion) {
   // process, so that the springboarded process can reestablish it.
   await catalog.official.closePermanently();
 
-  // Now exec; we're not coming back.
-  require('kexec')(cmd, newArgv);
-  throw Error('exec failed?');
+  const result = await spawnSpringboardProcess(
+    files.convertToOSPath(cmd),
+    newArgv,
+    { env: process.env, isWindows: process.platform === "win32" },
+  );
+  exitWithSpringboardResult(result);
 };
 
 
