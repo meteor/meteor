@@ -3021,14 +3021,13 @@ Tinytest.addAsync(
   async test => {
     const mongo = defaultMongo();
     const admin = mongo.db.admin;
-    const supported = mongo._supportsChangeStreams;
     const reasons = mongo._changeStreamServerReasons;
     try {
       for (const [version, expected] of [
         ['6.0.8', false], ['6.0.9', true], ['6.0.10', true],
         ['7.0.0', true], ['8.0.0', true], ['unknown', false],
       ]) {
-        mongo._supportsChangeStreams = undefined;
+        mongo._changeStreamServerReasons = undefined;
         mongo.db.admin = function () {
           const result = admin.call(this);
           result.serverInfo = async () => ({ version });
@@ -3044,8 +3043,41 @@ Tinytest.addAsync(
       }
     } finally {
       mongo.db.admin = admin;
-      mongo._supportsChangeStreams = supported;
       mongo._changeStreamServerReasons = reasons;
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - the next observer retries a support check that threw (#14895)',
+  async test => {
+    const remote = new MongoInternals.RemoteCollectionDriver(process.env.MONGO_URL);
+    const { db } = remote.mongo;
+    const dbCommand = db.command;
+    let failNextPing = true;
+    db.command = async function (command, options) {
+      if (command?.ping && failNextPing) {
+        failNextPing = false;
+        throw new Error('simulated temporary ping failure');
+      }
+      return dbCommand.call(this, command, options);
+    };
+    const observeNewCollection = () =>
+      new Mongo.Collection('changestream_test_' + Random.id(), { _driver: remote })
+        .find({})
+        .observeChanges({ added() {} });
+    const handles = [];
+    try {
+      handles.push(await observeNewCollection());
+      test.isFalse(isChangeStreamDriver(handles[0]), 'the observer whose check threw falls back');
+      handles.push(await observeNewCollection());
+      test.isTrue(isChangeStreamDriver(handles[1]), 'the next observer uses Change Streams once the check succeeds');
+    } finally {
+      try {
+        for (const handle of handles) await handle.stop();
+      } finally {
+        await remote.mongo.close();
+      }
     }
   }
 );
@@ -5045,6 +5077,77 @@ Tinytest.addAsync(
     );
     test.isTrue(sawInsert, 'observer should have received the fenced insert');
     handle.stop();
+  }
+);
+
+// Atlas Flex replies to ping without operationTime and lacks getDefaultRWConcern.
+// The ping delay lets a test write land before the first observer's watch().
+const emulateFlexTier = (mongo, pingDelayMs) => {
+  const { db, client } = mongo;
+  const dbCommand = db.command;
+  db.command = async function (command, options) {
+    const result = await dbCommand.call(this, command, options);
+    if (!command?.ping) return result;
+    await new Promise(r => setTimeout(r, pingDelayMs));
+    const { operationTime, $clusterTime, ...reply } = result;
+    return reply;
+  };
+  const clientDb = client.db;
+  client.db = function (name, options) {
+    const target = clientDb.call(this, name, options);
+    if (name === 'admin') {
+      const adminCommand = target.command;
+      target.command = async function (command, opts) {
+        if (command?.getDefaultRWConcern) {
+          throw Object.assign(new Error('command not found'), {
+            code: 59,
+            codeName: 'CommandNotFound',
+          });
+        }
+        return adminCommand.call(this, command, opts);
+      };
+    }
+    return target;
+  };
+};
+
+Tinytest.addAsync(
+  'changestream - fence does not hang when ping omits operationTime (#14872)',
+  async function (test) {
+    const remote = new MongoInternals.RemoteCollectionDriver(process.env.MONGO_URL);
+    emulateFlexTier(remote.mongo, 300);
+    const c = new Mongo.Collection('changestream_test_' + Random.id(), { _driver: remote });
+    const added = [];
+    const fence = new DDPServer._WriteFence();
+    let handle;
+    let observing;
+    try {
+      await DDPServer._CurrentWriteFence.withValue(fence, async () => {
+        observing = c.find({}).observeChanges({
+          added: (id, fields) => added.push(fields),
+        });
+        // Write once the observer listens for writes but before its stream is open.
+        test.isTrue(
+          await waitFor(() => Object.keys(remote.mongo._observeMultiplexers).length > 0, 5000, 5),
+          'the observer must be registered before the write'
+        );
+        await c.insertAsync({ n: 'during-start' });
+        handle = await observing;
+      });
+
+      const fired = await Promise.race([
+        fence.armAndWait().then(() => true),
+        new Promise(r => setTimeout(() => r(false), 3000)),
+      ]);
+      test.isTrue(fired, 'the fence must not wait for an unrelated later write');
+      test.isTrue(added.some(f => f.n === 'during-start'), 'the observer must see the write');
+    } finally {
+      try {
+        await (handle ?? await observing?.catch(() => null))?.stop();
+      } finally {
+        await remote.mongo.close();
+      }
+    }
   }
 );
 
