@@ -26,8 +26,9 @@ jobs:
           set -euo pipefail
           known=(unit-tests test-tools windows-selftest test-packages test-ddp-transport e2e-tests e2e-accounts type-coverage check-code-style check-syntax upstream-services)
           selected=()
-          if [ "${SUITES// /}" != all ]; then
-            IFS=',' read -ra requested <<< "${SUITES// /}"
+          list=$(printf '%s' "$SUITES" | tr -d ' \t\r' | tr '\n' ',')
+          if [ "$list" != all ]; then
+            IFS=',' read -ra requested <<< "$list"
             for name in "${requested[@]}"; do
               [ -n "$name" ] || continue
               if [[ " ${known[*]} " != *" $name "* ]]; then
