@@ -90,6 +90,8 @@ In the event that your own deployment platform does not support WebSockets, or y
 
 Set `DISABLE_SOCKJS=1` to use raw WebSocket instead of SockJS. This is equivalent to `DDP_TRANSPORT=uws` and is kept for backward compatibility. 
 
+Up to Meteor 3.4, `DISABLE_SOCKJS=1` kept the SockJS server and only made the client open a raw WebSocket. Since Meteor 3.5 it runs the `uws` server, whose default size limits are lower. See [Size limits](/performance/ddp-transport#size-limits).
+
 ::: tip
 *Migration Note:* `DISABLE_SOCKJS=1` is deprecated. Prefer using [`DDP_TRANSPORT=uws`](#ddp-transport) or configuring `"transport": "uws"` in your `settings.json` file. `DDP_TRANSPORT` is more explicit and establishes a foundation for future transport backend additions.
 :::
@@ -261,3 +263,8 @@ Configure Meteor's HTTP server to listen on a UNIX socket file path (e.g. `UNIX_
 (_production_)
 
 This overrides the default UNIX file permissions on the UNIX socket file configured in `UNIX_SOCKET_PATH`. For example, `UNIX_SOCKET_PERMISSIONS=660` would set read/write permissions for both the user and group.
+
+## UWS_HTTP_MAX_HEADERS_SIZE
+(_development, production_)
+
+Maximum size, in bytes, of the request headers that the `uws` [DDP transport](#ddp-transport) accepts on the WebSocket handshake, cookies included. The default is 4096: a larger handshake is refused with HTTP 431 and the client cannot connect. µWebSockets.js reads it when it loads, before your application code runs, so set it in the environment of the server process: setting `process.env` from your app is too late. See [Size limits](/performance/ddp-transport#size-limits).

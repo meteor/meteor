@@ -3962,6 +3962,8 @@ Tinytest.addAsync(
       failFirstRead();
 
       test.isTrue(await waitFor(() => watched.opens.length >= 2, 5000), 'the stream reopened');
+      test.isTrue(!!watched.opens[0].startAtOperationTime);
+      test.equal(watched.opens[1].startAtOperationTime, watched.opens[0].startAtOperationTime);
       await raw.insertOne({ _id: 'after-reopen' });
       test.isTrue(await waitFor(() => added.includes('after-reopen'), 5000), 'delivery resumed');
       test.equal(added, ['first', 'second', 'after-reopen']);
@@ -4564,6 +4566,59 @@ const fenceKey = (collectionName, connection) =>
   `${(connection || defaultMongo())._csConnectionId}\u0000${collectionName}`;
 
 Tinytest.addAsync(
+  'changestream - queued fence commits do not deadlock the multiplexer (#14564)',
+  async function (test) {
+    const c = makeCollection();
+    const handle = await c.find({}).observeChanges({ added: function () { } });
+    test.isTrue(isChangeStreamDriver(handle));
+
+    const driver = handle._multiplexer._observeDriver;
+    const originalMultiplexer = driver._multiplexer;
+    const queue = new Meteor._AsynchronousQueue();
+    const isolatedMultiplexer = {
+      onFlush: async callback => {
+        await queue.runTask(async () => {
+          await callback();
+        });
+      },
+    };
+    let reentrantFlushCompleted = false;
+
+    driver._multiplexer = isolatedMultiplexer;
+
+    try {
+      driver._writesToCommitWhenReady.push({
+        committed: async () => {
+          await isolatedMultiplexer.onFlush(() => {
+            reentrantFlushCompleted = true;
+          });
+        },
+      });
+
+      const flushResult = await Promise.race([
+        driver._flushWritesToCommit().then(() => 'resolved'),
+        new Promise(resolve =>
+          Meteor.setTimeout(() => resolve('timed-out'), 500)
+        ),
+      ]);
+
+      test.equal(
+        flushResult,
+        'resolved',
+        'committing a fence write must not hold the multiplexer queue'
+      );
+      test.isTrue(
+        await waitFor(() => reentrantFlushCompleted, 1000),
+        'the fence callback must be able to re-enter the multiplexer queue'
+      );
+    } finally {
+      driver._multiplexer = originalMultiplexer;
+      await handle.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
   'changestream - insertAsync annotates fence with per-collection ts',
   async function (test) {
     const c = makeCollection();
@@ -5109,6 +5164,44 @@ Tinytest.addAsync(
     }
   }
 );
+
+Tinytest.addAsync('changestream - a write fence waits for the buffered deletes in the current reply', async test => {
+  const c = makeCollection();
+  const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
+  await c.rawCollection().insertMany(ids.map(_id => ({ _id })));
+  const removed = [];
+  const handle = await c.find({}).observeChanges({ added() {}, removed: id => removed.push(id) });
+  const driver = handle._multiplexer._observeDriver;
+  const stream = driver._sharedStream._changeStream;
+  const onChange = driver._onChange.bind(driver);
+  const pending = [];
+  let wait;
+  driver._onChange = change => {
+    onChange(change);
+    if (change.operationType !== 'delete') return;
+    const buffered = stream.cursor.bufferedCount();
+    if (!wait && buffered > 0) {
+      wait = driver._waitUntilCaughtUp({
+        _csTargetTsByCollection: { [fenceKey(c._name)]: change.clusterTime },
+      });
+    }
+    if (wait) pending.push({ buffered, parked: driver._catchingUpResolvers.length > 0 });
+  };
+  try {
+    await c.rawCollection().deleteMany({});
+    test.isTrue(await waitFor(() => removed.length === ids.length, 5000));
+    test.equal(removed.slice().sort(), ids);
+    test.isTrue(pending.length >= 2, 'at least two deletes arrived in the same reply');
+    const endOfReply = pending.findIndex(event => event.buffered === 0);
+    test.isTrue(endOfReply > 0);
+    test.isTrue(pending.slice(0, endOfReply).every(event => event.parked));
+    test.isFalse(pending[endOfReply]?.parked);
+  } finally {
+    delete driver._onChange;
+    await handle.stop();
+    await wait;
+  }
+});
 
 Tinytest.addAsync(
   'changestream- stop() releases a fence waiter parked in _waitUntilCaughtUp (#14452)',
