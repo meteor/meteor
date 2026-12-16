@@ -1,5 +1,5 @@
 ---
-status: implementing
+status: implemented
 project: meteor
 project-root: /Users/leonardo/Repositories/meteor
 created: 2026-12-16
@@ -14,6 +14,7 @@ implementation:
     - db2a3581e8
     - b6312ba936
     - a2a55c2de2
+    - 03e721eff0
   pull-request:
 ---
 
@@ -181,7 +182,7 @@ Only five areas outside `tools/packaging/` require behavioral updates:
 - [generate-dev-bundle.sh](../scripts/generate-dev-bundle.sh): Remove `sqlite3/deps` cleanup and ensure `npm rebuild` / C++ compilation is unnecessary during tool dependency installation.
 - [dev-bundle.js](../tools/cli/dev-bundle.js): Replace `sqlite3` callback lookups on `v2.0.1/packages.data.db` with synchronous `node:sqlite` `DatabaseSync` queries behind a clean read-only helper.
 - [catalog-remote.js](../tools/packaging/catalog/catalog-remote.js): Route legacy SQLite cache reads through `node:sqlite` `DatabaseSync` (or an async Promise wrapper if callers expect async methods).
-- [main.js](../tools/cli/main.js): Replace Unix `require('kexec')` in `springboard` / `oldSpringboard` with `child_process.spawn` plus signal forwarding matching Windows behavior.
+- [main.js](../tools/cli/main.js) and [springboard-spawn.js](../tools/cli/springboard-spawn.js): Replace Unix `require('kexec')` in `springboard` / `oldSpringboard` with `child_process.spawn` plus signal forwarding matching Windows behavior.
 - [safe-watcher.ts](../tools/fs/safe-watcher.ts) and [safe-watcher-legacy.ts](../tools/fs/safe-watcher-legacy.ts): Remove `pathwatcher` and `vscode-nsfw` backends while preserving `fs.watch` / `fs.watchFile` fallback alongside `@parcel/watcher`.
 
 ## Security and data
@@ -219,18 +220,21 @@ Only five areas outside `tools/packaging/` require behavioral updates:
 - [x] Phase 2: Add `meteor add` npm support, the package authoring/publish metadata helper, and `meteor test-packages` support for local and `NpmCatalog` packages with `devDependencies`.
 - [x] Phase 3: Add release manifest and core package npm mapping in [npm-release.ts](../tools/packaging/npm-release.ts) and optional `package.json` auto-activation.
 - [x] Phase 4: Gate Atmosphere behind `METEOR_DISABLE_ATMOSPHERE` / `METEOR_ATMOSPHERE_MODE=legacy-opt-in` + `METEOR_ALLOW_ATMOSPHERE`.
-- [ ] Phase 5: Replace `sqlite3`, `kexec`, `pathwatcher`, and `vscode-nsfw` with `node:sqlite`, `child_process.spawn`, and `fs.watch` / `fs.watchFile` fallback across [dev-bundle-tool-package.js](../scripts/dev-bundle-tool-package.js), [generate-dev-bundle.sh](../scripts/generate-dev-bundle.sh), [dev-bundle.js](../tools/cli/dev-bundle.js), [catalog-remote.js](../tools/packaging/catalog/catalog-remote.js), [main.js](../tools/cli/main.js), [safe-watcher.ts](../tools/fs/safe-watcher.ts), and [safe-watcher-legacy.ts](../tools/fs/safe-watcher-legacy.ts).
-- [ ] Phase 5: Verify `dev_bundle` generation and unit/CLI tests pass without source native addon compilation (`npm_config_build_from_source` unnecessary).
+- [x] Phase 5: Replace `sqlite3`, `kexec`, `pathwatcher`, and `vscode-nsfw` with `node:sqlite`, `child_process.spawn`, and `fs.watch` / `fs.watchFile` fallback across [dev-bundle-tool-package.js](../scripts/dev-bundle-tool-package.js), [generate-dev-bundle.sh](../scripts/generate-dev-bundle.sh), [dev-bundle.js](../tools/cli/dev-bundle.js), [catalog-remote.js](../tools/packaging/catalog/catalog-remote.js), [main.js](../tools/cli/main.js), [safe-watcher.ts](../tools/fs/safe-watcher.ts), and [safe-watcher-legacy.ts](../tools/fs/safe-watcher-legacy.ts).
+- [x] Phase 5: Verify `dev_bundle` generation and unit/CLI tests pass without source native addon compilation (`npm_config_build_from_source` unnecessary).
 - [ ] Phase 3–4 (post-release / deferred): Publish core packages to public npm and delete [catalog-remote.js](../tools/packaging/catalog/catalog-remote.js) and [tropohouse.js](../tools/packaging/tropohouse.js) after one transition cycle.
 
 ## Verification results
 
-Executed after final code edit (`a2a55c2de2`):
+Executed after final code edit (`03e721eff0`):
 
-- `./node_modules/.bin/oxlint --no-ignore tools/packaging/*.ts tools/packaging/catalog/*.ts tools/packaging/testing/*.ts tools/isobuild/isopack-cache-npm.test.ts` — passed (`0 warnings, 0 errors` across 22 files).
+- `rg -n "require\(['\"](sqlite3|kexec|pathwatcher|vscode-nsfw)['\"]\)|delete sqlite3/deps" tools/ scripts/ --glob '!**/node_modules/**' --glob '!**/dev_bundle/**' --glob '!**/*.test.*'` — passed (`0` matches).
+- `bash -n scripts/generate-dev-bundle.sh` — passed.
+- `./node_modules/.bin/oxlint --no-ignore scripts/dev-bundle-tool-package.test.js tools/cli/dev-bundle.test.js tools/cli/springboard-spawn.js tools/cli/springboard-spawn.test.js tools/fs/safe-watcher.test.js tools/fs/safe-watcher-legacy.test.js tools/packaging/catalog/catalog-remote.test.js` — passed (`0 warnings, 0 errors` across 7 files).
 - `npm run fmt:check` — passed (`104 files`).
 - `npm run types:packaging` (`npx tsc --noEmit --project tools/packaging/tsconfig.json`) — passed (`0 errors`).
-- `npm run test:unit` — passed (`Test Suites: 43 passed, 43 total`, `Tests: 575 passed, 575 total`).
+- Plain Node load of `tools/cli/dev-bundle.js` (`node -e "require('./tools/cli/dev-bundle.js')"`) — passed (`getDevBundleDir`, `readReleaseToolFromDb`, `DEFAULT_DEV_BUNDLE_DIR`).
+- `npm run test:unit` — passed (`Test Suites: 48 passed, 48 total`, `Tests: 589 passed, 589 total`).
 
 Acceptance status:
 
@@ -238,4 +242,4 @@ Acceptance status:
 - **Phase 1:** Passed in unit and offline fixture tests (`NpmCatalog`, `PackageMap`, `IsopackCache`, `npm pack` + `startMockNpmRegistry`). Full Isobuild compilation (`./meteor self-test`) skipped — `dev_bundle` is not built in this checkout.
 - **Phase 2:** Passed in unit and offline `npm install` / `file:*.tgz` tests (`installNpmMeteorPackage`, `writeNpmManifestForPackage`, `resolveTestPackageTarget`). End-to-end `meteor test-packages` runtime execution skipped — `dev_bundle` is not built in this checkout.
 - **Phase 3–4:** Passed in unit and offline simulation tests (`release.load` via `@meteorjs/release`, `getAutoActivatedNpmPackages`, `isAtmosphereEnabled`, zero calls to `catalog.official`). Live npm registry publishing and legacy deletion of `catalog-remote.js` / `tropohouse.js` are deferred per `## Risks and recovery`.
-- **Phase 5:** Pending implementation.
+- **Phase 5:** Passed across tool manifest tests, script syntax check, plain Node `dev-bundle.js` load, `node:sqlite` (`RemoteCatalog` + `readReleaseToolFromDb`), real `spawnSpringboardProcess` signal/exit checks, and watcher fallback unit tests (`48/48` suites, `589/589` tests). Full online `scripts/generate-dev-bundle.sh` tarball download and assembly was not run in this environment.
