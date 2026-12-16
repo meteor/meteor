@@ -100,7 +100,7 @@ describe("scripts/run-oxlint", () => {
     });
   });
 
-  test("lints files and catches violations even when a parent .gitignore ignores child/*", () => {
+  test("passes explicit allowlisted files and enforces ignore rules under a parent .gitignore", () => {
     const outer = makeTempDir();
     writeFile(path.join(outer, ".git/HEAD"), "ref: refs/heads/main\n");
     writeFile(path.join(outer, ".gitignore"), "*\nchild/\n");
@@ -108,16 +108,31 @@ describe("scripts/run-oxlint", () => {
     const child = path.join(outer, "child");
     writeFile(path.join(child, ".git/HEAD"), "ref: refs/heads/main\n");
     writeFile(
-      path.join(child, ".oxlintrc.json"),
-      JSON.stringify({ rules: { "no-var": "error" } }),
-    );
-    writeFile(
       path.join(child, ".oxlintignore"),
       "packages/*\n!packages/demo/\n",
     );
     writeFile(path.join(child, "packages/demo/clean.js"), "const ok = 1;\n");
 
-    const env = { ...process.env, OXLINT_BIN: repoOxlintBin };
+    const fakeOxlint = path.join(outer, "fake-oxlint.js");
+    writeFile(
+      fakeOxlint,
+      [
+        `#!${process.execPath}`,
+        'const fs = require("node:fs");',
+        "const args = process.argv.slice(2);",
+        'const files = args.filter((a, i) => !a.startsWith("-") && args[i - 1] !== "--ignore-path");',
+        'const bad = files.filter((f) => fs.readFileSync(f, "utf8").includes("var "));',
+        'console.log(JSON.stringify({ args, files }));',
+        "if (bad.length > 0) {",
+        '  console.error(`eslint(no-var): ${bad.join(", ")}`);',
+        "  process.exit(1);",
+        "}",
+        'console.log(`Finished on ${files.length} file`);',
+      ].join("\n"),
+    );
+    fs.chmodSync(fakeOxlint, 0o755);
+
+    const env = { ...process.env, OXLINT_BIN: fakeOxlint };
     const cleanRun = spawnSync(process.execPath, [runOxlintScript], {
       cwd: child,
       env,
@@ -125,7 +140,9 @@ describe("scripts/run-oxlint", () => {
     });
 
     expect(cleanRun.status).toBe(0);
-    expect(`${cleanRun.stdout}${cleanRun.stderr}`).toContain("on 1 file");
+    expect(`${cleanRun.stdout}${cleanRun.stderr}`).toContain(
+      "packages/demo/clean.js",
+    );
 
     writeFile(path.join(child, "packages/demo/bad.js"), "var oops = 1;\n");
     const dirtyRun = spawnSync(process.execPath, [runOxlintScript], {
@@ -137,4 +154,48 @@ describe("scripts/run-oxlint", () => {
     expect(dirtyRun.status).toBe(1);
     expect(`${dirtyRun.stdout}${dirtyRun.stderr}`).toContain("eslint(no-var)");
   });
+
+  const runRealOxlintTest = fs.existsSync(repoOxlintBin) ? test : test.skip;
+  runRealOxlintTest(
+    "lints files with real oxlint binary even when a parent .gitignore ignores child/*",
+    () => {
+      const outer = makeTempDir();
+      writeFile(path.join(outer, ".git/HEAD"), "ref: refs/heads/main\n");
+      writeFile(path.join(outer, ".gitignore"), "*\nchild/\n");
+
+      const child = path.join(outer, "child");
+      writeFile(path.join(child, ".git/HEAD"), "ref: refs/heads/main\n");
+      writeFile(
+        path.join(child, ".oxlintrc.json"),
+        JSON.stringify({ rules: { "no-var": "error" } }),
+      );
+      writeFile(
+        path.join(child, ".oxlintignore"),
+        "packages/*\n!packages/demo/\n",
+      );
+      writeFile(path.join(child, "packages/demo/clean.js"), "const ok = 1;\n");
+
+      const env = { ...process.env, OXLINT_BIN: repoOxlintBin };
+      const cleanRun = spawnSync(process.execPath, [runOxlintScript], {
+        cwd: child,
+        env,
+        encoding: "utf8",
+      });
+
+      expect(cleanRun.status).toBe(0);
+      expect(`${cleanRun.stdout}${cleanRun.stderr}`).toContain("on 1 file");
+
+      writeFile(path.join(child, "packages/demo/bad.js"), "var oops = 1;\n");
+      const dirtyRun = spawnSync(process.execPath, [runOxlintScript], {
+        cwd: child,
+        env,
+        encoding: "utf8",
+      });
+
+      expect(dirtyRun.status).toBe(1);
+      expect(`${dirtyRun.stdout}${dirtyRun.stderr}`).toContain(
+        "eslint(no-var)",
+      );
+    },
+  );
 });

@@ -278,12 +278,12 @@ export class LocalCatalog implements Catalog {
     return packageObj.versionRecord;
   }
 
-  _computeEffectiveLocalPackages(): void {
+  _computeEffectiveLocalPackages(): Promise<void> {
     buildmessage.assertInCapture();
 
     this.effectiveLocalPackageDirs = [];
 
-    buildmessage.enterJob("looking for packages", () => {
+    return buildmessage.enterJob("looking for packages", () => {
       this.explicitlyAddedLocalPackageDirs.forEach((explicitDir) => {
         const packageJsPath = files.pathJoin(explicitDir, "package.js");
         const packageJsHash = optimisticHashOrNull(packageJsPath);

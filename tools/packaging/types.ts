@@ -238,7 +238,7 @@ export interface BuildmessageBoundary {
   enterJob<T>(
     options: string | { title: string; rootPath?: string },
     fn: () => T
-  ): T;
+  ): Promise<Awaited<T>>;
   capture(fn: () => Promise<void> | void): Promise<BuildmessageCaptureResult>;
   jobHasMessages(): boolean;
   mergeMessagesIntoCurrentJob(messages: BuildmessageCaptureResult): void;

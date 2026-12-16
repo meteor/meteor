@@ -1,9 +1,37 @@
 const mockErrors: Array<{ message: string; options?: unknown }> = [];
+const mockJobOrder: string[] = [];
+const mockUnsettledTopLevelJobs = new Set<string>();
 let mockJobHasMessages = false;
 
 jest.mock("../../utils/buildmessage.js", () => ({
   assertInCapture: jest.fn(),
-  enterJob: jest.fn(async (_opts: unknown, fn: () => unknown) => fn()),
+  enterJob: jest.fn(async (opts: unknown, fn: () => unknown) => {
+    const title =
+      typeof opts === "string"
+        ? opts
+        : (opts as { title?: string } | null)?.title || "unnamed";
+    mockJobOrder.push(`enter:${title}`);
+    const isTopLevelSibling =
+      title === "looking for packages" || title === "initializing packages";
+    if (isTopLevelSibling) {
+      if (mockUnsettledTopLevelJobs.size > 0) {
+        throw new Error(
+          `Progress transition from done => !done (overlap with ${Array.from(mockUnsettledTopLevelJobs).join(", ")})`
+        );
+      }
+      mockUnsettledTopLevelJobs.add(title);
+    }
+    try {
+      await Promise.resolve();
+      return await fn();
+    } finally {
+      await Promise.resolve();
+      if (isTopLevelSibling) {
+        mockUnsettledTopLevelJobs.delete(title);
+      }
+      mockJobOrder.push(`exit:${title}`);
+    }
+  }),
   jobHasMessages: () => mockJobHasMessages,
   error: jest.fn((message: string, options?: unknown) => {
     mockErrors.push({ message, options });
@@ -103,6 +131,8 @@ import {
 describe("LocalCatalog", () => {
   beforeEach(() => {
     mockErrors.length = 0;
+    mockJobOrder.length = 0;
+    mockUnsettledTopLevelJobs.clear();
     mockJobHasMessages = false;
     mockExistingPackageJs.clear();
     for (const key of Object.keys(mockSearchDirs)) delete mockSearchDirs[key];
@@ -192,5 +222,22 @@ describe("LocalCatalog", () => {
         options: { file: "/missing/pkg" },
       },
     ]);
+  });
+
+  test("awaits looking-for-packages job completion before starting initializing-packages", async () => {
+    mockExistingPackageJs.add("/search1/pkg-a/package.js");
+    mockSearchDirs["/search1"] = ["pkg-a/"];
+    mockPackageDefs["/search1/pkg-a"] = { name: "pkg-a", version: "1.0.0" };
+
+    const catalog = new LocalCatalog();
+    await catalog.initialize({
+      explicitlyAddedLocalPackageDirs: [],
+      localPackageSearchDirs: ["/search1"],
+    });
+
+    const exitLooking = mockJobOrder.indexOf("exit:looking for packages");
+    const enterInitializing = mockJobOrder.indexOf("enter:initializing packages");
+    expect(exitLooking).toBeGreaterThan(-1);
+    expect(enterInitializing).toBeGreaterThan(exitLooking);
   });
 });
