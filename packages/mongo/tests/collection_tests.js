@@ -53,6 +53,26 @@ Tinytest.add('collection - call new Mongo.Collection with defineMutationMethods=
   }
 );
 
+Tinytest.addAsync('collection - allow and deny with defineMutationMethods=false',
+  async function (test) {
+    var handlerPropName = Meteor.isClient ? '_methodHandlers' : 'method_handlers';
+    var collectionName = 'nomethodsrules' + test.id;
+    var collection = new Mongo.Collection(collectionName, {defineMutationMethods: false});
+
+    collection.deny({insert: () => true, update: () => false, transform: null});
+    collection.allow({insert: () => true, update: () => true, fetch: ['_id']});
+
+    test.equal(collection._connection[handlerPropName]['/' + collectionName + '/insert'], undefined);
+    test.equal(collection._validators.insert.deny.length, 1);
+    test.equal(collection._validators.insert.allow.length, 1);
+    if (Meteor.isServer) {
+      // The deny rule rejects every insert, but rules only guard client methods: the server writes directly.
+      const id = await collection.insertAsync({ a: 1 });
+      test.equal(await collection.find(id).countAsync(), 1);
+    }
+  }
+);
+
 Tinytest.add('collection - call find with sort function',
   function (test) {
     var initialize = function (collection) {
