@@ -32,8 +32,12 @@ export class MessageProcessors {
       self._heartbeat.start();
     }
 
-    // If this is a reconnect, we'll have to reset all stores.
-    if (self._lastSessionId) self._resetStores = true;
+    // A reset a new session asked for and that has not run yet: the stores
+    // still hold the data it replaces.
+    const resetPending = self._resetStores;
+    // If this is a reconnect, we'll have to reset all stores. So do stores
+    // filled before the first connection (_resetStoresOnConnect).
+    if (self._lastSessionId || self._resetStoresOnConnect) self._resetStores = true;
 
     let reconnectedToPreviousSession;
     if (typeof msg.session === 'string') {
@@ -43,8 +47,9 @@ export class MessageProcessors {
 
     if (reconnectedToPreviousSession) {
       // Successful reconnection -- pick up where we left off.
-      // Don't reset stores since we're continuing the same session.
-      self._resetStores = false;
+      // Don't reset stores since we're continuing the same session, unless
+      // that session still owes its own reset.
+      self._resetStores = resetPending;
       return;
     }
 
@@ -74,6 +79,7 @@ export class MessageProcessors {
         self._subsBeingRevived[id] = true;
       }
     });
+    self._resetStoresOnConnect = false;
 
     // Arrange for "half-finished" methods to have their callbacks run, and
     // track methods that were sent on this connection so that we don't
@@ -83,7 +89,7 @@ export class MessageProcessors {
     // reconnect don't matter, and any "wait" methods sent on the new connection
     // that we drop here will be restored by the loop below.
     self._methodsBlockingQuiescence = Object.create(null);
-    if (self._resetStores) {
+    if (self._resetStores || !isEmpty(self._subsBeingRevived)) {
       const invokers = self._methodInvokers;
       Object.keys(invokers).forEach(id => {
         const invoker = invokers[id];
@@ -110,6 +116,7 @@ export class MessageProcessors {
       });
     }
 
+    self._drainingBufferedMessages = false;
     self._messagesBufferedUntilQuiescence = [];
 
     // If we're not waiting on any methods or subs, we can reset the stores and
@@ -123,6 +130,37 @@ export class MessageProcessors {
         self._resetStores = false;
       }
       self._runAfterUpdateCallbacks();
+    }
+  }
+
+  /**
+   * @summary Apply the data messages buffered until quiescence, in order
+   */
+  async _processBufferedMessages() {
+    const self = this._connection;
+    if (self._drainingBufferedMessages) return;
+    self._drainingBufferedMessages = true;
+    const session = self._lastSessionId;
+    try {
+      while (
+        self._messagesBufferedUntilQuiescence.length > 0 &&
+        self._lastSessionId === session &&
+        isEmpty(self._subsBeingRevived) &&
+        isEmpty(self._methodsBlockingQuiescence)
+      ) {
+        const bufferedMessages = self._messagesBufferedUntilQuiescence;
+        self._messagesBufferedUntilQuiescence = [];
+        for (const bufferedMessage of bufferedMessages) {
+          await this._processOneDataMessage(
+            bufferedMessage,
+            self._bufferedWrites
+          );
+        }
+      }
+    } finally {
+      if (self._lastSessionId === session) {
+        self._drainingBufferedMessages = false;
+      }
     }
   }
 
@@ -157,16 +195,12 @@ export class MessageProcessors {
       }
 
       // No methods or subs are blocking quiescence!
-      // We'll now process and all of our buffered messages, reset all stores,
+      // We'll now process all of our buffered messages, reset all stores,
       // and apply them all at once.
-      const bufferedMessages = self._messagesBufferedUntilQuiescence;
-      for (const bufferedMessage of Object.values(bufferedMessages)) {
-        await this._processOneDataMessage(
-          bufferedMessage,
-          self._bufferedWrites
-        );
+      await this._processBufferedMessages();
+      if (self._waitingForQuiescence()) {
+        return;
       }
-      self._messagesBufferedUntilQuiescence = [];
     } else {
       await this._processOneDataMessage(msg, self._bufferedWrites);
     }
