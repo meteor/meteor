@@ -1761,37 +1761,29 @@ if (Meteor.isServer) (() => {
         /Something went wrong. Please check your credentials./);
     });
 
-  Tinytest.addAsync('forgotPassword - different error messages returned depending' +
-    ' on whether ambiguousErrorMessages flag is passed in Account.config',
+  Tinytest.addAsync(
+    'forgotPassword - unknown emails succeed unless ambiguous errors are disabled',
     async test => {
-      const username = Random.id();
-      const email = `${ Random.id() }-intercept@example.com`;
-      const randomEmail = `${ Random.id() }-Ada_intercept@some.com`;
-      const wrongOptions = { email: randomEmail }
-      const password = 'password';
-      const options = Accounts._options
+      const options = Accounts._options;
+      const request = { email: `${Random.id()}@example.invalid` };
+      try {
+        Accounts._options = { ...options };
+        delete Accounts._options.ambiguousErrorMessages;
+        test.isUndefined(await Meteor.callAsync('forgotPassword', request));
 
-      await Accounts.createUser(
-        {
-          username: username,
-          email: email,
-          password: hashPasswordWithSha(password)
-        },
-      );
+        Accounts._options.ambiguousErrorMessages = true;
+        test.isUndefined(await Meteor.callAsync('forgotPassword', request));
 
-      Accounts._options.ambiguousErrorMessages = true;
-      await test.doesNotThrowsAsync(
-        async () => await Meteor.callAsync("forgotPassword", wrongOptions)
-      );
-
-      Accounts._options.ambiguousErrorMessages = false;
-      await test.throwsAsync(
-        async () => await Meteor.callAsync('forgotPassword', wrongOptions),
-        /User not found/
-      );
-      // return accounts as it were
-      Accounts._options = options
-    });
+        Accounts._options.ambiguousErrorMessages = false;
+        await test.throwsAsync(
+          () => Meteor.callAsync('forgotPassword', request),
+          /User not found/
+        );
+      } finally {
+        Accounts._options = options;
+      }
+    }
+  );
 
   Tinytest.addAsync(
     'passwords - reset tokens with reasons get cleaned up',
