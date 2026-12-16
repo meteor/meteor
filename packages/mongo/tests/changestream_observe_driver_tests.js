@@ -3974,6 +3974,49 @@ Tinytest.addAsync(
 );
 
 Tinytest.addAsync(
+  'changestream - observers reflect reused IDs immediately reseeded after dropCollectionAsync',
+  async function (test) {
+    const c = makeCollection();
+    await c.insertAsync({ _id: 'a', active: true, old: true });
+    await c.insertAsync({ _id: 'b', active: false });
+    await c.insertAsync({ _id: 'c', active: true });
+
+    const all = {};
+    const active = {};
+    const observe = (selector, docs) => c.find(selector).observeAsync({
+      added(doc) { docs[doc._id] = doc; },
+      changed(doc) { docs[doc._id] = doc; },
+      removed(doc) { delete docs[doc._id]; },
+    });
+
+    const allHandle = await observe({}, all);
+    let activeHandle;
+    try {
+      activeHandle = await observe({ active: true }, active);
+      test.isTrue(isChangeStreamDriver(allHandle));
+      test.isTrue(isChangeStreamDriver(activeHandle));
+      test.equal(Object.keys(all).sort(), ['a', 'b', 'c']);
+      test.equal(Object.keys(active).sort(), ['a', 'c']);
+
+      const a = { _id: 'a', active: false };
+      const b = { _id: 'b', active: true };
+      const d = { _id: 'd', active: true };
+      // Reseed without waiting for either observer to see an empty collection.
+      await c.dropCollectionAsync();
+      for (const doc of [a, b, d]) await c.insertAsync(doc);
+
+      await waitFor(() => EJSON.equals(all, { a, b, d }) && EJSON.equals(active, { b, d }), 5000);
+      test.equal(all, { a, b, d });
+      test.equal(active, { b, d });
+    } finally {
+      await allHandle.stop();
+      await activeHandle?.stop();
+      await c.dropCollectionAsync();
+    }
+  }
+);
+
+Tinytest.addAsync(
   'changestream - a cursor the server ends (collection dropped) is reported as a close and restarted',
   async function (test) {
     const c = makeCollection();
