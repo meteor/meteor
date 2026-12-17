@@ -111,6 +111,7 @@ export class PackageAPI {
 
     this.buildingIsopackets = !!options.buildingIsopackets;
     this.buildingSelfTestCatalog = !!options.buildingSelfTestCatalog;
+    this.sourceRoot = options.sourceRoot || null;
 
     // source files used.
     // It's a multi-level map structured as:
@@ -863,15 +864,32 @@ export class PackageAPI {
         return;
       }
 
-      let promise = catalog.official.getReleaseVersion(relInf[0], relInf[1])
-        .then(releaseRecord => {
-          if (!releaseRecord) {
-            buildmessage.error("Unknown release "+ release,
-                               { tags: { refreshCouldHelp: true } });
-          } else {
-            self.releaseRecords.push(releaseRecord);
-          }
-        });
+      const fullReleaseName = `${relInf[0]}@${relInf[1]}`;
+      const { loadReleaseManifestFromNpm } = require('../packaging/npm-release');
+      const npmRelease =
+        loadReleaseManifestFromNpm(self.sourceRoot, fullReleaseName) ||
+        loadReleaseManifestFromNpm(process.cwd(), fullReleaseName);
+      const atmosphereEnabled =
+        typeof catalog.isAtmosphereEnabled === 'function'
+          ? catalog.isAtmosphereEnabled()
+          : true;
+      let promise;
+      if (npmRelease) {
+        promise = Promise.resolve(npmRelease.manifest);
+      } else if (atmosphereEnabled && catalog.official) {
+        promise = catalog.official.getReleaseVersion(relInf[0], relInf[1]);
+      } else {
+        promise = Promise.resolve(null);
+      }
+
+      promise = promise.then(releaseRecord => {
+        if (!releaseRecord) {
+          buildmessage.error("Unknown release "+ release,
+                             { tags: { refreshCouldHelp: true } });
+        } else {
+          self.releaseRecords.push(releaseRecord);
+        }
+      });
 
       this.pendingPromises.push(promise);
     }

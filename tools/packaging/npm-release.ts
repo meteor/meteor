@@ -1,6 +1,7 @@
 import * as fs from "fs";
 import Module from "module";
 import * as path from "path";
+import { isValidNpmPackageName, toOsPath } from "./catalog/catalog-npm";
 import type {
   NpmPackageDescriptor,
   ReleaseManifest,
@@ -96,14 +97,28 @@ export function generateNpmReleaseManifest(
 
 function resolveDepPkgJsonPath(
   depName: string,
-  fromPkgJsonPath: string
+  rawFromPkgJsonPath: string
 ): string | null {
+  if (!isValidNpmPackageName(depName)) {
+    return null;
+  }
+  const fromPkgJsonPath = toOsPath(rawFromPkgJsonPath);
   const depSegments = depName.split("/");
   let dir = path.dirname(fromPkgJsonPath);
   while (true) {
-    const candidate = path.join(dir, "node_modules", ...depSegments, "package.json");
+    const expectedPkgDir = path.join(dir, "node_modules", ...depSegments);
+    const candidate = path.join(expectedPkgDir, "package.json");
     if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-      return candidate;
+      try {
+        const realPkgDir = fs.realpathSync(expectedPkgDir);
+        const realCandidate = fs.realpathSync(candidate);
+        const rel = path.relative(realPkgDir, realCandidate);
+        if (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)) {
+          return candidate;
+        }
+      } catch {
+        // Ignore broken symlinks.
+      }
     }
     const parent = path.dirname(dir);
     if (parent === dir) {
@@ -148,7 +163,7 @@ export function loadReleaseManifestFromNpm(
     return null;
   }
 
-  const resolvedProjectDir = path.resolve(projectDir);
+  const resolvedProjectDir = path.resolve(toOsPath(projectDir));
   const rootPkgJsonPath = path.join(resolvedProjectDir, "package.json");
   if (!fs.existsSync(rootPkgJsonPath)) {
     return null;
@@ -256,7 +271,7 @@ export function isAutoActivateNpmPackagesEnabled(
   if (!projectDir) {
     return false;
   }
-  const rootPkgJsonPath = path.join(path.resolve(projectDir), "package.json");
+  const rootPkgJsonPath = path.join(path.resolve(toOsPath(projectDir)), "package.json");
   if (!fs.existsSync(rootPkgJsonPath)) {
     return false;
   }
@@ -296,7 +311,7 @@ export function getAutoActivatedNpmPackages(
     return [];
   }
 
-  const rootPkgJsonPath = path.join(path.resolve(projectDir), "package.json");
+  const rootPkgJsonPath = path.join(path.resolve(toOsPath(projectDir)), "package.json");
   if (!fs.existsSync(rootPkgJsonPath)) {
     return [];
   }

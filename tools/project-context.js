@@ -937,15 +937,15 @@ Object.assign(ProjectContext.prototype, {
     return depsAndConstraints;
   },
 
-  _addAppConstraints: function (depsAndConstraints) {
+  getEffectiveAppConstraints: function () {
+    const constraints = [];
+    const seenDeps = new Set();
+
     this.projectConstraintsFile.eachConstraint(function (constraint) {
-      // Add a dependency ("this package must be used") and a constraint
-      // ("... at this version (maybe 'any reasonable')").
-      depsAndConstraints.deps.push(constraint.package);
-      depsAndConstraints.constraints.push(constraint);
+      seenDeps.add(constraint.package);
+      constraints.push(constraint);
     });
 
-    const seenDeps = new Set(depsAndConstraints.deps);
     const autoActivated = getAutoActivatedNpmPackages(
       this._npmCatalogProjectDir || this.projectDir,
       this.npmCatalog
@@ -955,10 +955,18 @@ Object.assign(ProjectContext.prototype, {
         continue;
       }
       seenDeps.add(packageName);
-      depsAndConstraints.deps.push(packageName);
-      depsAndConstraints.constraints.push(
-        utils.parsePackageConstraint(packageName)
-      );
+      constraints.push(utils.parsePackageConstraint(packageName));
+    }
+
+    return constraints;
+  },
+
+  _addAppConstraints: function (depsAndConstraints) {
+    for (const constraint of this.getEffectiveAppConstraints()) {
+      // Add a dependency ("this package must be used") and a constraint
+      // ("... at this version (maybe 'any reasonable')").
+      depsAndConstraints.deps.push(constraint.package);
+      depsAndConstraints.constraints.push(constraint);
     }
   },
 
@@ -1828,10 +1836,17 @@ Object.assign(exports.ReleaseFile.prototype, {
     const meteorToolIndex = devBundleParts.lastIndexOf("meteor-tool");
 
     if (meteorToolIndex >= 0) {
-      const releaseVersion = await this.catalog.getReleaseVersion(
-        this.releaseTrack,
-        this.releaseVersion
-      );
+      let releaseVersion = null;
+      const appDir = files.pathDirname(files.pathDirname(this.filename));
+      const npmRelease = loadReleaseManifestFromNpm(appDir, this.fullReleaseName);
+      if (npmRelease) {
+        releaseVersion = npmRelease.manifest;
+      } else if (catalog.isAtmosphereEnabled()) {
+        releaseVersion = await this.catalog.getReleaseVersion(
+          this.releaseTrack,
+          this.releaseVersion
+        );
+      }
 
       if (releaseVersion) {
         const meteorToolVersion = releaseVersion.tool.split("@").pop();

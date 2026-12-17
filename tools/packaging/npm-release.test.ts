@@ -343,4 +343,39 @@ describe("npm release manifests and core mapping", () => {
       ws.cleanup();
     }
   });
+
+  test("ignores dependency names containing traversal segments during release lookup", () => {
+    const ws = createTempWorkspace();
+    try {
+      const appDir = path.join(ws.rootDir, "app");
+      const escapedDir = path.join(ws.rootDir, "evil");
+      fs.mkdirSync(appDir, { recursive: true });
+      fs.mkdirSync(escapedDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(escapedDir, "package.json"),
+        JSON.stringify({
+          name: "@meteorjs/release",
+          version: "9.9.9",
+          meteorRelease: {
+            track: "METEOR",
+            version: "9.9.9",
+            tool: "meteor-tool@9.9.9",
+            packages: {},
+          },
+        })
+      );
+      fs.writeFileSync(
+        path.join(appDir, "package.json"),
+        JSON.stringify({
+          name: "traversal-app",
+          version: "1.0.0",
+          dependencies: { "../../evil": "1.0.0" },
+        })
+      );
+
+      expect(loadReleaseManifestFromNpm(appDir, "METEOR@9.9.9")).toBeNull();
+    } finally {
+      ws.cleanup();
+    }
+  });
 });

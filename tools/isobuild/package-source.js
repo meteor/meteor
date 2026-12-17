@@ -700,6 +700,7 @@ Object.assign(PackageSource.prototype, {
     var api = new PackageAPI({
       buildingIsopackets: !! initFromPackageDirOptions.buildingIsopackets,
       buildingSelfTestCatalog: !! initFromPackageDirOptions.buildingSelfTestCatalog,
+      sourceRoot: self.sourceRoot,
     });
 
     if (Package._fileAndDepLoader) {
@@ -835,12 +836,48 @@ Object.assign(PackageSource.prototype, {
     // ancestor of the latter, so that a build plugin does NOT see the
     // package's node_modules.  XXX maybe there should be separate NPM
     // dirs for use vs test?
-    const packageNodeModulesDir =
+    let packageNodeModulesDir =
       files.pathResolve(files.pathJoin(self.sourceRoot, 'node_modules'));
     const usePackageNodeModules = Boolean(
       options.usePackageNodeModules ||
         (hasNpmMeteorManifest && files.exists(packageNodeModulesDir))
     );
+
+    if (usePackageNodeModules && !files.exists(packageNodeModulesDir)) {
+      // Support hoisted npm/Yarn root node_modules and pnpm sibling node_modules
+      // when deps were not nested inside <sourceRoot>/node_modules.
+      const declaredDepNames = Object.keys({
+        ...Npm._dependencies,
+        ...Npm._devDependencies,
+      });
+      let fallbackAncestorNodeModules = null;
+      let dir = files.pathDirname(files.pathResolve(self.sourceRoot));
+      while (dir) {
+        const candidate = files.pathJoin(dir, 'node_modules');
+        if (files.exists(candidate)) {
+          if (!fallbackAncestorNodeModules) {
+            fallbackAncestorNodeModules = candidate;
+          }
+          if (
+            declaredDepNames.length > 0 &&
+            declaredDepNames.some((dep) =>
+              files.exists(files.pathJoin(candidate, ...dep.split('/')))
+            )
+          ) {
+            packageNodeModulesDir = candidate;
+            break;
+          }
+        }
+        const parent = files.pathDirname(dir);
+        if (!parent || parent === dir) {
+          break;
+        }
+        dir = parent;
+      }
+      if (!files.exists(packageNodeModulesDir) && fallbackAncestorNodeModules) {
+        packageNodeModulesDir = fallbackAncestorNodeModules;
+      }
+    }
 
     if (usePackageNodeModules) {
       self.usePackageNodeModules = true;
@@ -1110,7 +1147,17 @@ Object.assign(PackageSource.prototype, {
     // Determine used packages. Note that these are the same for all arches,
     // because there's no way to specify otherwise in .meteor/packages.
     var uses = [];
-    projectContext.projectConstraintsFile.eachConstraint(function (constraint) {
+    const effectiveConstraints =
+      typeof projectContext.getEffectiveAppConstraints === 'function'
+        ? projectContext.getEffectiveAppConstraints()
+        : (() => {
+            const list = [];
+            projectContext.projectConstraintsFile.eachConstraint((constraint) => {
+              list.push(constraint);
+            });
+            return list;
+          })();
+    effectiveConstraints.forEach(function (constraint) {
       uses.push({ package: constraint.package,
                   constraint: constraint.constraintString });
     });

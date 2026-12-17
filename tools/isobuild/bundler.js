@@ -227,6 +227,7 @@ class NodeModulesDirectory {
     sourcePath,
     preferredBundlePath,
     local = false,
+    packageManaged = false,
     npmDiscards = null,
   }) {
     // Name of the package this node_modules directory belongs to, or null
@@ -251,6 +252,10 @@ class NodeModulesDirectory {
     // Boolean indicating whether the node_modules directory is locally
     // accessible from other modules in the app or package.
     this.local = !! local;
+
+    // Boolean indicating a package-manager-owned node_modules directory whose
+    // contents must not be mutated and whose prod dependencies come from package.json.
+    this.packageManaged = !! packageManaged;
 
     // A test package often shares its .sourcePath with the non-test
     // package, so it's important to be able to tell them apart,
@@ -281,6 +286,14 @@ class NodeModulesDirectory {
               kind);
 
     let relPath = files.pathRelative(this.sourceRoot, this.sourcePath);
+    if (
+      this.packageManaged &&
+      (!relPath ||
+        relPath === ".." ||
+        relPath.startsWith(".." + files.pathSep))
+    ) {
+      relPath = "node_modules";
+    }
     rejectBadPath(relPath);
 
     const isApp = ! this.packageName;
@@ -345,6 +358,7 @@ class NodeModulesDirectory {
     return {
       packageName: this.packageName,
       local: this.local,
+      ...(this.packageManaged ? { packageManaged: true } : {}),
     };
   }
 
@@ -439,7 +453,10 @@ class NodeModulesDirectory {
     }
 
     const sourcePath = this.sourcePath;
-    const prodPackageNames = meteorNpm.getProdPackageNames(sourcePath);
+    const prodPackageNames = meteorNpm.getProdPackageNames(
+      sourcePath,
+      this.packageManaged ? this.sourceRoot : undefined
+    );
     if (! prodPackageNames) {
       // Indicates that no directories should be excluded from the set of
       // production packages. Equivalent to returning dir => true.
@@ -2149,9 +2166,9 @@ class JsImage {
 
     _.each(self.jsToLoad, item => {
       _.each(item.nodeModulesDirectories, nmd => {
-        if (nmd.local) {
-          // Consider only non-local node_modules directories for build
-          // plugins.
+        if (nmd.local && ! nmd.packageManaged) {
+          // Consider only non-local or package-managed node_modules
+          // directories for build plugins.
           return;
         }
 
@@ -2249,9 +2266,9 @@ class JsImage {
             }
 
             let found = _.some(item.nodeModulesDirectories, nmd => {
-              // Npm.require doesn't consider local node_modules
+              // Npm.require searches non-local or package-managed node_modules
               // directories.
-              return ! nmd.local && tryLookup(nmd.sourcePath, name);
+              return (! nmd.local || nmd.packageManaged) && tryLookup(nmd.sourcePath, name);
             });
 
             if (! found &&
@@ -2653,7 +2670,7 @@ class JsImage {
             // the original node_modules.
             (buildMode === "production" ||
                 buildMode === "development") &&
-            nmd.local && // Only filter local node_modules directories.
+            (nmd.local || nmd.packageManaged) && // Strip devDependencies cleanly.
             nmd.getProdPackagePredicate();
 
         if (prodPackagePredicate) {

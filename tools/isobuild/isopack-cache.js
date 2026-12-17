@@ -133,6 +133,14 @@ export class IsopackCache {
       for (const packageName of packages) {
         if (self.cacheDir) {
           await files.rm_recursive_deferred(self._isopackDir(packageName));
+          await files.rm_recursive_deferred(
+            files.pathJoin(self.cacheDir, 'npm', colonConverter.convert(packageName))
+          );
+        }
+        if (self._npmCacheDir) {
+          await files.rm_recursive_deferred(
+            files.pathJoin(self._npmCacheDir, colonConverter.convert(packageName))
+          );
         }
         if (self._pluginCacheDirRoot) {
           await files.rm_recursive_deferred(self._pluginCacheDirForPackage(packageName));
@@ -142,6 +150,9 @@ export class IsopackCache {
       // Wipe all packages.
       if (self.cacheDir) {
         await files.rm_recursive_deferred(self.cacheDir);
+      }
+      if (self._npmCacheDir) {
+        await files.rm_recursive_deferred(self._npmCacheDir);
       }
       if (self._pluginCacheDirRoot) {
         await files.rm_recursive_deferred(self._pluginCacheDirRoot);
@@ -597,7 +608,11 @@ export class IsopackCache {
       );
     }
     if (this.cacheDir) {
-      return this._isopackDir(packageName);
+      return files.pathJoin(
+        this.cacheDir,
+        'npm',
+        colonConverter.convert(packageName)
+      );
     }
     return null;
   }
@@ -626,6 +641,11 @@ export class IsopackCache {
     // If there isn't an isopack-buildinfo.json file, then we definitely aren't
     // up to date!
     if (! isopackBuildInfoJson) {
+      return false;
+    }
+
+    // Never reuse an npm-built isopack when loading a local override.
+    if (isopackBuildInfoJson.npmIntegrity) {
       return false;
     }
 
@@ -733,7 +753,10 @@ export class IsopackCache {
 
     await this._packageMap.eachPackage((name, packageInfo) => {
       const isopack = this._isopacks[name];
-      if (packageInfo.kind === 'local') {
+      if (
+        packageInfo.kind === 'local' ||
+        (packageInfo.kind === 'npm' && packageInfo.isWorkspaceSymlink)
+      ) {
         if (!this._shouldLintPackage(packageInfo.packageSource)) {
           return;
         }

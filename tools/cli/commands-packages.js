@@ -2164,11 +2164,19 @@ main.registerCommand({
   var releaseRecordForConstraints = null;
   if (! files.inCheckout() &&
       projectContext.releaseFile.normalReleaseSpecified()) {
-    releaseRecordForConstraints = await catalog.official.getReleaseVersion(
-      projectContext.releaseFile.releaseTrack,
-      projectContext.releaseFile.releaseVersion);
+    const { loadReleaseManifestFromNpm } = require('../packaging/npm-release');
+    const npmRelease = loadReleaseManifestFromNpm(
+      options.appDir,
+      projectContext.releaseFile.fullReleaseName
+    );
+    if (npmRelease) {
+      releaseRecordForConstraints = npmRelease.manifest;
+    } else if (catalog.isAtmosphereEnabled()) {
+      releaseRecordForConstraints = await catalog.official.getReleaseVersion(
+        projectContext.releaseFile.releaseTrack,
+        projectContext.releaseFile.releaseVersion);
+    }
     if (! releaseRecordForConstraints) {
-      console.log(projectContext.releaseFile, releaseRecordForConstraints)
       throw Error("unknown release: " +
                   projectContext.releaseFile.displayReleaseName);
     }

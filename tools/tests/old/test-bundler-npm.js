@@ -355,7 +355,7 @@ var runTest = function () {
 };
 
 
-Fiber(function () {
+Fiber(async function () {
   if (! files.inCheckout()) {
     throw Error("This old test doesn't support non-checkout");
   }
@@ -363,7 +363,7 @@ Fiber(function () {
   meteorNpm._printNpmCalls = true;
 
   try {
-    release.setCurrent(release.load(null));
+    release.setCurrent(await release.load(null));
     isopackets.ensureIsopacketsLoadable();
     runTest();
   } catch (err) {

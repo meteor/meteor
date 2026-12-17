@@ -17,8 +17,10 @@ import type {
 
 const buildmessage =
   require("../../utils/buildmessage.js") as BuildmessageBoundary;
-const PackageSource =
-  require("../../isobuild/package-source.js") as new () => PackageSourceLike;
+
+function getPackageSourceConstructor(): new () => PackageSourceLike {
+  return require("../../isobuild/package-source.js") as new () => PackageSourceLike;
+}
 
 const hasOwn = Object.prototype.hasOwnProperty;
 
@@ -75,6 +77,50 @@ interface RawUnibuildJson {
     weak?: boolean;
     unordered?: boolean;
   }>;
+}
+
+export function isValidNpmPackageName(name: string): boolean {
+  if (typeof name !== "string" || !name || name.length > 214) {
+    return false;
+  }
+  if (name !== name.trim() || /[\x00-\x1f\\]/.test(name)) {
+    return false;
+  }
+  const parts = name.split("/");
+  if (name.startsWith("@")) {
+    if (parts.length !== 2) {
+      return false;
+    }
+    const [scope, pkg] = parts;
+    return (
+      scope.length > 1 &&
+      pkg.length > 0 &&
+      scope !== "@." &&
+      scope !== "@.." &&
+      pkg !== "." &&
+      pkg !== ".." &&
+      !scope.slice(1).startsWith(".")
+    );
+  }
+  if (parts.length !== 1) {
+    return false;
+  }
+  return name !== "." && name !== ".." && !name.startsWith(".");
+}
+
+export function toOsPath(
+  filePath: string,
+  platform: NodeJS.Platform = process.platform
+): string {
+  if (platform === "win32") {
+    const driveMatch = /^\/([a-zA-Z])(\/.*)?$/.exec(filePath);
+    if (driveMatch) {
+      const rest = (driveMatch[2] || "\\").replace(/\//g, "\\");
+      return `${driveMatch[1]}:${rest}`;
+    }
+    return filePath.replace(/\//g, "\\");
+  }
+  return filePath;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -153,17 +199,77 @@ export function detectWorkspaceSymlink(
   return !realSegments.includes("node_modules");
 }
 
+function hashDirectoryContents(
+  hash: crypto.Hash,
+  rootDir: string,
+  skipDirNames: Set<string> = new Set()
+): void {
+  let realRoot: string;
+  try {
+    realRoot = fs.realpathSync(rootDir);
+  } catch {
+    return;
+  }
+  const visitedDirs = new Set<string>([realRoot]);
+
+  function walk(dir: string): void {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs
+        .readdirSync(dir, { withFileTypes: true })
+        .sort((a, b) => a.name.localeCompare(b.name));
+    } catch {
+      return;
+    }
+
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name);
+      let realEntry: string;
+      let stat: fs.Stats;
+      try {
+        realEntry = fs.realpathSync(fullPath);
+        if (!isPathInsideOrEqual(realRoot, realEntry)) {
+          continue;
+        }
+        stat = fs.statSync(realEntry);
+      } catch {
+        continue;
+      }
+
+      if (stat.isDirectory()) {
+        if (skipDirNames.has(entry.name) || visitedDirs.has(realEntry)) {
+          continue;
+        }
+        visitedDirs.add(realEntry);
+        walk(fullPath);
+        continue;
+      }
+
+      if (stat.isFile()) {
+        const relPosix = path.relative(rootDir, fullPath).split(path.sep).join("/");
+        hash.update("\0");
+        hash.update(relPosix);
+        hash.update("\0");
+        hash.update(fs.readFileSync(realEntry));
+      }
+    }
+  }
+
+  walk(rootDir);
+}
+
 /**
  * Validate and normalize the `"meteor"` manifest in an npm package's package.json.
  */
 export function parseNpmMeteorManifest(
   pkgJson: unknown,
-  packageDir: string,
+  rawPackageDir: string,
   options: {
     rawPkgJson?: string;
     isWorkspaceSymlink?: boolean;
   } = {}
 ): ParseNpmMeteorManifestResult {
+  const packageDir = toOsPath(rawPackageDir);
   if (!isPlainObject(pkgJson)) {
     return { ok: false, skip: true };
   }
@@ -282,8 +388,11 @@ export function parseNpmMeteorManifest(
       };
     }
     packageJsPath = contained.resolvedPath;
-    hash.update("\0");
-    hash.update(fs.readFileSync(packageJsPath));
+    hashDirectoryContents(
+      hash,
+      packageDir,
+      new Set(["node_modules", ".git", ".npm"])
+    );
   } else {
     const isopackDirField =
       raw.meteor.isopackDir === undefined ? "./isopack" : raw.meteor.isopackDir;
@@ -302,7 +411,15 @@ export function parseNpmMeteorManifest(
     if (!contained.ok) {
       return { ok: false, skip: false, error: contained.error };
     }
-    const isopackJsonPath = path.join(contained.resolvedPath, "isopack.json");
+    const containedIsopackJson = resolveContainedPath(
+      contained.resolvedPath,
+      "isopack.json",
+      "meteor.isopackDir/isopack.json"
+    );
+    if (!containedIsopackJson.ok) {
+      return { ok: false, skip: false, error: containedIsopackJson.error };
+    }
+    const isopackJsonPath = containedIsopackJson.resolvedPath;
     if (
       !fs.existsSync(isopackJsonPath) ||
       !fs.statSync(isopackJsonPath).isFile()
@@ -314,8 +431,7 @@ export function parseNpmMeteorManifest(
       };
     }
     isopackDirPath = contained.resolvedPath;
-    hash.update("\0");
-    hash.update(fs.readFileSync(isopackJsonPath));
+    hashDirectoryContents(hash, contained.resolvedPath);
   }
 
   return {
@@ -353,25 +469,45 @@ function collectDependencyNames(
   return Array.from(names);
 }
 
+function isContainedFileInDir(expectedDir: string, candidateFile: string): boolean {
+  try {
+    if (!fs.existsSync(candidateFile) || !fs.statSync(candidateFile).isFile()) {
+      return false;
+    }
+    const realDir = fs.realpathSync(expectedDir);
+    const realFile = fs.realpathSync(candidateFile);
+    return isPathInsideOrEqual(realDir, realFile);
+  } catch {
+    return false;
+  }
+}
+
 function resolveDependencyPackageJson(
   depName: string,
-  fromPackageJsonPath: string,
-  projectDir: string | null
+  rawFromPackageJsonPath: string,
+  rawProjectDir: string | null
 ): string | null {
+  if (!isValidNpmPackageName(depName)) {
+    return null;
+  }
+
+  const fromPackageJsonPath = toOsPath(rawFromPackageJsonPath);
+  const projectDir = rawProjectDir ? path.resolve(toOsPath(rawProjectDir)) : null;
+
   // Check node_modules hierarchy first so symlinks at the install path are preserved
   // (Module.createRequire.resolve follows symlinks to realpath).
   const depSegments = depName.split("/");
-  const searchStarts = [path.dirname(fromPackageJsonPath)];
-  if (projectDir && !searchStarts.includes(projectDir)) {
-    searchStarts.push(projectDir);
-  }
-
-  for (const startDir of searchStarts) {
+  const fromDir = path.resolve(path.dirname(fromPackageJsonPath));
+  const searchWalk = (startDir: string, stopOutsideDir: string | null): string | null => {
     let dir = startDir;
     while (true) {
-      const candidate = path.join(dir, "node_modules", ...depSegments, "package.json");
-      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+      const expectedPkgDir = path.join(dir, "node_modules", ...depSegments);
+      const candidate = path.join(expectedPkgDir, "package.json");
+      if (isContainedFileInDir(expectedPkgDir, candidate)) {
         return candidate;
+      }
+      if (stopOutsideDir && dir === stopOutsideDir) {
+        break;
       }
       const parent = path.dirname(dir);
       if (parent === dir) {
@@ -379,31 +515,87 @@ function resolveDependencyPackageJson(
       }
       dir = parent;
     }
+    return null;
+  };
+
+  if (projectDir && isPathInsideOrEqual(projectDir, fromDir)) {
+    const found = searchWalk(fromDir, null);
+    if (found) return found;
+  } else {
+    // External workspace symlink: check only its own node_modules before
+    // falling back to projectDir so unrelated parent directories cannot shadow it.
+    const ownPkgDir = path.join(fromDir, "node_modules", ...depSegments);
+    const ownCandidate = path.join(ownPkgDir, "package.json");
+    if (isContainedFileInDir(ownPkgDir, ownCandidate)) {
+      return ownCandidate;
+    }
+    if (projectDir) {
+      const found = searchWalk(projectDir, null);
+      if (found) return found;
+    }
   }
 
   try {
     const scopedRequire = Module.createRequire(fromPackageJsonPath);
-    return scopedRequire.resolve(`${depName}/package.json`);
+    const resolved = scopedRequire.resolve(`${depName}/package.json`);
+    const resolvedDir = path.dirname(resolved);
+    if (isContainedFileInDir(resolvedDir, resolved)) {
+      return resolved;
+    }
   } catch {
     return null;
   }
+  return null;
 }
+
+type ExtractIsopackMetadataResult =
+  | {
+      ok: true;
+      metadata: {
+        summary: string | null;
+        isTest: boolean;
+        debugOnly: boolean;
+        prodOnly: boolean;
+        testOnly: boolean;
+        devOnly: boolean;
+        containsPlugins: boolean;
+        dependencies: Record<string, PackageDependencyConstraint>;
+      };
+    }
+  | { ok: false; error: string };
 
 function extractIsopackVersionMetadata(
   isopackDirPath: string
-): {
-  summary: string | null;
-  isTest: boolean;
-  debugOnly: boolean;
-  prodOnly: boolean;
-  testOnly: boolean;
-  devOnly: boolean;
-  containsPlugins: boolean;
-  dependencies: Record<string, PackageDependencyConstraint>;
-} {
-  const rawMain = JSON.parse(
-    fs.readFileSync(path.join(isopackDirPath, "isopack.json"), "utf8")
-  ) as Record<string, unknown>;
+): ExtractIsopackMetadataResult {
+  const isopackJsonCheck = resolveContainedPath(
+    isopackDirPath,
+    "isopack.json",
+    "isopack.json"
+  );
+  if (!isopackJsonCheck.ok) {
+    return { ok: false, error: isopackJsonCheck.error };
+  }
+
+  let rawMain: Record<string, unknown>;
+  try {
+    rawMain = JSON.parse(
+      fs.readFileSync(isopackJsonCheck.resolvedPath, "utf8")
+    ) as Record<string, unknown>;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      error: `Failed to parse ${isopackJsonCheck.resolvedPath}: ${message}`,
+    };
+  }
+
+  if (!isPlainObject(rawMain)) {
+    return {
+      ok: false,
+      error: `Invalid isopack.json in "${isopackDirPath}": expected a JSON object.`,
+    };
+  }
+
   const mainJson = (
     isPlainObject(rawMain["isopack-2"])
       ? rawMain["isopack-2"]
@@ -417,47 +609,96 @@ function extractIsopackVersionMetadata(
 
   for (const build of builds) {
     if (!build || typeof build.path !== "string" || typeof build.arch !== "string") {
-      continue;
+      return {
+        ok: false,
+        error: `Malformed build entry in ${isopackJsonCheck.resolvedPath}.`,
+      };
     }
-    const buildJsonPath = path.resolve(isopackDirPath, build.path);
-    if (
-      !isPathInsideOrEqual(isopackDirPath, buildJsonPath) ||
-      !fs.existsSync(buildJsonPath)
-    ) {
-      continue;
+    const buildCheck = resolveContainedPath(
+      isopackDirPath,
+      build.path,
+      "build.path"
+    );
+    if (!buildCheck.ok) {
+      return { ok: false, error: buildCheck.error };
     }
-    const unibuild = JSON.parse(
-      fs.readFileSync(buildJsonPath, "utf8")
-    ) as RawUnibuildJson;
-    const entries = [
-      ...(Array.isArray(unibuild.uses) ? unibuild.uses : []),
-      ...(Array.isArray(unibuild.implies) ? unibuild.implies : []),
+    if (!fs.existsSync(buildCheck.resolvedPath)) {
+      return {
+        ok: false,
+        error: `Missing isopack build file "${build.path}" in "${isopackDirPath}".`,
+      };
+    }
+
+    let unibuild: RawUnibuildJson;
+    try {
+      unibuild = JSON.parse(
+        fs.readFileSync(buildCheck.resolvedPath, "utf8")
+      ) as RawUnibuildJson;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return {
+        ok: false,
+        error: `Failed to parse ${buildCheck.resolvedPath}: ${message}`,
+      };
+    }
+
+    const groupedEntries: Array<{
+      list: Array<{
+        package?: string;
+        constraint?: string | null;
+        weak?: boolean;
+        unordered?: boolean;
+      }>;
+      implied: boolean;
+    }> = [
+      { list: Array.isArray(unibuild.uses) ? unibuild.uses : [], implied: false },
+      { list: Array.isArray(unibuild.implies) ? unibuild.implies : [], implied: true },
     ];
-    for (const entry of entries) {
-      if (!entry || typeof entry.package !== "string") continue;
-      if (!hasOwn.call(dependencies, entry.package)) {
-        dependencies[entry.package] = {
-          constraint: entry.constraint ?? null,
-          references: [],
-        };
+
+    for (const { list, implied } of groupedEntries) {
+      for (const entry of list) {
+        if (!entry || typeof entry.package !== "string") continue;
+        const incomingConstraint = entry.constraint ?? null;
+        if (!hasOwn.call(dependencies, entry.package)) {
+          dependencies[entry.package] = {
+            constraint: incomingConstraint,
+            references: [],
+          };
+        } else if (incomingConstraint !== null) {
+          const existingConstraint = dependencies[entry.package].constraint;
+          if (existingConstraint === null) {
+            dependencies[entry.package].constraint = incomingConstraint;
+          } else if (existingConstraint !== incomingConstraint) {
+            return {
+              ok: false,
+              error:
+                `Conflicting constraints for dependency "${entry.package}" in "${isopackDirPath}": ` +
+                `${existingConstraint} vs ${incomingConstraint}.`,
+            };
+          }
+        }
+        dependencies[entry.package].references.push({
+          arch: build.arch,
+          ...(implied ? { implied: true } : {}),
+          ...(entry.weak ? { weak: true } : {}),
+          ...(entry.unordered ? { unordered: true } : {}),
+        });
       }
-      dependencies[entry.package].references.push({
-        arch: build.arch,
-        ...(entry.weak ? { weak: true } : {}),
-        ...(entry.unordered ? { unordered: true } : {}),
-      });
     }
   }
 
   return {
-    summary: typeof mainJson.summary === "string" ? mainJson.summary : null,
-    isTest: Boolean(mainJson.isTest),
-    debugOnly: Boolean(mainJson.debugOnly),
-    prodOnly: Boolean(mainJson.prodOnly),
-    testOnly: Boolean(mainJson.testOnly),
-    devOnly: Boolean(mainJson.devOnly),
-    containsPlugins: Array.isArray(mainJson.plugins) && mainJson.plugins.length > 0,
-    dependencies,
+    ok: true,
+    metadata: {
+      summary: typeof mainJson.summary === "string" ? mainJson.summary : null,
+      isTest: Boolean(mainJson.isTest),
+      debugOnly: Boolean(mainJson.debugOnly),
+      prodOnly: Boolean(mainJson.prodOnly),
+      testOnly: Boolean(mainJson.testOnly),
+      devOnly: Boolean(mainJson.devOnly),
+      containsPlugins: Array.isArray(mainJson.plugins) && mainJson.plugins.length > 0,
+      dependencies,
+    },
   };
 }
 
@@ -483,7 +724,9 @@ export class NpmCatalog implements Catalog {
     this._conflicts = [];
     this._errors = [];
     this._nextId = 1;
-    this.projectDir = options.projectDir ? path.resolve(options.projectDir) : null;
+    this.projectDir = options.projectDir
+      ? path.resolve(toOsPath(options.projectDir))
+      : null;
 
     if (!this.projectDir) {
       this.initialized = true;
@@ -530,7 +773,17 @@ export class NpmCatalog implements Catalog {
           continue;
         }
 
-        const realPkgJsonPath = fs.realpathSync(resolvedPkgJsonPath);
+        let realPkgJsonPath: string;
+        try {
+          realPkgJsonPath = fs.realpathSync(resolvedPkgJsonPath);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          this._recordError(
+            `Failed to resolve ${resolvedPkgJsonPath}: ${message}`,
+            { file: resolvedPkgJsonPath }
+          );
+          continue;
+        }
         if (visitedRealPkgJsons.has(realPkgJsonPath)) {
           continue;
         }
@@ -645,7 +898,12 @@ export class NpmCatalog implements Catalog {
     }
 
     if (descriptor.format === "isopack" && descriptor.isopackDirPath) {
-      const meta = extractIsopackVersionMetadata(descriptor.isopackDirPath);
+      const metaResult = extractIsopackVersionMetadata(descriptor.isopackDirPath);
+      if (!metaResult.ok) {
+        this._recordError(metaResult.error, { file: descriptor.isopackDirPath });
+        return;
+      }
+      const meta = metaResult.metadata;
       this.packages[descriptor.packageName] = {
         descriptor,
         packageSource: null,
@@ -688,7 +946,8 @@ export class NpmCatalog implements Catalog {
     options: NpmCatalogInitializeOptions,
     definiteName?: string
   ): Promise<void> {
-    const packageSource = new PackageSource();
+    const PackageSourceCtor = getPackageSourceConstructor();
+    const packageSource = new PackageSourceCtor();
     await packageSource.initFromPackageDir(descriptor.sourceRoot, {
       name: definiteName || descriptor.packageName,
       buildingIsopackets: Boolean(options.buildingIsopackets),
@@ -719,6 +978,13 @@ export class NpmCatalog implements Catalog {
       packageSource.version && packageSource.version !== "0.0.0"
         ? packageSource.version
         : descriptor.version;
+
+    if (
+      (!packageSource.version || packageSource.version === "0.0.0") &&
+      resolvedVersion !== "0.0.0"
+    ) {
+      packageSource.version = resolvedVersion;
+    }
 
     const entryDescriptor: NpmPackageDescriptor =
       name === descriptor.packageName && resolvedVersion === descriptor.version

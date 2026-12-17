@@ -2,7 +2,12 @@ import { execFile } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
 import { promisify } from "util";
-import { parseNpmMeteorManifest } from "./catalog/catalog-npm";
+import {
+  detectWorkspaceSymlink,
+  isValidNpmPackageName,
+  parseNpmMeteorManifest,
+  toOsPath,
+} from "./catalog/catalog-npm";
 import * as packageVersionParser from "./package-version-parser";
 import type {
   NpmMeteorPackageFormat,
@@ -170,10 +175,66 @@ export function inferNpmPackageNameFromSpec(spec: string): string | null {
   return atVersionIdx === -1 ? clean : clean.slice(0, atVersionIdx);
 }
 
+function findBundledNpmCliJs(): string | null {
+  const candidates = [
+    path.resolve(
+      path.dirname(process.execPath),
+      "..",
+      "lib",
+      "node_modules",
+      "npm",
+      "bin",
+      "npm-cli.js"
+    ),
+    path.resolve(
+      path.dirname(process.execPath),
+      "node_modules",
+      "npm",
+      "bin",
+      "npm-cli.js"
+    ),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
 async function defaultRunNpm(
   args: string[],
   options: RunNpmOptions
 ): Promise<void> {
+  const npmCliJs = findBundledNpmCliJs();
+  if (npmCliJs) {
+    await execFileAsync(process.execPath, [npmCliJs, ...args], {
+      cwd: options.cwd,
+      env: options.env,
+      timeout: options.timeoutMs,
+      encoding: "utf8",
+    });
+    return;
+  }
+
+  if (process.platform === "win32") {
+    const quotedArgs = ["npm", ...args].map((arg) =>
+      `"${String(arg).replace(/"/g, '\\"')}"`
+    );
+    await execFileAsync(
+      process.env.ComSpec || "cmd.exe",
+      ["/d", "/s", "/c", quotedArgs.join(" ")],
+      {
+        cwd: options.cwd,
+        env: options.env,
+        timeout: options.timeoutMs,
+        encoding: "utf8",
+        windowsVerbatimArguments: true,
+      }
+    );
+    return;
+  }
+
   await execFileAsync("npm", args, {
     cwd: options.cwd,
     env: options.env,
@@ -199,7 +260,8 @@ function readDependencyMap(pkgJson: Record<string, unknown>): Record<string, str
 function findInstalledPackageName(
   spec: string,
   beforeDeps: Record<string, string>,
-  afterDeps: Record<string, string>
+  afterDeps: Record<string, string>,
+  resolvedAppDir?: string
 ): string | null {
   const inferred = inferNpmPackageNameFromSpec(spec);
   if (inferred && hasOwn.call(afterDeps, inferred)) {
@@ -209,6 +271,47 @@ function findInstalledPackageName(
   for (const [name, version] of Object.entries(afterDeps)) {
     if (!hasOwn.call(beforeDeps, name) || beforeDeps[name] !== version) {
       return name;
+    }
+  }
+
+  const clean = stripNpmSpecifierPrefix(spec).trim();
+  const normalizedFileSpec = clean.startsWith("file:")
+    ? clean
+    : `file:${clean}`;
+  for (const [name, version] of Object.entries(afterDeps)) {
+    if (version === clean || version === normalizedFileSpec) {
+      return name;
+    }
+  }
+
+  if (
+    resolvedAppDir &&
+    clean &&
+    !clean.endsWith(".tgz") &&
+    !clean.endsWith(".tar.gz")
+  ) {
+    const rawTargetDir = clean.startsWith("file:")
+      ? clean.slice("file:".length)
+      : clean;
+    const candidatePkgJson = path.resolve(
+      resolvedAppDir,
+      rawTargetDir,
+      "package.json"
+    );
+    if (fs.existsSync(candidatePkgJson)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(candidatePkgJson, "utf8")) as {
+          name?: unknown;
+        };
+        if (
+          typeof parsed.name === "string" &&
+          hasOwn.call(afterDeps, parsed.name)
+        ) {
+          return parsed.name;
+        }
+      } catch {
+        // Ignore unreadable local target package.json.
+      }
     }
   }
 
@@ -224,11 +327,33 @@ export async function installNpmMeteorPackage(
   npmSpec: string,
   options: InstallNpmMeteorPackageOptions = {}
 ): Promise<InstallNpmMeteorPackageResult> {
-  const resolvedAppDir = path.resolve(appDir);
+  const resolvedAppDir = path.resolve(toOsPath(appDir));
   const appPkgJsonPath = path.join(resolvedAppDir, "package.json");
-  let createdPkgJson = false;
+  const appLockfilePath = path.join(resolvedAppDir, "package-lock.json");
 
-  if (!fs.existsSync(appPkgJsonPath)) {
+  const hadPkgJson = fs.existsSync(appPkgJsonPath);
+  const pkgJsonBackup = hadPkgJson
+    ? fs.readFileSync(appPkgJsonPath, "utf8")
+    : null;
+  const hadLockfile = fs.existsSync(appLockfilePath);
+  const lockfileBackup = hadLockfile
+    ? fs.readFileSync(appLockfilePath, "utf8")
+    : null;
+
+  const restorePackageFiles = (): void => {
+    if (pkgJsonBackup !== null) {
+      fs.writeFileSync(appPkgJsonPath, pkgJsonBackup, "utf8");
+    } else if (fs.existsSync(appPkgJsonPath)) {
+      fs.rmSync(appPkgJsonPath, { force: true });
+    }
+    if (lockfileBackup !== null) {
+      fs.writeFileSync(appLockfilePath, lockfileBackup, "utf8");
+    } else if (fs.existsSync(appLockfilePath)) {
+      fs.rmSync(appLockfilePath, { force: true });
+    }
+  };
+
+  if (!hadPkgJson) {
     fs.writeFileSync(
       appPkgJsonPath,
       `${JSON.stringify(
@@ -242,7 +367,6 @@ export async function installNpmMeteorPackage(
       )}\n`,
       "utf8"
     );
-    createdPkgJson = true;
   }
 
   let beforePkgJson: Record<string, unknown>;
@@ -251,6 +375,7 @@ export async function installNpmMeteorPackage(
       fs.readFileSync(appPkgJsonPath, "utf8")
     ) as Record<string, unknown>;
   } catch (err) {
+    restorePackageFiles();
     const message = err instanceof Error ? err.message : String(err);
     return {
       ok: false,
@@ -276,9 +401,7 @@ export async function installNpmMeteorPackage(
       }
     );
   } catch (err) {
-    if (createdPkgJson && fs.existsSync(appPkgJsonPath)) {
-      fs.rmSync(appPkgJsonPath, { force: true });
-    }
+    restorePackageFiles();
     const message = err instanceof Error ? err.message : String(err);
     return {
       ok: false,
@@ -292,6 +415,7 @@ export async function installNpmMeteorPackage(
       fs.readFileSync(appPkgJsonPath, "utf8")
     ) as Record<string, unknown>;
   } catch (err) {
+    restorePackageFiles();
     const message = err instanceof Error ? err.message : String(err);
     return {
       ok: false,
@@ -303,12 +427,14 @@ export async function installNpmMeteorPackage(
   const installedNpmName = findInstalledPackageName(
     cleanSpec,
     beforeDeps,
-    afterDeps
+    afterDeps,
+    resolvedAppDir
   );
-  if (!installedNpmName) {
+  if (!installedNpmName || !isValidNpmPackageName(installedNpmName)) {
+    restorePackageFiles();
     return {
       ok: false,
-      error: `Installed "${cleanSpec}", but could not determine the npm package name in ${appPkgJsonPath}.`,
+      error: `Installed "${cleanSpec}", but could not determine a valid npm package name in ${appPkgJsonPath}.`,
     };
   }
 
@@ -319,29 +445,43 @@ export async function installNpmMeteorPackage(
   );
   const installedPkgJsonPath = path.join(installedDir, "package.json");
   if (!fs.existsSync(installedPkgJsonPath)) {
+    restorePackageFiles();
     return {
       ok: false,
       error: `Installed "${installedNpmName}", but ${installedPkgJsonPath} is missing.`,
     };
   }
 
-  const realInstalledDir = fs.realpathSync(installedDir);
-  const rawInstalledPkgJson = fs.readFileSync(
-    path.join(realInstalledDir, "package.json"),
-    "utf8"
-  );
-  const parsedInstalledPkgJson = JSON.parse(rawInstalledPkgJson) as unknown;
+  let realInstalledDir: string;
+  let rawInstalledPkgJson: string;
+  let parsedInstalledPkgJson: unknown;
+  try {
+    realInstalledDir = fs.realpathSync(installedDir);
+    rawInstalledPkgJson = fs.readFileSync(
+      path.join(realInstalledDir, "package.json"),
+      "utf8"
+    );
+    parsedInstalledPkgJson = JSON.parse(rawInstalledPkgJson) as unknown;
+  } catch (err) {
+    restorePackageFiles();
+    const message = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      error: `Installed "${installedNpmName}", but failed to read ${installedPkgJsonPath}: ${message}`,
+    };
+  }
 
   const manifestResult = parseNpmMeteorManifest(
     parsedInstalledPkgJson,
     realInstalledDir,
     {
       rawPkgJson: rawInstalledPkgJson,
-      isWorkspaceSymlink: false,
+      isWorkspaceSymlink: detectWorkspaceSymlink(installedDir, realInstalledDir),
     }
   );
 
   if (!manifestResult.ok) {
+    restorePackageFiles();
     if (manifestResult.skip) {
       return {
         ok: false,
@@ -396,6 +536,9 @@ function mergeStringRecord(
   return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
+const NPM_SEMVER_RE =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?$/;
+
 /**
  * Generate a `package.json` payload for publishing an existing Meteor package
  * to npm, migrating `Npm.depends` / `Npm.devDepends` and validating `"meteor"`.
@@ -404,6 +547,7 @@ export function generateNpmManifestFromPackageSource(
   options: GenerateNpmManifestOptions
 ): GenerateNpmManifestResult {
   const { packageDir, packageSource } = options;
+  const resolvedPackageDir = path.resolve(toOsPath(packageDir));
   if (!packageSource.name) {
     return { ok: false, error: "Package name is required to generate npm manifest." };
   }
@@ -432,6 +576,15 @@ export function generateNpmManifestFromPackageSource(
       ? existing.version.trim()
       : null) ||
     "0.0.0";
+
+  if (!NPM_SEMVER_RE.test(rawVersion)) {
+    return {
+      ok: false,
+      error:
+        `Package version "${rawVersion}" is not a valid npm semver version. ` +
+        `Map Meteor wrap numbers (e.g. 1.2.3_1) to an npm-compatible version in package.json first.`,
+    };
+  }
 
   const format: NpmMeteorPackageFormat = options.format || "source";
   const meteorBlock: Record<string, unknown> = {
@@ -468,7 +621,7 @@ export function generateNpmManifestFromPackageSource(
     meteor: meteorBlock,
   };
 
-  const validation = parseNpmMeteorManifest(packageJson, packageDir);
+  const validation = parseNpmMeteorManifest(packageJson, resolvedPackageDir);
   if (!validation.ok) {
     return {
       ok: false,
@@ -546,7 +699,7 @@ export function isLocalPackagePathArg(
   arg: string,
   cwd: string = process.cwd()
 ): boolean {
-  if (!arg || typeof arg !== "string") {
+  if (!arg || typeof arg !== "string" || arg.startsWith("npm:")) {
     return false;
   }
   if (
@@ -557,8 +710,9 @@ export function isLocalPackagePathArg(
   ) {
     return true;
   }
+  const normalizedCwd = toOsPath(cwd);
   if (arg.startsWith("@")) {
-    return fs.existsSync(path.resolve(cwd, arg));
+    return fs.existsSync(path.resolve(normalizedCwd, arg));
   }
   return arg.includes("/") || arg.includes("\\");
 }
@@ -589,7 +743,11 @@ export function resolveTestPackageTarget(
     return { ok: true, testName: version.testName || null };
   }
 
-  if (arg.startsWith("@") && arg.includes("/")) {
+  const cleanSpec = stripNpmSpecifierPrefix(arg);
+  if (
+    arg.startsWith("npm:") ||
+    (cleanSpec.startsWith("@") && cleanSpec.includes("/"))
+  ) {
     const npmCatalog = projectContext.npmCatalog;
     if (!npmCatalog) {
       return {
@@ -597,10 +755,13 @@ export function resolveTestPackageTarget(
         error: `Not a known local or npm package, cannot test: ${arg}`,
       };
     }
-    const cleanSpec = stripNpmSpecifierPrefix(arg);
     const descriptor = npmCatalog
       .getAllDescriptors()
-      .find((entry) => entry.npmName === cleanSpec);
+      .find(
+        (entry) =>
+          !entry.packageName.startsWith("local-test:") &&
+          entry.npmName === cleanSpec
+      );
     if (!descriptor) {
       return {
         ok: false,

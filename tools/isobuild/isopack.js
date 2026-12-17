@@ -1227,10 +1227,15 @@ Object.assign(Isopack.prototype, {
       }
 
       // If unibuilds included node_modules, copy them in.
-      for (const [sourcePath, bundlePath] of Object.entries(npmDirsToCopy)) {
+      for (const [sourcePathKey, entry] of Object.entries(npmDirsToCopy)) {
+        const copySpec =
+          typeof entry === 'string'
+            ? { from: sourcePathKey, to: entry }
+            : { from: entry.sourcePath || sourcePathKey, to: entry.to, filter: entry.filter || undefined };
         await builder.copyNodeModulesDirectory({
-          from: sourcePath,
-          to: bundlePath,
+          from: copySpec.from,
+          to: copySpec.to,
+          filter: copySpec.filter,
           npmDiscards: self.npmDiscards,
           symlink: false
         });

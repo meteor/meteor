@@ -1040,7 +1040,7 @@ makeGlobalAsyncLocalStorage().run({}, async function () {
       // mean we've downloaded the tool or any packages yet.)  release.load just
       // does a single sqlite query; it doesn't refresh the catalog.
       try {
-        rel = await release.load(releaseName);
+        rel = await release.load(releaseName, { projectDir: appDir });
       } catch (e) {
         if (!(e instanceof release.NoSuchReleaseError)) {
           throw e;
@@ -1068,7 +1068,7 @@ makeGlobalAsyncLocalStorage().run({}, async function () {
         // Try to load the release even if the refresh failed, since it might
         // have failed on a later page than the one we needed.
         try {
-          rel = await release.load(releaseName);
+          rel = await release.load(releaseName, { projectDir: appDir });
         } catch (e) {
           if (!(e instanceof release.NoSuchReleaseError)) {
             throw e;
@@ -1076,7 +1076,7 @@ makeGlobalAsyncLocalStorage().run({}, async function () {
         }
       }
 
-      if (!rel && process.platform !== "win32") {
+      if (!rel && process.platform !== "win32" && catalog.isAtmosphereEnabled()) {
         // ATTEMPT 4: legacy release, loading from warehouse server.
         manifest = null;
         try {
@@ -1580,14 +1580,18 @@ makeGlobalAsyncLocalStorage().run({}, async function () {
       // Load the metadata for the latest release (or at least, the latest
       // release we know about locally). We should only do this if we know there
       // is some latest release on this track.
-      var latestRelease = await release.load(await release.latestKnown(e.track));
+      var latestRelease = await release.load(await release.latestKnown(e.track), {
+        projectDir: options && options.appDir,
+      });
       await springboard(latestRelease, { releaseOverride: latestRelease.name });
       // (does not return)
     } else if (e instanceof main.SpringboardToSpecificRelease) {
       // Springboard to a specific release. This is only throw by
       // publish-for-arch, which is catalog.Refresh.OnceAtStart, so we ought to
       // have decent knowledge of the latest release.
-      var nextRelease = await release.load(e.fullReleaseName);
+      var nextRelease = await release.load(e.fullReleaseName, {
+        projectDir: options && options.appDir,
+      });
       await springboard(nextRelease, { releaseOverride: e.fullReleaseName });
       // (does not return)
     } else if (e instanceof main.WaitForExit) {

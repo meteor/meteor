@@ -79,7 +79,9 @@ import { LayeredCatalog } from "./catalog";
 import {
   NpmCatalog,
   detectWorkspaceSymlink,
+  isValidNpmPackageName,
   parseNpmMeteorManifest,
+  toOsPath,
 } from "./catalog-npm";
 import {
   createTempWorkspace,
@@ -469,6 +471,155 @@ describe("NpmCatalog", () => {
       ]);
       await expect(layered.getPackage("remote:only")).resolves.toMatchObject({
         name: "remote:only",
+      });
+    } finally {
+      ws.cleanup();
+    }
+  });
+
+  test("rejects traversal package names, symlink escapes, malformed isopack JSON, and updates integrity & version", async () => {
+    expect(isValidNpmPackageName("@acme/widget")).toBe(true);
+    expect(isValidNpmPackageName("../escape")).toBe(false);
+    expect(isValidNpmPackageName("@acme/../escape")).toBe(false);
+    expect(toOsPath("/C/app/pkg", "win32")).toBe("C:\\app\\pkg");
+
+    const ws = createTempWorkspace();
+    try {
+      const appDir = path.join(ws.rootDir, "app");
+      const outsideSecret = path.join(ws.rootDir, "secret.json");
+      fs.writeFileSync(outsideSecret, JSON.stringify({ secret: true }));
+
+      writeNpmMeteorPackage(appDir, {
+        name: "hardening-app",
+        version: "1.0.0",
+        dependencies: {
+          "../secret": "1.0.0",
+          "@acme/src": "2.3.4",
+          "@acme/iso-escape": "1.0.0",
+          "@acme/bad-json": "1.0.0",
+          "@acme/multi-arch": "1.2.0",
+        },
+      });
+
+      // Traversal dependency dir outside node_modules should never be traversed
+      const srcDir = path.join(ws.rootDir, "pkg-src");
+      writeNpmMeteorPackage(srcDir, {
+        name: "@acme/src",
+        version: "2.3.4",
+        meteor: { packageName: "acme:src", format: "source" },
+        packageJsContent: "Package.describe({ summary: 'no explicit version' });\n",
+      });
+      fs.writeFileSync(path.join(srcDir, "main.js"), "export const v = 1;\n");
+      const hashBefore = parseNpmMeteorManifest(
+        JSON.parse(fs.readFileSync(path.join(srcDir, "package.json"), "utf8")),
+        srcDir
+      );
+      fs.writeFileSync(path.join(srcDir, "main.js"), "export const v = 2;\n");
+      const hashAfter = parseNpmMeteorManifest(
+        JSON.parse(fs.readFileSync(path.join(srcDir, "package.json"), "utf8")),
+        srcDir
+      );
+      expect(hashBefore.ok && hashAfter.ok).toBe(true);
+      if (hashBefore.ok && hashAfter.ok) {
+        expect(hashAfter.descriptor.integrity).not.toBe(
+          hashBefore.descriptor.integrity
+        );
+      }
+
+      // Escaping symlink inside prebuilt isopack build path
+      const isoEscapeDir = path.join(ws.rootDir, "pkg-iso-escape");
+      writeNpmMeteorPackage(isoEscapeDir, {
+        name: "@acme/iso-escape",
+        version: "1.0.0",
+        meteor: {
+          packageName: "acme:iso-escape",
+          format: "isopack",
+          isopackDir: "./iso",
+        },
+      });
+      fs.mkdirSync(path.join(isoEscapeDir, "iso"), { recursive: true });
+      fs.symlinkSync(outsideSecret, path.join(isoEscapeDir, "iso", "escape.json"));
+      fs.writeFileSync(
+        path.join(isoEscapeDir, "iso", "isopack.json"),
+        JSON.stringify({
+          "isopack-2": {
+            builds: [{ arch: "os", path: "escape.json" }],
+          },
+        })
+      );
+
+      // Malformed isopack.json
+      const badJsonDir = path.join(ws.rootDir, "pkg-bad-json");
+      writeNpmMeteorPackage(badJsonDir, {
+        name: "@acme/bad-json",
+        version: "1.0.0",
+        meteor: {
+          packageName: "acme:bad-json",
+          format: "isopack",
+          isopackDir: "./iso",
+        },
+      });
+      fs.mkdirSync(path.join(badJsonDir, "iso"), { recursive: true });
+      fs.writeFileSync(path.join(badJsonDir, "iso", "isopack.json"), "{invalid");
+
+      // Multi-arch constraint merging (os unconstrained + web.browser constrained + implies)
+      const multiArchDir = path.join(ws.rootDir, "pkg-multi-arch");
+      writeNpmMeteorPackage(multiArchDir, {
+        name: "@acme/multi-arch",
+        version: "1.2.0",
+        meteor: {
+          packageName: "acme:multi-arch",
+          format: "isopack",
+          isopackDir: "./iso",
+        },
+      });
+      fs.mkdirSync(path.join(multiArchDir, "iso"), { recursive: true });
+      fs.writeFileSync(
+        path.join(multiArchDir, "iso", "isopack.json"),
+        JSON.stringify({
+          "isopack-2": {
+            builds: [
+              { arch: "os", path: "os.json" },
+              { arch: "web.browser", path: "web.json" },
+            ],
+          },
+        })
+      );
+      fs.writeFileSync(
+        path.join(multiArchDir, "iso", "os.json"),
+        JSON.stringify({ uses: [{ package: "ecmascript", constraint: null }] })
+      );
+      fs.writeFileSync(
+        path.join(multiArchDir, "iso", "web.json"),
+        JSON.stringify({
+          uses: [{ package: "ecmascript", constraint: "0.16.0" }],
+          implies: [{ package: "check", constraint: "1.3.0" }],
+        })
+      );
+
+      installHoistedFixture(appDir, "@acme/src", srcDir);
+      installHoistedFixture(appDir, "@acme/iso-escape", isoEscapeDir);
+      installHoistedFixture(appDir, "@acme/bad-json", badJsonDir);
+      installHoistedFixture(appDir, "@acme/multi-arch", multiArchDir);
+
+      const npmCatalog = new NpmCatalog();
+      await npmCatalog.initialize({ projectDir: appDir });
+
+      expect(npmCatalog.getPackageSource("acme:src")?.version).toBe("2.3.4");
+      expect(npmCatalog.getPackage("acme:iso-escape")).toBeNull();
+      expect(npmCatalog.getPackage("acme:bad-json")).toBeNull();
+      expect(
+        npmCatalog.getErrors().some((msg) => msg.includes("outside the package root"))
+      ).toBe(true);
+      expect(
+        npmCatalog.getErrors().some((msg) => msg.includes("Failed to parse"))
+      ).toBe(true);
+
+      const multiVer = npmCatalog.getVersion("acme:multi-arch", "1.2.0");
+      expect(multiVer?.dependencies.ecmascript.constraint).toBe("0.16.0");
+      expect(multiVer?.dependencies.check).toEqual({
+        constraint: "1.3.0",
+        references: [{ arch: "web.browser", implied: true }],
       });
     } finally {
       ws.cleanup();

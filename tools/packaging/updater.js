@@ -36,6 +36,10 @@ exports.tryToDownloadUpdate = async function (options) {
 var firstCheck = true;
 
 var checkForUpdate = async function (showBanner, printErrors) {
+  if (!catalog.isAtmosphereEnabled()) {
+    return;
+  }
+
   // While we're doing background stuff, try to revoke any old tokens in our
   // session file.
   await auth.tryRevokeOldTokens({ timeout: 15 * 1000 });

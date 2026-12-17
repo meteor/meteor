@@ -10,6 +10,9 @@ jest.mock("../utils/buildmessage.js", () => ({
   enterJob: jest.fn(async (_title: unknown, fn: () => unknown) => fn()),
   jobHasMessages: () => false,
   error: jest.fn(),
+  _MessageSet: class {
+    merge = jest.fn();
+  },
 }));
 
 jest.mock("../utils/colon-converter.js", () => ({
@@ -303,5 +306,88 @@ describe("IsopackCache kind: npm support", () => {
     ]);
     // isUpToDate called once (only for workspace symlink acme:linked, NOT for acme:lib)
     expect(mockIsUpToDate).toHaveBeenCalledTimes(1);
+  });
+
+  test("isolates npm cacheDir from local overrides, wipes _npmCacheDir, and lints workspace symlinks", async () => {
+    const mockFiles = jest.requireMock("../fs/files") as {
+      rm_recursive_deferred: jest.Mock;
+    };
+    const mockCompiler = jest.requireMock("./compiler.js") as {
+      lint: jest.Mock;
+    };
+    mockFiles.rm_recursive_deferred.mockClear();
+
+    const workspaceDesc: NpmPackageDescriptor = {
+      packageName: "acme:linked",
+      npmName: "@acme/linked",
+      version: "1.0.0",
+      format: "source",
+      sourceRoot: "/monorepo/packages/linked",
+      packageJsPath: "/monorepo/packages/linked/package.js",
+      isopackDirPath: null,
+      integrity: "integrity-link",
+      isWorkspaceSymlink: true,
+    };
+
+    const packageMap = new PackageMap(
+      { "acme:linked": "1.0.0" },
+      {
+        npmCatalog: {
+          getPackageDescriptor: () => workspaceDesc,
+          getPackageSource: () =>
+            makeNpmSource("acme:linked", workspaceDesc.sourceRoot),
+        },
+      }
+    );
+
+    const cache = new IsopackCache({
+      packageMap,
+      cacheDir: "/app/.meteor/local/isopacks",
+      npmCacheDir: "/shared-npm-cache",
+      lintPackageWithSourceRoot: workspaceDesc.sourceRoot,
+    });
+
+    expect(cache._npmIsopackDir("acme:linked", "hash1")).toBe(
+      "/shared-npm-cache/acme_linked/hash1"
+    );
+    const cacheNoGlobal = new IsopackCache({
+      packageMap,
+      cacheDir: "/app/.meteor/local/isopacks",
+    });
+    expect(cacheNoGlobal._npmIsopackDir("acme:linked", "hash1")).toBe(
+      "/app/.meteor/local/isopacks/npm/acme_linked"
+    );
+    expect(
+      cacheNoGlobal._checkUpToDate({
+        includeCordovaUnibuild: false,
+        builtBy: "meteor-compiler-test",
+        npmIntegrity: "hash1",
+        pluginProviderPackageMap: {},
+        pluginDependencies: {},
+        unibuildDependencies: {},
+      })
+    ).toBe(false);
+
+    mockCompiler.lint.mockResolvedValueOnce({
+      warnings: { mergeInto: jest.fn(), empty: () => false },
+      linted: true,
+    });
+    await cache.buildLocalPackages();
+    const lintMessages = await cache.getLintingMessagesForLocalPackages();
+    expect(lintMessages).not.toBeNull();
+
+    await cache.wipeCachedPackages(["acme:linked"]);
+    expect(mockFiles.rm_recursive_deferred).toHaveBeenCalledWith(
+      "/shared-npm-cache/acme_linked"
+    );
+    expect(mockFiles.rm_recursive_deferred).toHaveBeenCalledWith(
+      "/app/.meteor/local/isopacks/npm/acme_linked"
+    );
+
+    mockFiles.rm_recursive_deferred.mockClear();
+    await cache.wipeCachedPackages();
+    expect(mockFiles.rm_recursive_deferred).toHaveBeenCalledWith(
+      "/shared-npm-cache"
+    );
   });
 });

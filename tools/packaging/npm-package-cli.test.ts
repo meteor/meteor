@@ -396,5 +396,99 @@ describe("authoring manifest generator and test-packages target resolution", () 
       ok: false,
       error: expect.stringContaining("cannot test"),
     });
+
+    expect(isLocalPackagePathArg("npm:@acme/widget")).toBe(false);
+    expect(resolveTestPackageTarget(projectContext, "npm:@acme/widget")).toEqual({
+      ok: true,
+      testName: "local-test:acme:widget",
+    });
+
+    const wrapResult = generateNpmManifestFromPackageSource({
+      packageDir: "/tmp/wrap-pkg",
+      packageSource: {
+        name: "acme:wrapped",
+        version: "1.2.3_1",
+      },
+    });
+    expect(wrapResult.ok).toBe(false);
+    if (!wrapResult.ok) {
+      expect(wrapResult.error).toContain("valid npm semver");
+    }
+  });
+
+  test("restores package.json and handles unchanged file specs and workspace symlinks on install", async () => {
+    const ws = createTempWorkspace();
+    try {
+      const appDir = path.join(ws.rootDir, "app");
+      const localPkgDir = path.join(ws.rootDir, "linked-pkg");
+      const invalidPkgDir = path.join(ws.rootDir, "plain-pkg");
+      writeNpmMeteorPackage(localPkgDir, {
+        name: "@acme/linked",
+        version: "1.0.0",
+        meteor: { packageName: "acme:linked", format: "source" },
+        packageJsContent: "Package.describe({ version: '1.0.0' });",
+      });
+      writeNpmMeteorPackage(invalidPkgDir, {
+        name: "@acme/plain",
+        version: "1.0.0",
+      });
+
+      fs.mkdirSync(appDir, { recursive: true });
+      const initialPkgJson = JSON.stringify(
+        {
+          name: "my-app",
+          version: "1.0.0",
+          dependencies: { "@acme/linked": "file:../linked-pkg" },
+        },
+        null,
+        2
+      );
+      fs.writeFileSync(path.join(appDir, "package.json"), initialPkgJson);
+      const installedSymlink = path.join(appDir, "node_modules", "@acme", "linked");
+      fs.mkdirSync(path.dirname(installedSymlink), { recursive: true });
+      fs.symlinkSync(localPkgDir, installedSymlink);
+
+      const reinstallResult = await installNpmMeteorPackage(
+        appDir,
+        "file:../linked-pkg",
+        {
+          runNpm: async () => {
+            // Re-adding the same file: spec leaves dependencies unchanged.
+          },
+        }
+      );
+      expect(reinstallResult.ok).toBe(true);
+      if (reinstallResult.ok) {
+        expect(reinstallResult.npmName).toBe("@acme/linked");
+        expect(reinstallResult.descriptor.isWorkspaceSymlink).toBe(true);
+      }
+
+      const failResult = await installNpmMeteorPackage(appDir, "@acme/plain", {
+        runNpm: async (_args, { cwd }) => {
+          fs.writeFileSync(
+            path.join(cwd, "package.json"),
+            JSON.stringify({
+              name: "my-app",
+              dependencies: {
+                "@acme/linked": "file:../linked-pkg",
+                "@acme/plain": "1.0.0",
+              },
+            })
+          );
+          const plainInstallDir = path.join(cwd, "node_modules", "@acme", "plain");
+          fs.mkdirSync(plainInstallDir, { recursive: true });
+          fs.copyFileSync(
+            path.join(invalidPkgDir, "package.json"),
+            path.join(plainInstallDir, "package.json")
+          );
+        },
+      });
+      expect(failResult.ok).toBe(false);
+      expect(fs.readFileSync(path.join(appDir, "package.json"), "utf8")).toBe(
+        initialPkgJson
+      );
+    } finally {
+      ws.cleanup();
+    }
   });
 });

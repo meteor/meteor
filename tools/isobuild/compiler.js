@@ -129,7 +129,6 @@ compiler.compile = Profile(function (packageSource, options) {
     if (packageSource.packageNodeModulesPath &&
         files.exists(packageSource.packageNodeModulesPath)) {
       nodeModulesPath = packageSource.packageNodeModulesPath;
-      devNodeModulesPath = packageSource.packageNodeModulesPath;
     }
   } else {
     if (packageSource.npmCacheDirectory) {
@@ -444,9 +443,13 @@ var compileUnibuild = Profile(function (options) {
 
   const nodeModulesDirectories = Object.create(null);
 
+  function normalizeNodeModulesKey(p) {
+    return typeof p === "string" ? p.replace(/[\\/]+$/, "") : p;
+  }
+
   function addNodeModulesDirectory(options) {
     const nmd = new NodeModulesDirectory(options);
-    nodeModulesDirectories[nmd.sourcePath] = nmd;
+    nodeModulesDirectories[normalizeNodeModulesKey(nmd.sourcePath)] = nmd;
   }
 
   _.each(inputSourceArch.localNodeModulesDirs, (info, dir) => {
@@ -472,6 +475,7 @@ var compileUnibuild = Profile(function (options) {
       sourcePath: nodeModulesPath,
       npmDiscards: isopk.npmDiscards,
       local: false,
+      packageManaged: Boolean(packageSource.usePackageNodeModules),
     });
 
     // If this slice has node modules, we should consider the shrinkwrap file
@@ -712,11 +716,10 @@ api.addAssets('${relPath}', 'client').`);
     // Make sure we've rebuilt these npm packages according to the current
     // process.{platform,arch,versions}.
     for (const nmd of Object.values(nodeModulesDirectories)) {
-      if (nmd.local) {
-        // Meteor never attempts to modify the contents of local
-        // node_modules directories (such as the one in the root directory
-        // of an application), so we call nmd.rebuildIfNonPortable() only
-        // when nmd.local is false.
+      if (nmd.local || nmd.packageManaged) {
+        // Meteor never attempts to modify the contents of local or
+        // package-manager-owned node_modules directories, so we call
+        // nmd.rebuildIfNonPortable() only when managed by Meteor (.npm).
       } else {
         await nmd.rebuildIfNonPortable();
       }
