@@ -2673,9 +2673,10 @@ class JsImage {
 
     // This JSON file will be read by npm-rebuild.js, which is executed to
     // trigger rebuilds for all non-portable npm packages.
+    const npmRebuilds = Object.keys(rebuildDirs);
     await builder.write("npm-rebuilds.json", {
       data: Buffer.from(
-        JSON.stringify(Object.keys(rebuildDirs), null, 2) + "\n",
+        JSON.stringify(npmRebuilds, null, 2) + "\n",
         "utf8"
       )
     });
@@ -2688,7 +2689,8 @@ class JsImage {
     });
 
     return {
-      controlFile: "program.json"
+      controlFile: "program.json",
+      hasNpmRebuilds: npmRebuilds.length > 0
     };
   }
 
@@ -2836,6 +2838,12 @@ class ServerTarget extends JsImageTarget {
       clientArchs: self.clientArchs || undefined,
     });
 
+    var jsImage = self.toJsImage();
+    const { hasNpmRebuilds } = await jsImage.write(builder, {
+      buildMode,
+      includeNodeModules,
+    });
+
     // Write package.json and npm-shrinkwrap.json for the dependencies of
     // boot.js.
     const serverPkgJson = JSON.parse(files.readFile(
@@ -2845,11 +2853,13 @@ class ServerTarget extends JsImageTarget {
     serverPkgJson.scripts = serverPkgJson.scripts || {};
     serverPkgJson.scripts.install = "node npm-rebuild.js";
 
-    serverPkgJson.dependencies["node-gyp"] =
-      require("node-gyp/package.json").version;
-
-    serverPkgJson.dependencies["@mapbox/node-pre-gyp"] =
-      require("@mapbox/node-pre-gyp/package.json").version;
+    // Development symlinks skip the portability scan. Keep their usual tools.
+    if (hasNpmRebuilds || includeNodeModules === 'symlink') {
+      serverPkgJson.dependencies["node-gyp"] =
+        require("node-gyp/package.json").version;
+      serverPkgJson.dependencies["@mapbox/node-pre-gyp"] =
+        require("@mapbox/node-pre-gyp/package.json").version;
+    }
 
     await builder.write('package.json', {
       data: Buffer.from(
@@ -2875,14 +2885,6 @@ class ServerTarget extends JsImageTarget {
       // hard.
       throw new Error("Option includeNodeModules wasn't falsy or 'symlink'");
     }
-
-    // Linked JavaScript image (including static assets, assuming that there are
-    // any JS files at all)
-    var jsImage = self.toJsImage();
-    await jsImage.write(builder, {
-      buildMode,
-      includeNodeModules,
-    });
 
     const toolsDir = files.pathDirname(
       files.convertToStandardPath(__dirname));

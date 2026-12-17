@@ -1,12 +1,12 @@
 Package.describe({
   summary: "Run tests interactively in the browser",
-  version: '1.6.2',
+  version: '1.6.3',
   documentation: null
 });
 
 Npm.depends({
   'bootstrap': '4.3.1',
-  'diff': '8.0.2'
+  'diff': '8.0.4'
 });
 
 Package.onUse(function (api) {

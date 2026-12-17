@@ -1,10 +1,10 @@
 Package.describe({
   summary: "JavaScript minifier",
-  version: "3.3.2",
+  version: "3.3.3",
 });
 
 Npm.depends({
-  terser: "5.31.0"
+  terser: "5.51.4"
 });
 
 Package.onUse(function (api) {
