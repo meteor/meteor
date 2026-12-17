@@ -1,5 +1,6 @@
 "use strict";
 
+const { randomBytes } = require("crypto");
 const { readFileSync } = require("fs");
 const {
   join: pathJoin,
@@ -56,16 +57,8 @@ function setUpPlatform(platform) {
   }
 
   if (platform === "server") {
-    client.setSecretKey(info.key = randomId(40));
+    client.setSecretKey(info.key = randomBytes(32).toString("hex"));
   }
-}
-
-function randomId(n) {
-  let s = "";
-  while (s.length < n) {
-    s += Math.random().toString(36).slice(2);
-  }
-  return s.slice(0, n);
 }
 
 function middleware(request, response) {

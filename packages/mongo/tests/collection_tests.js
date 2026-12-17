@@ -53,6 +53,26 @@ Tinytest.add('collection - call new Mongo.Collection with defineMutationMethods=
   }
 );
 
+Tinytest.addAsync('collection - allow and deny with defineMutationMethods=false',
+  async function (test) {
+    var handlerPropName = Meteor.isClient ? '_methodHandlers' : 'method_handlers';
+    var collectionName = 'nomethodsrules' + test.id;
+    var collection = new Mongo.Collection(collectionName, {defineMutationMethods: false});
+
+    collection.deny({insert: () => true, update: () => false, transform: null});
+    collection.allow({insert: () => true, update: () => true, fetch: ['_id']});
+
+    test.equal(collection._connection[handlerPropName]['/' + collectionName + '/insert'], undefined);
+    test.equal(collection._validators.insert.deny.length, 1);
+    test.equal(collection._validators.insert.allow.length, 1);
+    if (Meteor.isServer) {
+      // The deny rule rejects every insert, but rules only guard client methods: the server writes directly.
+      const id = await collection.insertAsync({ a: 1 });
+      test.equal(await collection.find(id).countAsync(), 1);
+    }
+  }
+);
+
 Tinytest.add('collection - call find with sort function',
   function (test) {
     var initialize = function (collection) {
@@ -539,4 +559,78 @@ Tinytest.addAsync('collection - compare default idGeneration with explicit idGen
   await defaultCollection.removeAsync({});
   await stringCollection.removeAsync({});
   await mongoCollection.removeAsync({});
+});
+
+Meteor.isServer && Tinytest.addAsync('collection - failed replacement upsert still commits the write fence', async function (test) {
+  const collection = new Mongo.Collection('upsertFence' + test.id);
+  await collection.createIndexAsync({ b: 1 }, { unique: true });
+  await collection.insertAsync({ b: 1 });
+
+  const fence = new DDPServer._WriteFence();
+  let fired = false;
+  fence.onAllCommitted(() => { fired = true; });
+  await DDPServer._CurrentWriteFence.withValue(fence, () =>
+    test.throwsAsync(() => collection.upsertAsync({ a: 1 }, { b: 1 }), /duplicate key/)
+  );
+  await fence.arm();
+  test.isTrue(fired, 'the method would never send its updated message');
+
+  await collection.dropCollectionAsync();
+});
+
+Meteor.isServer && Tinytest.addAsync('collection - update rejected by validation still commits the write fence', async function (test) {
+  const collection = new Mongo.Collection('updateFence' + test.id);
+  const fence = new DDPServer._WriteFence();
+  let fired = false;
+  fence.onAllCommitted(() => { fired = true; });
+  await DDPServer._CurrentWriteFence.withValue(fence, () =>
+    test.throwsAsync(() => collection.updateAsync({}, { $set: { a: 1 }, b: 2 }), /both modifier and non-modifier/)
+  );
+  await fence.arm();
+  test.isTrue(fired, 'the method would never send its updated message');
+});
+
+// Older servers can reject a drop with code 26 instead of returning false.
+// Override just the driver call so this path also runs on newer servers.
+function dropMissingCollection(name) {
+  const mongo = Object.create(MongoInternals.defaultRemoteCollectionDriver().mongo);
+  mongo.rawCollection = () => ({
+    async drop() {
+      throw new MongoDB.MongoServerError({ code: 26, errmsg: 'ns not found' });
+    }
+  });
+  return mongo.dropCollectionAsync(name);
+}
+
+Meteor.isServer && Tinytest.addAsync('collection - dropCollectionAsync refreshes a missing collection', async function (test) {
+  const name = 'missingDrop' + test.id;
+  const drops = [];
+  const listener = DDPServer._InvalidationCrossbar.listen({ collection: name }, notification => {
+    drops.push(notification.dropCollection);
+  });
+  try {
+    test.isFalse(await dropMissingCollection(name));
+    test.equal(drops, [true]);
+  } finally {
+    listener.stop();
+  }
+});
+
+Meteor.isServer && Tinytest.addAsync('collection - dropCollectionAsync commits the fence when a missing collection refresh fails', async function (test) {
+  const name = 'missingDropFence' + test.id;
+  const listener = DDPServer._InvalidationCrossbar.listen({ collection: name }, () => {
+    throw new Error('drop refresh failed');
+  });
+  try {
+    const fence = new DDPServer._WriteFence();
+    let fired = false;
+    fence.onAllCommitted(() => { fired = true; });
+    await DDPServer._CurrentWriteFence.withValue(fence, () =>
+      test.throwsAsync(() => dropMissingCollection(name), /drop refresh failed/)
+    );
+    await fence.arm();
+    test.isTrue(fired);
+  } finally {
+    listener.stop();
+  }
 });

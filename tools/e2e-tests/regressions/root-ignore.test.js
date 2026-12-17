@@ -18,7 +18,7 @@ describe('Regressions / Rspack root-scoped ignores /', () => {
       dependencies: {
         '@babel/runtime': '^7.23.5',
         '@swc/helpers': '^0.5.17',
-        'meteor-node-stubs': '^1.2.13',
+        'meteor-node-stubs': '^1.2.33',
       },
       devDependencies: { playwright: require('playwright/package.json').version },
       meteor: {
