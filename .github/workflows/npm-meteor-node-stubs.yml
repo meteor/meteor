@@ -45,6 +45,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           path: ci-e2e
+          fetch-depth: 2
           submodules: recursive
           persist-credentials: false
 
