@@ -82,6 +82,29 @@ function isPnpmStoreDirectory(path, modulesDir) {
     isPnpmStore(path);
 }
 
+// Node resolves the nearest installed version. Reuse it for shared peers and
+// cycles, but keep a separate copy when the requested instance differs.
+function canReusePnpmPackage(packages, link, name, target) {
+  let shadowed = false;
+  let dir = link;
+  while (dir !== files.pathDirname(dir)) {
+    dir = files.pathDirname(dir);
+    if (files.pathBasename(dir) !== "node_modules") continue;
+    const candidate = files.pathJoin(dir, name);
+    const installed = packages.get(candidate);
+    if (!installed) continue;
+    if (installed.target === target) {
+      if (!shadowed) return true;
+      // Copying the same cycle again would never reach the intended version.
+      if (link === candidate || link.startsWith(candidate + "/")) {
+        throw new Error("Enable directory symlinks to bundle the pnpm dependency cycle involving " + name);
+      }
+    }
+    shadowed = true;
+  }
+  return false;
+}
+
 // Options:
 //  - outputPath: Required. Path to the directory that will hold the
 //    bundle when building is complete. It should not exist (unless
@@ -568,7 +591,7 @@ Previous builder: ${previousBuilder.outputPath}, this builder: ${outputPath}`
 
   // A version of copyDirectory that works better for copying node_modules
   // directories when symlinks are involved.
-  copyNodeModulesDirectory(options) {
+  async copyNodeModulesDirectory(options) {
     // Although the options.from directory should probably be a
     // node_modules directory, the only essential precondition here is
     // that the destination directory is a node_modules directory.
@@ -594,11 +617,28 @@ Previous builder: ${previousBuilder.outputPath}, this builder: ${outputPath}`
     // Copy each reachable pnpm instance once. Following the installed links
     // preserves peer variants and cycles without shipping the whole store.
     const copiedInstances = new Set();
+    const packagesToCopy = new Map();
     const linkPnpmPackage = async (target, link) => {
       const instance = getPnpmInstance(target);
       if (!instance) return false;
 
       const destination = files.pathJoin(options.to, ".pnpm", files.pathBasename(instance));
+      const bundledTarget = files.pathJoin(destination, files.pathRelative(instance, target));
+      // Try the link before copying the store so a restricted Windows account
+      // can build a self-contained package tree without an unused store.
+      try {
+        await this.write(link, {
+          symlink: options.symlink ? target : files.pathRelative(files.pathDirname(link), bundledTarget),
+          symlinkType: options.symlink ? undefined : "dir",
+        });
+      } catch (error) {
+        if (options.symlink || error.code !== "EPERM" || error.syscall !== "symlink") {
+          throw error;
+        }
+        packagesToCopy.set(link, { target, instance });
+        return true;
+      }
+
       if (!copiedInstances.has(instance)) {
         copiedInstances.add(instance);
         await this._copyDirectory({
@@ -609,19 +649,12 @@ Previous builder: ${previousBuilder.outputPath}, this builder: ${outputPath}`
           linkPnpmPackage,
         });
       }
-      const bundledTarget = files.pathJoin(destination, files.pathRelative(instance, target));
-      // Development can link directly to the installation. A deployment needs
-      // a relative directory link that still works after moving the bundle.
-      await this.write(link, {
-        symlink: options.symlink ? target : files.pathRelative(files.pathDirname(link), bundledTarget),
-        symlinkType: options.symlink ? undefined : "dir",
-      });
       return true;
     };
     const userFilter = options.filter;
     // Call this._copyDirectory rather than this.copyDirectory so that the
     // subBuilder hacks from Builder#enter won't apply a second time.
-    return this._copyDirectory(Object.assign({}, options, {
+    await this._copyDirectory(Object.assign({}, options, {
       linkPnpmPackage: hasPnpmModules(files.pathDirname(absFrom)) && linkPnpmPackage,
       filter: (absPath, isDirectory) => {
         if (isDirectory && isPnpmStoreDirectory(absPath, absFrom)) return false;
@@ -632,6 +665,37 @@ Previous builder: ${previousBuilder.outputPath}, this builder: ${outputPath}`
         return userFilter ? userFilter(absPath, isDirectory) : true;
       },
     }));
+
+    if (packagesToCopy.size) {
+      await this._copyPnpmPackages(packagesToCopy, options.npmDiscards);
+    }
+  }
+
+  // Windows junctions would point back to the temporary build directory.
+  // Copy packages and their sibling dependencies as a regular Node tree.
+  // Adding dependencies to the map as we iterate visits siblings first, so
+  // a shared peer is visible even if its consumer appeared earlier on disk.
+  async _copyPnpmPackages(packages, npmDiscards) {
+    for (const [link, { target, instance }] of packages) {
+      await this._copyDirectory({ from: target, to: link, npmDiscards });
+      const modules = files.pathJoin(link, "node_modules");
+      await this._copyDirectory({
+        from: files.pathJoin(instance, "node_modules"),
+        to: modules,
+        npmDiscards,
+        filter: path => path !== target,
+        linkPnpmPackage: (dep, dest) => {
+          const depInstance = getPnpmInstance(dep);
+          if (!depInstance) return false;
+
+          const name = files.pathRelative(modules, dest);
+          if (!canReusePnpmPackage(packages, link, name, dep)) {
+            packages.set(dest, { target: dep, instance: depInstance });
+          }
+          return true;
+        },
+      });
+    }
   }
 
   _ensureAllNonPackageDirectories(absFromDir, relToDir, skipPath, rootDir) {

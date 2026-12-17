@@ -9,31 +9,64 @@ import files from "../fs/files";
 
 define("builder keeps pnpm package links portable", async function () {
   const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "meteor-pnpm-links-")));
-  const modules = path.join(temp, "app", "node_modules");
-  const store = path.join(modules, ".pnpm");
+  const source = path.join(temp, "workspace");
+  const modules = path.join(source, "app", "node_modules");
+  const store = path.join(source, "node_modules", ".pnpm");
   const pkg = path.join(store, "example@1.0.0", "node_modules", "example");
-  const output = path.join(temp, "bundle");
-  const moved = path.join(temp, "deployed");
+  const dep = path.join(store, "nested@1.0.0", "node_modules", "nested");
+  const peer = path.join(store, "shared@1.0.0", "node_modules", "shared");
 
   try {
+    fs.mkdirSync(modules, { recursive: true });
     fs.mkdirSync(pkg, { recursive: true });
-    fs.writeFileSync(path.join(modules, ".modules.yaml"), "nodeLinker: isolated\n");
+    fs.mkdirSync(dep, { recursive: true });
+    fs.mkdirSync(peer, { recursive: true });
+    fs.writeFileSync(path.join(source, "node_modules", ".modules.yaml"), "nodeLinker: isolated\n");
     fs.writeFileSync(path.join(store, "lock.yaml"), "lockfileVersion: '9.0'\n");
-    fs.writeFileSync(path.join(pkg, "index.js"), 'module.exports = "portable";\n');
+    fs.writeFileSync(path.join(pkg, "index.js"),
+      'exports.peer = require("shared"); exports.dep = require("nested");\n');
+    fs.writeFileSync(path.join(peer, "index.js"), 'module.exports = { value: "portable" };\n');
+    fs.writeFileSync(path.join(dep, "index.js"), 'module.exports = require("example");\n');
     fs.symlinkSync(pkg, path.join(modules, "example"), "junction");
+    fs.symlinkSync(peer, path.join(modules, "shared"), "junction");
+    fs.symlinkSync(peer, path.join(path.dirname(pkg), "shared"), "junction");
+    fs.symlinkSync(dep, path.join(path.dirname(pkg), "nested"), "junction");
+    fs.symlinkSync(pkg, path.join(path.dirname(dep), "example"), "junction");
 
-    const builder = new Builder({ outputPath: files.convertToStandardPath(output) });
-    await builder.copyNodeModulesDirectory({
-      from: files.convertToStandardPath(modules),
-      to: "node_modules",
-    });
-    await builder.complete();
+    for (const mode of ["native", "denied"]) {
+      const output = path.join(temp, "bundle");
+      const builder = new Builder({ outputPath: files.convertToStandardPath(output) });
+      if (mode === "denied") {
+        // Exercise the restricted Windows runner's failure on every platform.
+        const write = builder.write.bind(builder);
+        builder.write = async (file, options) => {
+          if (options.symlinkType === "dir") {
+            throw Object.assign(new Error("symlink denied"), { code: "EPERM", syscall: "symlink" });
+          }
+          return write(file, options);
+        };
+      }
+      await builder.copyNodeModulesDirectory({
+        from: files.convertToStandardPath(modules),
+        to: "node_modules",
+      });
+      await builder.complete();
+      fs.renameSync(output, path.join(temp, mode));
+    }
 
-    fs.renameSync(output, moved);
-    fs.rmSync(modules, { recursive: true, force: true });
-    const installed = path.join(moved, "node_modules", "example");
-    assert.ok(!path.isAbsolute(fs.readlinkSync(installed)));
-    assert.strictEqual(require(installed), "portable");
+    fs.rmSync(source, { recursive: true, force: true });
+    for (const mode of ["native", "denied"]) {
+      const installed = path.join(temp, mode, "node_modules", "example");
+      if (mode === "denied") {
+        assert.ok(fs.lstatSync(installed).isDirectory());
+      } else if (process.platform !== "win32" || fs.lstatSync(installed).isSymbolicLink()) {
+        assert.ok(!path.isAbsolute(fs.readlinkSync(installed)));
+      }
+      const example = require(installed);
+      assert.strictEqual(example.peer.value, "portable");
+      assert.strictEqual(example.peer, require(path.join(temp, mode, "node_modules", "shared")));
+      assert.strictEqual(example.dep, example);
+    }
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }
