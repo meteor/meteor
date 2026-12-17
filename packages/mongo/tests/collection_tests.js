@@ -589,3 +589,48 @@ Meteor.isServer && Tinytest.addAsync('collection - update rejected by validation
   await fence.arm();
   test.isTrue(fired, 'the method would never send its updated message');
 });
+
+// Older servers can reject a drop with code 26 instead of returning false.
+// Override just the driver call so this path also runs on newer servers.
+function dropMissingCollection(name) {
+  const mongo = Object.create(MongoInternals.defaultRemoteCollectionDriver().mongo);
+  mongo.rawCollection = () => ({
+    async drop() {
+      throw new MongoDB.MongoServerError({ code: 26, errmsg: 'ns not found' });
+    }
+  });
+  return mongo.dropCollectionAsync(name);
+}
+
+Meteor.isServer && Tinytest.addAsync('collection - dropCollectionAsync refreshes a missing collection', async function (test) {
+  const name = 'missingDrop' + test.id;
+  const drops = [];
+  const listener = DDPServer._InvalidationCrossbar.listen({ collection: name }, notification => {
+    drops.push(notification.dropCollection);
+  });
+  try {
+    test.isFalse(await dropMissingCollection(name));
+    test.equal(drops, [true]);
+  } finally {
+    listener.stop();
+  }
+});
+
+Meteor.isServer && Tinytest.addAsync('collection - dropCollectionAsync commits the fence when a missing collection refresh fails', async function (test) {
+  const name = 'missingDropFence' + test.id;
+  const listener = DDPServer._InvalidationCrossbar.listen({ collection: name }, () => {
+    throw new Error('drop refresh failed');
+  });
+  try {
+    const fence = new DDPServer._WriteFence();
+    let fired = false;
+    fence.onAllCommitted(() => { fired = true; });
+    await DDPServer._CurrentWriteFence.withValue(fence, () =>
+      test.throwsAsync(() => dropMissingCollection(name), /drop refresh failed/)
+    );
+    await fence.arm();
+    test.isTrue(fired);
+  } finally {
+    listener.stop();
+  }
+});
