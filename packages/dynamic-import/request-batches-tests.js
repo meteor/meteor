@@ -9,6 +9,7 @@ function backend({ exists = () => true } = {}) {
   const reads = [];
   const logs = [];
   const context = {
+    exports: {},
     Buffer, console: { error: (...args) => logs.push(args.join(" ")) },
     dynamicImportInfo: { "web.browser": { dynamicRoot: "/virtual/dynamic" }, server: { dynamicRoot: "/virtual/server" } },
     Package: { webapp: { WebAppInternals: { meteorInternalHandlers: { use() {} } }, WebApp: { categorizeRequest: () => ({ arch: "web.browser" }) } } },
