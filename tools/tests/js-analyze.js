@@ -1,5 +1,8 @@
 import selftest from '../tool-testing/selftest.js';
-import { findAssignedGlobals } from '../isobuild/js-analyze.js';
+import {
+  findAssignedGlobals,
+  usesModuleOnlySyntax,
+} from '../isobuild/js-analyze.js';
 
 selftest.define('findAssignedGlobals', () => {
   function run(source, expected) {
@@ -51,4 +54,46 @@ selftest.define('findAssignedGlobals', () => {
     selftest.expectTrue(e.$ParseError);
   }
   selftest.expectTrue(threw);
+});
+
+selftest.define('usesModuleOnlySyntax', async () => {
+  // expectEqual is async, so each check must be awaited.
+  async function run(source, expected) {
+    await selftest.expectEqual(
+      { source, result: usesModuleOnlySyntax(source) },
+      { source, result: expected },
+    );
+  }
+
+  // import.meta
+  await run('export const url = import.meta.url;', true);
+  await run('export const meta = { import: 1 }.meta;', false);
+
+  // Top-level lexical bindings named like module wrapper parameters.
+  await run('const __dirname = "/tmp";', true);
+  await run('let require = null;', true);
+  await run('class module {}', true);
+  await run('import module from "node:module";', true);
+  await run('import * as require from "./x.js";', true);
+  await run('import { require } from "./x.js";', true);
+  await run('import { exports as require } from "./x.js";', true);
+  await run('export const __filename = "x";', true);
+  // Not the first binding of the declaration.
+  await run('const a = 0, __dirname = "/tmp"; export { __dirname };', true);
+  // Destructuring patterns, defaults, and rest elements.
+  await run('const { __dirname } = paths;', true);
+  await run('const { a: { b: module } } = x;', true);
+  await run('const [, require] = x;', true);
+  await run('const { a = 1, ...exports } = x;', true);
+  await run('const [__filename = "x"] = x;', true);
+  await run('const ordinary = "const require"; const { __dirname } = paths;', true);
+
+  // Not bindings, or not top-level lexical bindings.
+  await run('const { module: m } = x;', false);
+  await run('import { module as m } from "./x.js";', false);
+  await run('var __dirname = "/tmp";', false);
+  await run('function f() { const module = {}; }', false);
+  await run('{ const require = 1; }', false);
+  await run('const x = y.module; export { x };', false);
+  await run('export default 1;', false);
 });

@@ -61,8 +61,61 @@ Module.prototype.useNode = function () {
   }
 
   // See tools/static-assets/server/npm-require.js for the implementation
-  // of npmRequire. Note that this strategy fails when importing ESM
-  // modules (typically, a .js file in a package with "type": "module" in
-  // its package.json), as of Node 12.16.0 (Meteor 1.9.1).
-  this.exports = npmRequire(this.id);
+  // of npmRequire. Node can require() ESM modules (Node 22.12+), unless
+  // they or their dependencies use top-level await.
+  try {
+    this.exports = npmRequire(this.id);
+  } catch (error) {
+    if (! canImportAsync(this, error)) {
+      throw error;
+    }
+
+    importAsync(this);
+  }
 };
+
+function canImportAsync(module, error) {
+  return !! error &&
+    error.code === "ERR_REQUIRE_ASYNC_MODULE" &&
+    typeof npmRequire.import === "function" &&
+    // Defined by the Reify runtime (see packages/modules/reify.js).
+    typeof module.wrapAsync === "function";
+}
+
+// Evaluates an ESM module that cannot be loaded with require() because of
+// top-level await by importing it natively, and makes the module async, as
+// Reify does for bundled modules that use top-level await, so modules that
+// import it wait for its evaluation to finish (issue #14784).
+function importAsync(module) {
+  module.wrapAsync(async function (module, waitForDeps, finish) {
+    try {
+      // This module has no dependencies, but waitForDeps must be called
+      // before awaiting anything, to mark the module as async.
+      waitForDeps();
+      copyNamespace(await npmRequire.import(module.id), module.exports);
+      finish();
+    } catch (error) {
+      finish(error);
+    }
+  }, { self: module, async: true });
+}
+
+// Exposes the exports of an ESM namespace object with live getters, as on
+// the object require() returns for ESM modules. module.exports is updated
+// in place, since importers may already hold a reference to it.
+function copyNamespace(namespace, exports) {
+  const names = Object.keys(namespace);
+
+  if (names.includes("default") && ! names.includes("__esModule")) {
+    Object.defineProperty(exports, "__esModule", { value: true });
+  }
+
+  names.forEach(function (name) {
+    Object.defineProperty(exports, name, {
+      enumerable: true,
+      get: function () {
+        return namespace[name];
+      },
+    });
+  });
+}
