@@ -3,6 +3,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { promisify } from "util";
 import {
+  CANONICAL_ISOPACK_SCHEMA_VERSION,
   detectWorkspaceSymlink,
   isValidNpmPackageName,
   parseNpmMeteorManifest,
@@ -593,6 +594,7 @@ export function generateNpmManifestFromPackageSource(
   };
   if (format === "isopack") {
     meteorBlock.isopackDir = options.isopackDir || "./isopack";
+    meteorBlock.schemaVersion = CANONICAL_ISOPACK_SCHEMA_VERSION;
   } else {
     meteorBlock.packageJs = options.packageJs || "./package.js";
   }

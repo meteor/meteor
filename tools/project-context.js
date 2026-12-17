@@ -975,10 +975,8 @@ Object.assign(ProjectContext.prototype, {
 
   _addLocalPackageConstraints: async function (depsAndConstraints) {
     var self = this;
-    const localNames = new Set();
     const packageNames = await self.localCatalog.getAllPackageNames();
     packageNames.forEach((packageName) => {
-      localNames.add(packageName);
       var versionRecord = self.localCatalog.getLatestVersion(packageName);
       var constraint = utils.parsePackageConstraint(
           packageName + "@=" + versionRecord.version);
@@ -986,23 +984,6 @@ Object.assign(ProjectContext.prototype, {
       // dependency (we don't automatically use all local packages!)
       depsAndConstraints.constraints.push(constraint);
     });
-
-    if (self.npmCatalog && self.npmCatalog.initialized) {
-      const npmNames = self.npmCatalog.getAllPackageNames();
-      npmNames.forEach((packageName) => {
-        if (localNames.has(packageName)) {
-          return;
-        }
-        const versionRecord = self.npmCatalog.getLatestVersion(packageName);
-        if (versionRecord) {
-          depsAndConstraints.constraints.push(
-            utils.parsePackageConstraint(
-              packageName + "@=" + versionRecord.version
-            )
-          );
-        }
-      });
-    }
   },
 
   _addReleaseConstraints: function (depsAndConstraints) {
@@ -1049,6 +1030,16 @@ Object.assign(ProjectContext.prototype, {
         version && add(constraintObject.package, version);
       });
     });
+
+    // Pre-release versions installed in NpmCatalog are also anticipated.
+    if (self.npmCatalog && self.npmCatalog.initialized) {
+      for (const packageName of self.npmCatalog.getAllPackageNames()) {
+        const versionRecord = self.npmCatalog.getLatestVersion(packageName);
+        if (versionRecord) {
+          add(packageName, versionRecord.version);
+        }
+      }
+    }
 
     // Pre-release versions we decided to use in the past are anticipated.
     _.each(cachedVersions, function (version, packageName) {

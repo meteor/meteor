@@ -491,4 +491,58 @@ describe("authoring manifest generator and test-packages target resolution", () 
       ws.cleanup();
     }
   });
+
+  test("emits schemaVersion 1 and validates isopack.json identity for format isopack", () => {
+    const ws = createTempWorkspace();
+    try {
+      const validIsoDir = path.join(ws.rootDir, "valid-iso");
+      writeNpmMeteorPackage(validIsoDir, {
+        name: "@acme/iso-pkg",
+        version: "1.4.0",
+        isopackJson: {
+          "isopack-2": {
+            name: "acme:iso-pkg",
+            version: "1.4.0",
+            summary: "Prebuilt canonical isopack",
+            builds: [],
+          },
+        },
+      });
+
+      const validRes = writeNpmManifestForPackage(validIsoDir, {
+        format: "isopack",
+        packageSource: {
+          name: "acme:iso-pkg",
+          version: "1.4.0",
+          metadata: { summary: "Prebuilt canonical isopack" },
+        },
+      });
+      expect(validRes.ok).toBe(true);
+      if (validRes.ok) {
+        expect(validRes.wroteFile).toBe(true);
+        expect(validRes.packageJson.meteor).toEqual({
+          packageName: "acme:iso-pkg",
+          format: "isopack",
+          isopackDir: "./isopack",
+          schemaVersion: 1,
+        });
+        expect(validRes.descriptor.schemaVersion).toBe(1);
+      }
+
+      const mismatchRes = writeNpmManifestForPackage(validIsoDir, {
+        format: "isopack",
+        dryRun: true,
+        packageSource: {
+          name: "acme:iso-pkg",
+          version: "1.5.0",
+        },
+      });
+      expect(mismatchRes).toEqual({
+        ok: false,
+        error: expect.stringContaining("does not match package.json version"),
+      });
+    } finally {
+      ws.cleanup();
+    }
+  });
 });

@@ -113,6 +113,7 @@ export interface NpmMeteorManifest {
   format?: NpmMeteorPackageFormat;
   packageJs?: string;
   isopackDir?: string;
+  schemaVersion?: number;
 }
 
 export interface NpmPackageDescriptor {
@@ -123,13 +124,14 @@ export interface NpmPackageDescriptor {
   sourceRoot: string;
   packageJsPath: string | null;
   isopackDirPath: string | null;
+  schemaVersion?: number;
   integrity: string;
   isWorkspaceSymlink: boolean;
 }
 
 export interface NpmCatalogConflict {
   packageName: string;
-  kind: "duplicate-npm-package" | "duplicate-version";
+  kind: "duplicate-npm-package" | "duplicate-version" | "trust-mismatch";
   existing: {
     npmName: string;
     version: string;

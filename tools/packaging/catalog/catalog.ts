@@ -1,3 +1,4 @@
+import * as packageVersionParser from "../package-version-parser";
 import type {
   BuildmessageBoundary,
   Catalog,
@@ -231,6 +232,30 @@ function acceptNonEmpty(result: unknown): boolean {
   return true;
 }
 
+function compareVersions(a: string, b: string): number {
+  try {
+    return packageVersionParser.compare(a, b);
+  } catch {
+    return a.localeCompare(b);
+  }
+}
+
+function resolveMaybePromise<T, R>(
+  value: MaybePromise<T>,
+  fn: (resolved: T) => MaybePromise<R>
+): MaybePromise<R> {
+  return isPromise(value) ? value.then(fn) : fn(value);
+}
+
+function resolveMaybePromiseList<T, R>(
+  values: Array<MaybePromise<T>>,
+  fn: (resolved: T[]) => R
+): MaybePromise<R> {
+  return values.some(isPromise)
+    ? Promise.all(values).then(fn)
+    : fn(values as T[]);
+}
+
 /**
  * Queries an ordered stack of catalogs uniformly. Supports both the legacy
  * 2-argument `(localCatalog, otherCatalog)` form and an ordered array of layers.
@@ -318,15 +343,57 @@ export class LayeredCatalog implements Catalog {
   }
 
   getSortedVersions(name: string): MaybePromise<string[]> {
-    return this._returnFirst("getSortedVersions", [name], acceptNonEmpty);
+    return this._mergeAfterLocal(
+      "getSortedVersions",
+      name,
+      (lists) => Array.from(new Set(lists.flat())).sort(compareVersions)
+    );
   }
 
   getSortedVersionRecords(name: string): MaybePromise<VersionRecord[]> {
-    return this._returnFirst(
-      "getSortedVersionRecords",
-      [name],
-      acceptNonEmpty
-    );
+    return this._mergeAfterLocal("getSortedVersionRecords", name, (lists) => {
+      const byVersion = new Map<string, VersionRecord>();
+      for (const records of lists) {
+        for (const record of records) {
+          // Prefer earlier layers on exact version ties.
+          if (!byVersion.has(record.version)) {
+            byVersion.set(record.version, record);
+          }
+        }
+      }
+      return Array.from(byVersion.values()).sort((a, b) =>
+        compareVersions(a.version, b.version)
+      );
+    });
+  }
+
+  private _mergeAfterLocal<Item>(
+    method: "getSortedVersions" | "getSortedVersionRecords",
+    name: string,
+    merge: (lists: Item[][]) => Item[]
+  ): MaybePromise<Item[]> {
+    const queryLayer = (layer: Catalog): MaybePromise<Item[]> => {
+      const fn = layer[method] as (pkgName: string) => MaybePromise<Item[]>;
+      return fn.call(layer, name);
+    };
+
+    if (this.catalogs.length === 1) {
+      return queryLayer(this.catalogs[0]);
+    }
+
+    return resolveMaybePromise(queryLayer(this.catalogs[0]), (localItems) => {
+      // LocalCatalog strictly shadows lower layers when present.
+      if (acceptNonEmpty(localItems)) {
+        return localItems;
+      }
+      if (this.catalogs.length === 2) {
+        return queryLayer(this.catalogs[1]);
+      }
+      return resolveMaybePromiseList(
+        this.catalogs.slice(1).map(queryLayer),
+        merge
+      );
+    });
   }
 
   async getVersion(name: string, version: string): Promise<VersionRecord | null> {

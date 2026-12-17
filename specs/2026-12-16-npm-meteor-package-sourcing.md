@@ -331,18 +331,18 @@ Only five areas outside `tools/packaging/` require behavioral updates:
 - [x] Phase 5: Replace `sqlite3`, `kexec`, `pathwatcher`, and `vscode-nsfw` with `node:sqlite`, `child_process.spawn`, and `fs.watch` / `fs.watchFile` fallback across [dev-bundle-tool-package.js](../scripts/dev-bundle-tool-package.js), [generate-dev-bundle.sh](../scripts/generate-dev-bundle.sh), [dev-bundle.js](../tools/cli/dev-bundle.js), [catalog-remote.js](../tools/packaging/catalog/catalog-remote.js), [main.js](../tools/cli/main.js), [safe-watcher.ts](../tools/fs/safe-watcher.ts), and [safe-watcher-legacy.ts](../tools/fs/safe-watcher-legacy.ts).
 - [x] Phase 5: Verify `dev_bundle` generation and unit/CLI tests pass without source native addon compilation (`npm_config_build_from_source` unnecessary).
 - [x] Phase 6: Add opt-in artifact reuse and direct output in [generate-dev-bundle.sh](../scripts/generate-dev-bundle.sh), unit-tested smoke verifier [verify-dev-bundle-smoke.js](../scripts/ci/verify-dev-bundle-smoke.js), path-filtered [dev-bundle-smoke.yml](../.github/workflows/dev-bundle-smoke.yml) workflow, and [ensure-dev-bundle.sh](../scripts/ci/ensure-dev-bundle.sh) wiring into [test-tools.yml](../.github/workflows/test-tools.yml) and [prepare-e2e/action.yml](../.github/actions/prepare-e2e/action.yml).
-- [ ] Phase 7 (Layer 0): Implement `LayeredCatalog` non-local version merging, `meteor.packageMap` trust mapping, and canonical `"format": "isopack"` metadata/integrity checks.
+- [x] Phase 7 (Layer 0): Implement `LayeredCatalog` non-local version merging, `meteor.packageMap` trust mapping, and canonical `"format": "isopack"` metadata/integrity checks.
 - [ ] Layer 1 (future PRs — deferred): Implement `@meteorjs/catalog` snapshot schema, release publishing, Tropohouse npm build fetcher with checksum verification, and Atmosphere/npm dual-publish parity checks.
 - [ ] Layer 2 (future PRs — deferred): Shift default resolution to `package.json` + `@meteorjs/release`, distribute `meteor-tool` via npm, and remove [catalog-remote.js](../tools/packaging/catalog/catalog-remote.js) and Atmosphere fetch paths in [tropohouse.js](../tools/packaging/tropohouse.js) after one transition cycle.
 
 ## Verification results
 
-Executed at commit `5d18731d16` (before this spec amendment):
+Executed after Phase 7 implementation (Layer 0 complete for PR #15106):
 
 - `npm run types:packaging` — passed (`0 errors`).
 - `npm run fmt:check` — passed (`104 files`).
 - `npm run lint` — passed (`0 warnings and 0 errors`, `118 files`).
-- `npm run test:unit` — passed (`Test Suites: 53 passed, 53 total`, `Tests: 617 passed, 617 total`).
+- `npm run test:unit` — passed (`Test Suites: 53 passed, 53 total`, `Tests: 621 passed, 621 total`).
 - `./meteor --arch`, `./meteor --get-ready`, and `./dev_bundle/bin/node ./scripts/ci/verify-dev-bundle-smoke.js` — passed (`os.osx.arm64`, `bundle=26.15.0.1, node=v26.15.0, npm=11.20.0, mongo=8.0.29, toolAddons=@parcel/watcher-darwin-arm64/watcher.node`).
 
 Previously executed on Phase 6 workflow/build edits (prior to `5d18731d16`):
@@ -358,6 +358,6 @@ Acceptance status:
 - **Phase 2:** Passed in unit and offline `npm install` / `file:*.tgz` tests (`installNpmMeteorPackage`, `writeNpmManifestForPackage`, `resolveTestPackageTarget`). End-to-end `meteor test-packages` CLI execution skipped locally — tracked in CI.
 - **Phase 3–4:** Passed in unit and offline simulation tests (`release.load` via `@meteorjs/release`, `getAutoActivatedNpmPackages`, `isAtmosphereEnabled`, zero calls to `catalog.official`). Live npm registry publishing and Layer 2 deletion are deferred to future PRs.
 - **Phase 5:** Passed across tool manifest tests, script syntax check, plain Node `dev-bundle.js` load, `node:sqlite` (`RemoteCatalog` + `readReleaseToolFromDb`), real `spawnSpringboardProcess` signal/exit checks, watcher fallback unit tests, and local `scripts/generate-dev-bundle.sh` build (`dev_bundle_Darwin_arm64_26.15.0.1.tar.gz`, `1m8s`).
-- **Phase 6:** Passed locally across script/YAML checks, 5 unit tests in [verify-dev-bundle-smoke.test.js](../scripts/ci/verify-dev-bundle-smoke.test.js), 3 unit tests in [ensure-dev-bundle.test.js](../scripts/ci/ensure-dev-bundle.test.js), 5 Node tests in [test-tools-cache-keys.test.js](../scripts/ci/test-tools-cache-keys.test.js), checkout `verify-dev-bundle-smoke.js` (`5d18731d16`), and the warm-reuse build; Linux CI runner checks are running against `5d18731d16` on PR #15106.
-- **Phase 7:** Pending (specified in this amendment; implementation deferred to next slice).
+- **Phase 6:** Passed locally across script/YAML checks, 5 unit tests in [verify-dev-bundle-smoke.test.js](../scripts/ci/verify-dev-bundle-smoke.test.js), 3 unit tests in [ensure-dev-bundle.test.js](../scripts/ci/ensure-dev-bundle.test.js), 5 Node tests in [test-tools-cache-keys.test.js](../scripts/ci/test-tools-cache-keys.test.js), checkout `verify-dev-bundle-smoke.js` (`5d18731d16`), and the warm-reuse build; Linux CI runner checks await push on PR #15106.
+- **Phase 7:** Passed across unit tests in [catalog.test.ts](../tools/packaging/catalog/catalog.test.ts), [package-map.test.ts](../tools/packaging/package-map.test.ts), [catalog-npm.test.ts](../tools/packaging/catalog/catalog-npm.test.ts), and [npm-package-cli.test.ts](../tools/packaging/npm-package-cli.test.ts), strict `types:packaging`, and local `./meteor --get-ready` + `verify-dev-bundle-smoke.js` (`Layer 0` wrapped up for PR #15106).
 - **Layers 1–2:** Deferred to future PRs.

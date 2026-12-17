@@ -76,7 +76,7 @@ export class PackageMap {
       const npmDescriptor =
         this._npmCatalog &&
         this._npmCatalog.getPackageDescriptor(packageName);
-      if (npmDescriptor) {
+      if (npmDescriptor && npmDescriptor.version === version) {
         this._map[packageName] = {
           kind: "npm",
           version,

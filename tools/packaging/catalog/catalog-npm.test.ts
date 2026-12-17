@@ -126,7 +126,7 @@ describe("parseNpmMeteorManifest and detectWorkspaceSymlink", () => {
       if (srcParsed.ok) {
         expect(srcParsed.descriptor.packageName).toBe("scope:src-pkg");
         expect(srcParsed.descriptor.format).toBe("source");
-        expect(srcParsed.descriptor.integrity).toMatch(/^[a-f0-9]{64}$/);
+        expect(srcParsed.descriptor.integrity).toMatch(/^[a-f0-9]{128}$/);
       }
 
       const escapePkg = parseNpmMeteorManifest(
@@ -467,8 +467,10 @@ describe("NpmCatalog", () => {
       ]);
 
       expect(await layered.getSortedVersions("acme:prebuilt")).toEqual([
+        "0.1.0",
         "2.1.0",
       ]);
+      expect(await layered.getSortedVersions("local:pkg")).toEqual(["9.0.0"]);
       await expect(layered.getPackage("remote:only")).resolves.toMatchObject({
         name: "remote:only",
       });
@@ -543,6 +545,8 @@ describe("NpmCatalog", () => {
         path.join(isoEscapeDir, "iso", "isopack.json"),
         JSON.stringify({
           "isopack-2": {
+            name: "acme:iso-escape",
+            version: "1.0.0",
             builds: [{ arch: "os", path: "escape.json" }],
           },
         })
@@ -578,6 +582,8 @@ describe("NpmCatalog", () => {
         path.join(multiArchDir, "iso", "isopack.json"),
         JSON.stringify({
           "isopack-2": {
+            name: "acme:multi-arch",
+            version: "1.2.0",
             builds: [
               { arch: "os", path: "os.json" },
               { arch: "web.browser", path: "web.json" },
@@ -620,6 +626,217 @@ describe("NpmCatalog", () => {
       expect(multiVer?.dependencies.check).toEqual({
         constraint: "1.3.0",
         references: [{ arch: "web.browser", implied: true }],
+      });
+    } finally {
+      ws.cleanup();
+    }
+  });
+
+  test("enforces app-level meteor.packageMap trust mapping and allows unmapped packages", async () => {
+    const ws = createTempWorkspace();
+    try {
+      const trustedDir = path.join(ws.rootDir, "pkg-trusted");
+      const untrustedDir = path.join(ws.rootDir, "pkg-untrusted");
+      const unmappedDir = path.join(ws.rootDir, "pkg-unmapped");
+
+      writeNpmMeteorPackage(trustedDir, {
+        name: "@trusted/widget",
+        version: "1.0.0",
+        meteor: { packageName: "acme:widget", format: "source" },
+        packageJsContent:
+          "Package.describe({ name: 'acme:widget', version: '1.0.0' });\n",
+      });
+      writeNpmMeteorPackage(untrustedDir, {
+        name: "@evil/widget",
+        version: "1.0.0",
+        meteor: { packageName: "acme:widget", format: "source" },
+        packageJsContent:
+          "Package.describe({ name: 'acme:widget', version: '1.0.0' });\n",
+      });
+      writeNpmMeteorPackage(unmappedDir, {
+        name: "@acme/extra",
+        version: "1.0.0",
+        meteor: { packageName: "acme:extra", format: "source" },
+        packageJsContent:
+          "Package.describe({ name: 'acme:extra', version: '1.0.0' });\n",
+      });
+
+      const appAllowedDir = path.join(ws.rootDir, "app-allowed");
+      writeNpmMeteorPackage(appAllowedDir, {
+        name: "app-allowed",
+        version: "1.0.0",
+        dependencies: {
+          "@trusted/widget": "1.0.0",
+          "@acme/extra": "1.0.0",
+        },
+        extraFiles: {},
+      });
+      const allowedPkgJsonPath = path.join(appAllowedDir, "package.json");
+      const allowedPkgJson = JSON.parse(
+        fs.readFileSync(allowedPkgJsonPath, "utf8")
+      ) as Record<string, unknown>;
+      allowedPkgJson.meteor = {
+        packageMap: {
+          "acme:widget": "@trusted/widget",
+        },
+      };
+      fs.writeFileSync(allowedPkgJsonPath, JSON.stringify(allowedPkgJson, null, 2));
+      installHoistedFixture(appAllowedDir, "@trusted/widget", trustedDir);
+      installHoistedFixture(appAllowedDir, "@acme/extra", unmappedDir);
+
+      const allowedCatalog = new NpmCatalog();
+      await allowedCatalog.initialize({ projectDir: appAllowedDir });
+      expect(allowedCatalog.getErrors()).toEqual([]);
+      expect(allowedCatalog.getPackageDescriptor("acme:widget")?.npmName).toBe(
+        "@trusted/widget"
+      );
+      expect(allowedCatalog.getPackageDescriptor("acme:extra")?.npmName).toBe(
+        "@acme/extra"
+      );
+
+      const appSpoofedDir = path.join(ws.rootDir, "app-spoofed");
+      writeNpmMeteorPackage(appSpoofedDir, {
+        name: "app-spoofed",
+        version: "1.0.0",
+        dependencies: {
+          "@evil/widget": "1.0.0",
+        },
+      });
+      const spoofedPkgJsonPath = path.join(appSpoofedDir, "package.json");
+      const spoofedPkgJson = JSON.parse(
+        fs.readFileSync(spoofedPkgJsonPath, "utf8")
+      ) as Record<string, unknown>;
+      spoofedPkgJson.meteor = {
+        packageMap: {
+          "acme:widget": "@trusted/widget",
+          "INVALID_METEOR": "@trusted/widget",
+          "acme:bad-target": "../escape",
+        },
+      };
+      fs.writeFileSync(spoofedPkgJsonPath, JSON.stringify(spoofedPkgJson, null, 2));
+      installHoistedFixture(appSpoofedDir, "@evil/widget", untrustedDir);
+
+      const spoofedCatalog = new NpmCatalog();
+      await spoofedCatalog.initialize({ projectDir: appSpoofedDir });
+      expect(spoofedCatalog.getPackage("acme:widget")).toBeNull();
+      expect(spoofedCatalog.getConflicts()).toEqual([
+        expect.objectContaining({
+          packageName: "acme:widget",
+          kind: "trust-mismatch",
+          existing: expect.objectContaining({ npmName: "@trusted/widget" }),
+          conflicting: expect.objectContaining({ npmName: "@evil/widget" }),
+        }),
+      ]);
+      expect(
+        spoofedCatalog.getErrors().some((msg) => msg.includes("Untrusted npm package"))
+      ).toBe(true);
+      expect(
+        spoofedCatalog.getErrors().some((msg) => msg.includes("Invalid Meteor package name"))
+      ).toBe(true);
+      expect(
+        spoofedCatalog.getErrors().some((msg) => msg.includes("Invalid npm package target"))
+      ).toBe(true);
+    } finally {
+      ws.cleanup();
+    }
+  });
+
+  test("validates canonical format isopack name, version, schemaVersion, and plugin paths", () => {
+    const ws = createTempWorkspace();
+    try {
+      const outsidePlugin = path.join(ws.rootDir, "outside-plugin.json");
+      fs.writeFileSync(outsidePlugin, JSON.stringify({}));
+
+      const wrongNameDir = path.join(ws.rootDir, "wrong-name");
+      writeNpmMeteorPackage(wrongNameDir, {
+        name: "@acme/iso-check",
+        version: "1.0.0",
+        meteor: { packageName: "acme:iso-check", format: "isopack" },
+        isopackJson: {
+          "isopack-2": {
+            name: "acme:different",
+            version: "1.0.0",
+            builds: [],
+          },
+        },
+      });
+      const wrongNameResult = parseNpmMeteorManifest(
+        JSON.parse(fs.readFileSync(path.join(wrongNameDir, "package.json"), "utf8")),
+        wrongNameDir
+      );
+      expect(wrongNameResult).toEqual({
+        ok: false,
+        skip: false,
+        error: expect.stringContaining("does not match meteor.packageName"),
+      });
+
+      const wrongVersionDir = path.join(ws.rootDir, "wrong-version");
+      writeNpmMeteorPackage(wrongVersionDir, {
+        name: "@acme/iso-ver",
+        version: "1.0.0",
+        meteor: { packageName: "acme:iso-ver", format: "isopack" },
+        isopackJson: {
+          "isopack-2": {
+            name: "acme:iso-ver",
+            version: "2.0.0",
+            builds: [],
+          },
+        },
+      });
+      const wrongVersionResult = parseNpmMeteorManifest(
+        JSON.parse(
+          fs.readFileSync(path.join(wrongVersionDir, "package.json"), "utf8")
+        ),
+        wrongVersionDir
+      );
+      expect(wrongVersionResult).toEqual({
+        ok: false,
+        skip: false,
+        error: expect.stringContaining("does not match package.json version"),
+      });
+
+      const badSchemaResult = parseNpmMeteorManifest(
+        {
+          name: "@acme/iso-schema",
+          version: "1.0.0",
+          meteor: {
+            packageName: "acme:iso-schema",
+            format: "isopack",
+            schemaVersion: 2,
+          },
+        },
+        wrongNameDir
+      );
+      expect(badSchemaResult).toEqual({
+        ok: false,
+        skip: false,
+        error: expect.stringContaining('unsupported "meteor.schemaVersion": 2'),
+      });
+
+      const escapingPluginDir = path.join(ws.rootDir, "escaping-plugin");
+      writeNpmMeteorPackage(escapingPluginDir, {
+        name: "@acme/iso-plugin",
+        version: "1.0.0",
+        meteor: { packageName: "acme:iso-plugin", format: "isopack" },
+        isopackJson: {
+          "isopack-2": {
+            name: "acme:iso-plugin",
+            version: "1.0.0",
+            plugins: [{ name: "my-plugin", arch: "os", path: "../outside-plugin.json" }],
+            builds: [],
+          },
+        },
+      });
+      const escapingPluginResult = parseNpmMeteorManifest(
+        JSON.parse(
+          fs.readFileSync(path.join(escapingPluginDir, "package.json"), "utf8")
+        ),
+        escapingPluginDir
+      );
+      expect(escapingPluginResult).toEqual({
+        ok: false,
+        skip: false,
+        error: expect.stringContaining("escapes the package root"),
       });
     } finally {
       ws.cleanup();

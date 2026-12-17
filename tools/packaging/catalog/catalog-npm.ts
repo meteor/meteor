@@ -31,10 +31,13 @@ export interface NpmPackageEntry {
   versionRecord: VersionRecord;
 }
 
+export const CANONICAL_ISOPACK_SCHEMA_VERSION = 1;
+
 export interface NpmCatalogInitializeOptions {
   projectDir?: string | null;
   buildingIsopackets?: boolean;
   buildingSelfTestCatalog?: boolean;
+  packageMap?: Record<string, string> | null;
 }
 
 export type ParseNpmMeteorManifestResult =
@@ -51,6 +54,12 @@ interface RawPackageJson {
   meteor?: unknown;
 }
 
+interface RawPluginJson {
+  name?: unknown;
+  arch?: unknown;
+  path?: unknown;
+}
+
 interface RawIsopackJson {
   name?: unknown;
   version?: unknown;
@@ -60,7 +69,7 @@ interface RawIsopackJson {
   prodOnly?: unknown;
   testOnly?: unknown;
   devOnly?: unknown;
-  plugins?: unknown[];
+  plugins?: Array<RawPluginJson | unknown>;
   builds?: Array<{ arch?: string; path?: string }>;
 }
 
@@ -349,7 +358,21 @@ export function parseNpmMeteorManifest(
   }
   const format: NpmMeteorPackageFormat = formatRaw;
 
-  const hash = crypto.createHash("sha256");
+  let schemaVersion: number | undefined;
+  if (raw.meteor.schemaVersion !== undefined) {
+    if (raw.meteor.schemaVersion !== CANONICAL_ISOPACK_SCHEMA_VERSION) {
+      return {
+        ok: false,
+        skip: false,
+        error: `Package "${npmName}" has unsupported "meteor.schemaVersion": ${String(raw.meteor.schemaVersion)}. Expected ${CANONICAL_ISOPACK_SCHEMA_VERSION}.`,
+      };
+    }
+    schemaVersion = CANONICAL_ISOPACK_SCHEMA_VERSION;
+  } else if (format === "isopack") {
+    schemaVersion = CANONICAL_ISOPACK_SCHEMA_VERSION;
+  }
+
+  const hash = crypto.createHash("sha512");
   hash.update(npmName);
   hash.update("\0");
   hash.update(version);
@@ -430,6 +453,13 @@ export function parseNpmMeteorManifest(
         error: `Package "${npmName}" is missing isopack.json in "${isopackDirField}".`,
       };
     }
+    const isoMeta = extractIsopackVersionMetadata(contained.resolvedPath, {
+      expectedPackageName: packageName,
+      expectedVersion: version,
+    });
+    if (!isoMeta.ok) {
+      return { ok: false, skip: false, error: isoMeta.error };
+    }
     isopackDirPath = contained.resolvedPath;
     hashDirectoryContents(hash, contained.resolvedPath);
   }
@@ -444,6 +474,7 @@ export function parseNpmMeteorManifest(
       sourceRoot: path.resolve(packageDir),
       packageJsPath,
       isopackDirPath,
+      ...(schemaVersion !== undefined ? { schemaVersion } : {}),
       integrity: hash.digest("hex"),
       isWorkspaceSymlink: Boolean(options.isWorkspaceSymlink),
     },
@@ -565,7 +596,11 @@ type ExtractIsopackMetadataResult =
   | { ok: false; error: string };
 
 function extractIsopackVersionMetadata(
-  isopackDirPath: string
+  isopackDirPath: string,
+  options: {
+    expectedPackageName?: string;
+    expectedVersion?: string;
+  } = {}
 ): ExtractIsopackMetadataResult {
   const isopackJsonCheck = resolveContainedPath(
     isopackDirPath,
@@ -603,6 +638,66 @@ function extractIsopackVersionMetadata(
         ? rawMain["isopack-1"]
         : rawMain
   ) as RawIsopackJson;
+
+  if (options.expectedPackageName !== undefined) {
+    const isoName =
+      typeof mainJson.name === "string" ? mainJson.name.trim() : "";
+    if (!isoName) {
+      return {
+        ok: false,
+        error: `Invalid isopack.json in "${isopackDirPath}": missing package "name".`,
+      };
+    }
+    if (isoName !== options.expectedPackageName) {
+      return {
+        ok: false,
+        error: `Isopack name "${isoName}" in "${isopackDirPath}" does not match meteor.packageName "${options.expectedPackageName}".`,
+      };
+    }
+  }
+
+  if (options.expectedVersion !== undefined) {
+    const isoVersion =
+      typeof mainJson.version === "string" ? mainJson.version.trim() : "";
+    if (!isoVersion) {
+      return {
+        ok: false,
+        error: `Invalid isopack.json in "${isopackDirPath}": missing package "version".`,
+      };
+    }
+    if (isoVersion !== options.expectedVersion) {
+      return {
+        ok: false,
+        error: `Isopack version "${isoVersion}" in "${isopackDirPath}" does not match package.json version "${options.expectedVersion}".`,
+      };
+    }
+  }
+
+  const plugins = Array.isArray(mainJson.plugins) ? mainJson.plugins : [];
+  for (const plugin of plugins) {
+    if (isPlainObject(plugin) && plugin.path !== undefined) {
+      if (typeof plugin.path !== "string") {
+        return {
+          ok: false,
+          error: `Malformed plugin entry in ${isopackJsonCheck.resolvedPath}.`,
+        };
+      }
+      const pluginCheck = resolveContainedPath(
+        isopackDirPath,
+        plugin.path,
+        "plugin.path"
+      );
+      if (!pluginCheck.ok) {
+        return { ok: false, error: pluginCheck.error };
+      }
+      if (!fs.existsSync(pluginCheck.resolvedPath)) {
+        return {
+          ok: false,
+          error: `Missing isopack plugin file "${plugin.path}" in "${isopackDirPath}".`,
+        };
+      }
+    }
+  }
 
   const dependencies: Record<string, PackageDependencyConstraint> = {};
   const builds = Array.isArray(mainJson.builds) ? mainJson.builds : [];
@@ -753,11 +848,24 @@ export class NpmCatalog implements Catalog {
       return;
     }
 
+    const trustMap = this._resolveTrustMap(
+      rootPkgJson,
+      rootPkgJsonPath,
+      options.packageMap
+    );
+
+    const rootDepNames = Array.from(
+      new Set([
+        ...collectDependencyNames(rootPkgJson, true),
+        ...Object.values(trustMap),
+      ])
+    );
+
     const visitedRealPkgJsons = new Set<string>();
     const queue: Array<{ fromPkgJsonPath: string; depNames: string[] }> = [
       {
         fromPkgJsonPath: rootPkgJsonPath,
-        depNames: collectDependencyNames(rootPkgJson, true),
+        depNames: rootDepNames,
       },
     ];
 
@@ -826,6 +934,33 @@ export class NpmCatalog implements Catalog {
         }
 
         const descriptor = manifestResult.descriptor;
+        if (hasOwn.call(trustMap, descriptor.packageName)) {
+          const trustedNpmName = trustMap[descriptor.packageName];
+          if (descriptor.npmName !== trustedNpmName) {
+            const message =
+              `Untrusted npm package "${descriptor.npmName}" claims Meteor package ` +
+              `"${descriptor.packageName}", which is pinned to "${trustedNpmName}" ` +
+              `in meteor.packageMap.`;
+            this._conflicts.push({
+              packageName: descriptor.packageName,
+              kind: "trust-mismatch",
+              existing: {
+                npmName: trustedNpmName,
+                version: "",
+                sourceRoot: rootPkgJsonPath,
+              },
+              conflicting: {
+                npmName: descriptor.npmName,
+                version: descriptor.version,
+                sourceRoot: descriptor.sourceRoot,
+              },
+              message,
+            });
+            this._recordError(message, { file: realPkgJsonPath });
+            continue;
+          }
+        }
+
         await this._registerPackage(descriptor, options);
 
         // Traverse transitive dependencies only for packages that participate in Meteor.
@@ -898,7 +1033,13 @@ export class NpmCatalog implements Catalog {
     }
 
     if (descriptor.format === "isopack" && descriptor.isopackDirPath) {
-      const metaResult = extractIsopackVersionMetadata(descriptor.isopackDirPath);
+      const metaResult = extractIsopackVersionMetadata(
+        descriptor.isopackDirPath,
+        {
+          expectedPackageName: descriptor.packageName,
+          expectedVersion: descriptor.version,
+        }
+      );
       if (!metaResult.ok) {
         this._recordError(metaResult.error, { file: descriptor.isopackDirPath });
         return;
@@ -1034,6 +1175,58 @@ export class NpmCatalog implements Catalog {
         packageSource.testName
       );
     }
+  }
+
+  private _resolveTrustMap(
+    rootPkgJson: RawPackageJson,
+    rootPkgJsonPath: string,
+    explicitPackageMap?: Record<string, string> | null
+  ): Record<string, string> {
+    const rawMap: unknown =
+      explicitPackageMap !== undefined
+        ? explicitPackageMap
+        : isPlainObject(rootPkgJson.meteor)
+          ? rootPkgJson.meteor.packageMap
+          : undefined;
+
+    const resolved: Record<string, string> = {};
+    if (rawMap === undefined || rawMap === null) {
+      return resolved;
+    }
+
+    if (!isPlainObject(rawMap)) {
+      this._recordError(
+        `Invalid "meteor.packageMap" in ${rootPkgJsonPath}: expected an object mapping Meteor package names to npm package names.`,
+        { file: rootPkgJsonPath }
+      );
+      return resolved;
+    }
+
+    for (const [rawMeteorPkg, rawNpmPkg] of Object.entries(rawMap)) {
+      const meteorPkg = rawMeteorPkg.trim();
+      try {
+        packageVersionParser.validatePackageName(meteorPkg);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        this._recordError(
+          `Invalid Meteor package name "${rawMeteorPkg}" in meteor.packageMap (${rootPkgJsonPath}): ${message}`,
+          { file: rootPkgJsonPath }
+        );
+        continue;
+      }
+
+      if (typeof rawNpmPkg !== "string" || !isValidNpmPackageName(rawNpmPkg)) {
+        this._recordError(
+          `Invalid npm package target for "${meteorPkg}" in meteor.packageMap (${rootPkgJsonPath}): ${String(rawNpmPkg)}.`,
+          { file: rootPkgJsonPath }
+        );
+        continue;
+      }
+
+      resolved[meteorPkg] = rawNpmPkg;
+    }
+
+    return resolved;
   }
 
   private _recordError(message: string, options?: { file?: string }): void {

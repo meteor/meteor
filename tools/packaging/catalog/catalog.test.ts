@@ -245,4 +245,92 @@ describe("LayeredCatalog and catalog state", () => {
       process.env = savedEnv;
     }
   });
+
+  test("merges non-local versions across layers while keeping local strictly shadowing", async () => {
+    const localRecord = makeVersion("local-shadow", "1.0.0");
+    const npmRecord = {
+      ...makeVersion("force-ssl-common", "1.1.3"),
+      description: "npm copy",
+    };
+    const remote112 = makeVersion("force-ssl-common", "1.1.2");
+    const remote113 = {
+      ...makeVersion("force-ssl-common", "1.1.3"),
+      description: "remote copy",
+    };
+
+    const syncLocal: Catalog = {
+      getAllPackageNames: () => ["local-shadow"],
+      getPackage: (name) => (name === "local-shadow" ? makePkg(name) : null),
+      getSortedVersions: (name) => (name === "local-shadow" ? ["1.0.0"] : []),
+      getSortedVersionRecords: (name) =>
+        name === "local-shadow" ? [localRecord] : [],
+      getVersion: () => null,
+      getLatestVersion: () => null,
+    };
+    const syncNpm: Catalog = {
+      getAllPackageNames: () => ["force-ssl-common", "local-shadow"],
+      getPackage: () => makePkg("force-ssl-common"),
+      getSortedVersions: (name) =>
+        name === "force-ssl-common" || name === "local-shadow" ? ["1.1.3"] : [],
+      getSortedVersionRecords: (name) =>
+        name === "force-ssl-common" ? [npmRecord] : [],
+      getVersion: (name, version) =>
+        name === "force-ssl-common" && version === "1.1.3" ? npmRecord : null,
+      getLatestVersion: () => npmRecord,
+    };
+    const syncRemote: Catalog = {
+      getAllPackageNames: () => ["force-ssl-common", "local-shadow"],
+      getPackage: () => makePkg("force-ssl-common"),
+      getSortedVersions: () => ["1.1.2", "1.1.3"],
+      getSortedVersionRecords: () => [remote112, remote113],
+      getVersion: (name, version) => {
+        if (name !== "force-ssl-common") return null;
+        if (version === "1.1.2") return remote112;
+        if (version === "1.1.3") return remote113;
+        return null;
+      },
+      getLatestVersion: () => remote113,
+    };
+
+    // Sync-only 3-layer catalog stays synchronous and preserves local shadowing.
+    const syncLayered = new LayeredCatalog([syncLocal, syncNpm, syncRemote]);
+    expect(syncLayered.getSortedVersions("local-shadow")).toEqual(["1.0.0"]);
+    expect(syncLayered.getSortedVersionRecords("local-shadow")).toEqual([
+      localRecord,
+    ]);
+    expect(syncLayered.getSortedVersions("force-ssl-common")).toEqual([
+      "1.1.2",
+      "1.1.3",
+    ]);
+    expect(syncLayered.getSortedVersionRecords("force-ssl-common")).toEqual([
+      remote112,
+      npmRecord,
+    ]);
+
+    // Async remote layer merges versions while preferring npm on exact 1.1.3 tie.
+    const asyncRemote: Catalog = {
+      getAllPackageNames: async () => syncRemote.getAllPackageNames(),
+      getPackage: async (name) => syncRemote.getPackage(name),
+      getSortedVersions: async (name) => syncRemote.getSortedVersions(name),
+      getSortedVersionRecords: async (name) =>
+        syncRemote.getSortedVersionRecords(name),
+      getVersion: async (name, version) => syncRemote.getVersion(name, version),
+      getLatestVersion: async (name) => syncRemote.getLatestVersion(name),
+    };
+    const asyncLayered = new LayeredCatalog([syncLocal, syncNpm, asyncRemote]);
+
+    expect(asyncLayered.getSortedVersions("local-shadow")).toEqual(["1.0.0"]);
+    await expect(
+      asyncLayered.getSortedVersions("force-ssl-common")
+    ).resolves.toEqual(["1.1.2", "1.1.3"]);
+    await expect(
+      asyncLayered.getSortedVersionRecords("force-ssl-common")
+    ).resolves.toEqual([remote112, npmRecord]);
+    await expect(
+      asyncLayered.getVersion("force-ssl-common", "1.1.2")
+    ).resolves.toEqual(remote112);
+    await expect(
+      asyncLayered.getVersion("force-ssl-common", "1.1.3")
+    ).resolves.toEqual(npmRecord);
+  });
 });

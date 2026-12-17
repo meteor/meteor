@@ -232,6 +232,41 @@ describe("PackageMap", () => {
 
     const subset = map.makeSubsetMap(["npm:pkg"]);
     expect(subset.getInfo("npm:pkg")?.kind).toBe("npm");
+
+    const fallbackMap = new PackageMap(
+      {
+        "force-ssl-common": "1.1.2",
+        "force-ssl-exact": "1.1.3",
+      },
+      {
+        npmCatalog: {
+          getPackageDescriptor: (name) => {
+            if (name === "force-ssl-common" || name === "force-ssl-exact") {
+              return {
+                packageName: name,
+                npmName: `@meteorjs/${name}`,
+                version: "1.1.3",
+                format: "source",
+                sourceRoot: `/app/node_modules/@meteorjs/${name}`,
+                packageJsPath: `/app/node_modules/@meteorjs/${name}/package.js`,
+                isopackDirPath: null,
+                integrity: "hash-fsc",
+                isWorkspaceSymlink: false,
+              };
+            }
+            return null;
+          },
+          getPackageSource: () => null,
+        },
+      }
+    );
+
+    expect(fallbackMap.getInfo("force-ssl-common")).toEqual({
+      kind: "versioned",
+      version: "1.1.2",
+      packageSource: null,
+    });
+    expect(fallbackMap.getInfo("force-ssl-exact")?.kind).toBe("npm");
   });
 });
 
