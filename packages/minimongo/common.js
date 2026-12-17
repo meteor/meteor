@@ -54,6 +54,16 @@ export const ELEMENT_OPERATORS = {
       }
 
       const collator = matcher && matcher._collator;
+      // For long lists, avoid calling a separate equality matcher per string
+      // on every document. Set equality is exact for uncollated strings.
+      if (!collator && operand.length >= 16 &&
+          operand.every(option => typeof option === 'string')) {
+        const strings = new Set(operand);
+        // Sparse lists can contribute undefined to the Set, but a hole
+        // must never match a missing field.
+        return value => typeof value === 'string' && strings.has(value);
+      }
+
       const elementMatchers = operand.map(option => {
         if (option instanceof RegExp) {
           return regexpElementMatcher(option);
