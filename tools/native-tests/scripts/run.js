@@ -7,6 +7,7 @@ const { resolveLanIp, startServer } = require("./server");
 const { bootSimulator } = require("./simulator");
 const { runFlow } = require("./maestro");
 const {
+  UPDATED_SERVER_VERSION,
   applyCordovaFixtureUpdate,
   readCordovaManifest,
   waitForCordovaManifestChange,
@@ -52,6 +53,10 @@ function updatedJunitPath(junitOut) {
   return junitOut.replace(/-launch\.xml$/, "-hcp-updated.xml");
 }
 
+function getHardTimeoutMs(platform) {
+  return (platform === "ios" ? 28 : 8) * 60_000;
+}
+
 async function run(argv) {
   let args;
   try {
@@ -79,17 +84,25 @@ async function run(argv) {
   await fs.ensureDir(JUNIT_DIR);
 
   const cleanup = [];
-  const cleanupAll = async () => {
-    while (cleanup.length) {
-      const fn = cleanup.pop();
-      try { await fn(); } catch (err) {
-        console.error("cleanup step failed:", err.message);
-      }
+  let cleanupPromise = null;
+  const cleanupAll = () => {
+    if (!cleanupPromise) {
+      cleanupPromise = (async () => {
+        while (cleanup.length) {
+          const fn = cleanup.pop();
+          try {
+            await fn();
+          } catch (err) {
+            console.error("cleanup step failed:", err.message);
+          }
+        }
+      })();
     }
+    return cleanupPromise;
   };
 
-  // A cold iOS run also compiles the Xcode simulator project.
-  const timeoutMs = (args.platform === "ios" ? 20 : 8) * 60_000;
+  // A cold iOS run compiles Xcode sources and installs the simulator bundle.
+  const timeoutMs = getHardTimeoutMs(args.platform);
   const hardTimeout = setTimeout(() => {
     console.error(`Hard timeout (${timeoutMs}ms) reached. Aborting.`);
     cleanupAll().finally(() => process.exit(EXIT_INFRA));
@@ -132,6 +145,7 @@ async function run(argv) {
     await waitForCordovaManifestChange({
       baseUrl: server.url,
       previousVersion: initialManifest.version,
+      expectedServerVersion: UPDATED_SERVER_VERSION,
     });
 
     const updated = await runFlow({
@@ -161,6 +175,7 @@ if (require.main === module) {
 module.exports = {
   parseArgs,
   updatedJunitPath,
+  getHardTimeoutMs,
   run,
   EXIT_PASS,
   EXIT_FLOW_FAIL,

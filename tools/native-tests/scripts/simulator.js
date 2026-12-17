@@ -1,6 +1,7 @@
 const execa = require("execa");
 
 const BOOT_TIMEOUT_MS = 300_000;
+const LOG_CAPTURE_TIMEOUT_MS = 30_000;
 const APP_ID = "com.meteor.smoke";
 
 async function sleep(ms) {
@@ -42,7 +43,7 @@ async function bootIos() {
       const { stdout } = await execa(
         "xcrun",
         ["simctl", "spawn", udid, "log", "show", "--last", "5m", "--style", "compact"],
-        { reject: false }
+        { reject: false, timeout: LOG_CAPTURE_TIMEOUT_MS }
       );
       const fs = require("fs-extra");
       await fs.outputFile(outPath, stdout);
@@ -97,7 +98,7 @@ async function bootAndroid() {
       const { stdout } = await execa(
         "adb",
         ["-s", deviceId, "logcat", "-d"],
-        { reject: false }
+        { reject: false, timeout: LOG_CAPTURE_TIMEOUT_MS }
       );
       const fs = require("fs-extra");
       await fs.outputFile(outPath, stdout);
