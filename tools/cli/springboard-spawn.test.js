@@ -119,4 +119,63 @@ describe("spawnSpringboardProcess", () => {
     ).rejects.toMatchObject({ code: "ENOENT" });
     expect(listenerCounts()).toEqual(beforeCounts);
   });
+
+  test("quotes Windows .cmd/.bat targets through cmd.exe with shell=false and spawns .exe directly", () => {
+    const calls = [];
+    const fakeSpawn = (command, args, opts) => {
+      calls.push({ command, args, opts });
+      return {
+        kill: jest.fn(),
+        once(event, cb) {
+          if (event === "exit") {
+            setImmediate(() => cb(0, null));
+          }
+        },
+      };
+    };
+
+    return Promise.all([
+      spawnSpringboardProcess(
+        "C:\\Program Files\\Meteor\\meteor.bat",
+        ["two words", "& calc"],
+        { isWindows: true, env: { ComSpec: "C:\\Windows\\cmd.exe" }, spawn: fakeSpawn }
+      ),
+      spawnSpringboardProcess(
+        "C:\\Program Files\\Meteor\\node.exe",
+        ["--version"],
+        { isWindows: true, spawn: fakeSpawn }
+      ),
+    ]).then(() => {
+      expect(calls[0].command).toBe("C:\\Windows\\cmd.exe");
+      expect(calls[0].opts.shell).toBe(false);
+      expect(calls[0].opts.windowsVerbatimArguments).toBe(true);
+      expect(calls[0].args.slice(0, 3)).toEqual(["/d", "/s", "/c"]);
+      expect(calls[0].args[3]).toContain('"two words"');
+      expect(calls[0].args[3]).toContain('"& calc"');
+
+      expect(calls[1].command).toBe("C:\\Program Files\\Meteor\\node.exe");
+      expect(calls[1].args).toEqual(["--version"]);
+      expect(calls[1].opts.shell).toBe(false);
+    });
+  });
+
+  if (process.platform !== "win32") {
+    test("re-delivers termination signal cleanly even when process listeners exist", () => {
+      const { spawnSync } = require("node:child_process");
+      const helperPath = path.resolve(__dirname, "springboard-spawn.js");
+      const res = spawnSync(
+        process.execPath,
+        [
+          "-e",
+          [
+            `const { exitWithSpringboardResult } = require(${JSON.stringify(helperPath)});`,
+            "process.on('SIGTERM', () => {});",
+            "exitWithSpringboardResult({ code: null, signal: 'SIGTERM' });",
+          ].join("\n"),
+        ],
+        { timeout: 5000 }
+      );
+      expect(res.signal).toBe("SIGTERM");
+    });
+  }
 });

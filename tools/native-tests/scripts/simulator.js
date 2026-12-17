@@ -37,7 +37,10 @@ async function bootIos() {
       await execa("xcrun", ["simctl", "install", udid, bundlePath]);
     },
     async uninstall() {
-      await execa("xcrun", ["simctl", "uninstall", udid, APP_ID], { reject: false });
+      await execa("xcrun", ["simctl", "uninstall", udid, APP_ID], {
+        reject: false,
+        timeout: LOG_CAPTURE_TIMEOUT_MS,
+      });
     },
     async captureLogs(outPath) {
       const { stdout } = await execa(
@@ -49,7 +52,10 @@ async function bootIos() {
       await fs.outputFile(outPath, stdout);
     },
     async shutdown() {
-      await execa("xcrun", ["simctl", "shutdown", udid], { reject: false });
+      await execa("xcrun", ["simctl", "shutdown", udid], {
+        reject: false,
+        timeout: LOG_CAPTURE_TIMEOUT_MS,
+      });
     },
   };
 }
@@ -92,7 +98,10 @@ async function bootAndroid() {
       await execa("adb", ["-s", deviceId, "install", "-r", bundlePath]);
     },
     async uninstall() {
-      await execa("adb", ["-s", deviceId, "uninstall", APP_ID], { reject: false });
+      await execa("adb", ["-s", deviceId, "uninstall", APP_ID], {
+        reject: false,
+        timeout: LOG_CAPTURE_TIMEOUT_MS,
+      });
     },
     async captureLogs(outPath) {
       const { stdout } = await execa(

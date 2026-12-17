@@ -70,4 +70,33 @@ describe("dev-bundle readReleaseToolFromDb", () => {
       errSpy.mockRestore();
     }
   });
+
+  test("distinguishes numeric-equivalent versions like 1.1 and 1.10 under STRING affinity", () => {
+    const dir = makeTempDir();
+    const dbPath = path.join(dir, "affinity.db");
+    const db = new DatabaseSync(dbPath);
+    try {
+      db.exec(
+        "CREATE TABLE releaseVersions (track STRING, version STRING, _id TEXT PRIMARY KEY, content TEXT)"
+      );
+      const insert = db.prepare("INSERT INTO releaseVersions VALUES (?, ?, ?, ?)");
+      insert.run(
+        "METEOR",
+        "1.1",
+        "rel-11",
+        JSON.stringify({ tool: "meteor-tool@1.1", track: "METEOR", version: "1.1" })
+      );
+      insert.run(
+        "METEOR",
+        "1.10",
+        "rel-110",
+        JSON.stringify({ tool: "meteor-tool@1.10", track: "METEOR", version: "1.10" })
+      );
+    } finally {
+      db.close();
+    }
+
+    expect(readReleaseToolFromDb(dbPath, "METEOR", "1.10")).toBe("meteor-tool@1.10");
+    expect(readReleaseToolFromDb(dbPath, "METEOR", "1.1")).toBe("meteor-tool@1.1");
+  });
 });

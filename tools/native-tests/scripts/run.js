@@ -105,7 +105,10 @@ async function run(argv) {
   const timeoutMs = getHardTimeoutMs(args.platform);
   const hardTimeout = setTimeout(() => {
     console.error(`Hard timeout (${timeoutMs}ms) reached. Aborting.`);
-    cleanupAll().finally(() => process.exit(EXIT_INFRA));
+    Promise.race([
+      cleanupAll(),
+      new Promise((resolve) => setTimeout(resolve, 45_000).unref()),
+    ]).finally(() => process.exit(EXIT_INFRA));
   }, timeoutMs);
   hardTimeout.unref();
 

@@ -237,7 +237,7 @@ function startNewWatcher(absPath: string): Entry {
 
             safeUnwatch();
 
-            unwatchFile(absPath, watchFileWrapper);
+            statUnwatch(absPath, watchFileWrapper);
         },
         _fire: fire
     };
@@ -310,6 +310,27 @@ function statWatch(
     }
 
     return statWatcher;
+}
+
+function statUnwatch(
+    absPath: string,
+    callback: (current: Stats, previous: Stats) => void,
+) {
+    const statWatcher = statWatchers[absPath];
+    if (!statWatcher) {
+        return;
+    }
+
+    const idx = statWatcher.changeListeners.indexOf(callback);
+    if (idx !== -1) {
+        statWatcher.changeListeners.splice(idx, 1);
+    }
+
+    if (statWatcher.changeListeners.length === 0) {
+        unwatchFile(absPath);
+        statWatcher.stat = null;
+        delete statWatchers[absPath];
+    }
 }
 
 function watchLibraryWatch(absPath: string, callback: EntryCallback): FSWatcher | null {

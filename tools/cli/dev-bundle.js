@@ -90,10 +90,19 @@ function readReleaseToolFromDb(dbPath, track, version) {
   let db = null;
   try {
     db = new DatabaseSync(dbPath, { readOnly: true });
-    const data = db
+    const rows = db
       .prepare("SELECT content FROM releaseVersions WHERE track=? AND version=?")
-      .get(track, version);
-    return data ? JSON.parse(data.content).tool : null;
+      .all(track, version);
+    for (const row of rows) {
+      const parsed = JSON.parse(row.content);
+      if (
+        (parsed.track === undefined || parsed.track === track) &&
+        (parsed.version === undefined || parsed.version === version)
+      ) {
+        return parsed.tool || null;
+      }
+    }
+    return null;
   } catch (error) {
     console.error(error.stack || error);
     return null;

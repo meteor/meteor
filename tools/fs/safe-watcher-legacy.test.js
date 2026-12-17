@@ -97,4 +97,26 @@ describe("safe-watcher-legacy using built-in fs.watch and watchFile", () => {
     expect(cb).toHaveBeenCalledWith("change");
     expect(() => legacyWatcher.addWatchRoot("/app")).not.toThrow();
   });
+
+  test("unregisters polling listener and stops delivering events when handle closes", () => {
+    jest.useFakeTimers();
+    try {
+      jest.spyOn(fs, "watch").mockImplementation(() => {
+        throw Object.assign(new Error("watch ENOSPC"), { code: "ENOSPC" });
+      });
+
+      const cb = jest.fn();
+      const handle = legacyWatcher.watch("/app/server/close-check.js", cb);
+      const pollCallback = mockWatchFile.mock.calls[0][2];
+
+      handle.close();
+      jest.runAllTimers();
+      expect(mockUnwatchFile).toHaveBeenCalledWith("/app/server/close-check.js");
+
+      pollCallback({ ino: 3, mtime: new Date(3000) }, { ino: 3, mtime: new Date(1000) });
+      expect(cb).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

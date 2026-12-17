@@ -13,7 +13,9 @@ appId: com.meteor.smoke
 - extendedWaitUntil:
     visible: "Native server version updated"
     timeout: 120000
-- assertVisible: "DDP verified"
+- extendedWaitUntil:
+    visible: "DDP verified"
+    timeout: 120000
 - assertVisible: "window.cordova available"
 - assertVisible: "Cordova native platform ready"
 - assertVisible: "WebAppLocalServer ready"

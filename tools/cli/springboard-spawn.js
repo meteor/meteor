@@ -2,6 +2,15 @@ const childProcess = require("child_process");
 
 const FORWARDED_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
 
+function quoteWindowsCmdArg(arg) {
+  const str = String(arg);
+  if (str.length === 0) {
+    return '""';
+  }
+  const escaped = str.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1');
+  return `"${escaped}"`;
+}
+
 /**
  * Spawn a springboarded Meteor executable, forwarding POSIX termination
  * signals and cleaning up all process listeners once the child finishes.
@@ -15,11 +24,26 @@ function spawnSpringboardProcess(executable, args, options = {}) {
   } = options;
 
   return new Promise((resolve, reject) => {
-    const child = spawn(executable, args, {
+    const isBatchWrapper = isWindows && /\.(?:cmd|bat)$/i.test(executable);
+    const spawnCommand = isBatchWrapper
+      ? env.ComSpec || "cmd.exe"
+      : executable;
+    const spawnArgs = isBatchWrapper
+      ? [
+          "/d",
+          "/s",
+          "/c",
+          `"${[executable, ...args].map(quoteWindowsCmdArg).join(" ")}"`,
+        ]
+      : args;
+    const spawnOptions = {
       env,
       stdio,
-      shell: isWindows,
-    });
+      shell: false,
+      ...(isBatchWrapper ? { windowsVerbatimArguments: true } : {}),
+    };
+
+    const child = spawn(spawnCommand, spawnArgs, spawnOptions);
 
     let cleanedUp = false;
     const signalHandlers = new Map();
@@ -63,6 +87,7 @@ function spawnSpringboardProcess(executable, args, options = {}) {
 
 function exitWithSpringboardResult({ code, signal }) {
   if (signal) {
+    process.removeAllListeners(signal);
     try {
       process.kill(process.pid, signal);
     } catch {
@@ -77,6 +102,7 @@ function exitWithSpringboardResult({ code, signal }) {
 
 module.exports = {
   FORWARDED_SIGNALS,
+  quoteWindowsCmdArg,
   spawnSpringboardProcess,
   exitWithSpringboardResult,
 };

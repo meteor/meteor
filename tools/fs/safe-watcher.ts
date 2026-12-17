@@ -588,6 +588,10 @@ export async function closeAllWatchers() {
   for (const root of Array.from(watchRoots)) {
     await safeUnsubscribeSub(root);
   }
+  for (const [absPath, info] of Array.from(pollingWatchers.entries())) {
+    unwatchFile(convertToOSPath(absPath), info.pollCallback);
+  }
+  pollingWatchers.clear();
 }
 
 function hasPriority(absPath: string) {

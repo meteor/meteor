@@ -157,6 +157,14 @@ test("falls back cleanly to watchFile polling when @parcel/watcher fails to load
       expect.any(Function)
     );
     handle.close();
+
+    isolatedSafeWatcher.watch("/app/imports/still-polling.js", jest.fn());
+    mockUnwatchFile.mockClear();
+    await isolatedSafeWatcher.closeAllWatchers();
+    expect(mockUnwatchFile).toHaveBeenCalledWith(
+      "/app/imports/still-polling.js",
+      expect.any(Function)
+    );
   } finally {
     mockParcelShouldFail = false;
     if (isolatedSafeWatcher) {
