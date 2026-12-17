@@ -694,6 +694,12 @@ EJSON.clone = (v) => {
 
   if (EJSON.isBinary(v)) {
     ret = EJSON.newBinary(v.length);
+    // Copy only the visible bytes of a view, including Node Buffer slices.
+    // The array polyfill returned on older platforms has no typed-array set.
+    if (typeof ret.set === "function") {
+      ret.set(v);
+      return ret;
+    }
     for (let i = 0; i < v.length; i++) {
       ret[i] = v[i];
     }

@@ -663,6 +663,24 @@ const newPolyfillBinary = (bytes) => {
   return binary;
 };
 
+Tinytest.add("ejson - clone copies just the binary view into independent storage", (test) => {
+  const inputs = [new Uint8Array([9, 1, 2, 3, 8])];
+  if (Meteor.isServer) {
+    inputs.push(Buffer.from([9, 1, 2, 3, 8]));
+  }
+  for (const input of inputs) {
+    const view = input.subarray(1, 4);
+    const copy = EJSON.clone(view);
+    test.isTrue(EJSON.isBinary(copy));
+    test.equal(Array.from(copy), [1, 2, 3]);
+    copy[0] = 7;
+    view[1] = 6;
+    test.equal(Array.from(input), [9, 1, 6, 3, 8]);
+    test.equal(Array.from(copy), [7, 2, 3]);
+    test.equal(EJSON.clone(input.subarray(2, 2)).length, 0);
+  }
+});
+
 Tinytest.add("ejson - isBinary accepts only arrays marked by newBinary", (test) => {
   test.isTrue(EJSON.isBinary(newPolyfillBinary([1, 2, 3])));
 
