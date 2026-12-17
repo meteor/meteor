@@ -185,6 +185,12 @@ Only five areas outside `tools/packaging/` require behavioral updates:
 - [main.js](../tools/cli/main.js) and [springboard-spawn.js](../tools/cli/springboard-spawn.js): Replace Unix `require('kexec')` in `springboard` / `oldSpringboard` with `child_process.spawn` plus signal forwarding matching Windows behavior.
 - [safe-watcher.ts](../tools/fs/safe-watcher.ts) and [safe-watcher-legacy.ts](../tools/fs/safe-watcher-legacy.ts): Remove `pathwatcher` and `vscode-nsfw` backends while preserving `fs.watch` / `fs.watchFile` fallback alongside `@parcel/watcher`.
 
+### Phase 6: Path-filtered fast `dev_bundle` CI smoke check
+
+- [generate-dev-bundle.sh](../scripts/generate-dev-bundle.sh): Support opt-in `DEV_BUNDLE_REUSE_DIR` (version-verified reuse of `bin/{node,npm,npx}`, `include/`, `share/`, `lib/node_modules/npm`, and `mongodb/bin/{mongod,mongos}` with automatic download fallback on version mismatch or cold cache), skip redundant `npm install "npm@$NPM_VERSION"` when the version already matches, and support opt-in `DEV_BUNDLE_OUTPUT_DIR` to write directly to a target directory without gzip-compressing a throwaway `.tar.gz`. Default behavior when unset stays unchanged.
+- [verify-dev-bundle-smoke.js](../scripts/ci/verify-dev-bundle-smoke.js) and [verify-dev-bundle-smoke.test.js](../scripts/ci/verify-dev-bundle-smoke.test.js): Verify `.bundle_version.txt`, `node`/`npm`/`mongod` versions, `mongos` executability, zero `.node` files in `server-lib`, only `@parcel/watcher*` `.node` files in `lib/node_modules`, absence of `sqlite3`/`kexec`/`pathwatcher`/`vscode-nsfw`, runtime loading of `node:sqlite`, `@parcel/watcher`, [dev-bundle.js](../tools/cli/dev-bundle.js), and [springboard-spawn.js](../tools/cli/springboard-spawn.js), plus offline `./meteor --arch` and `./meteor --help` (`METEOR_DISABLE_ATMOSPHERE=1`).
+- [dev-bundle-smoke.yml](../.github/workflows/dev-bundle-smoke.yml): Path-filtered Linux smoke check triggered only on `dev_bundle` scripts, manifests, or smoke workflow/verifier changes (plus `workflow_call` / `workflow_dispatch`), caching clean base runtime binaries and npm `_cacache` in `RUNNER_TEMP` with read-only permissions, `timeout-minutes: 15`, and `always()` cleanup.
+
 ## Security and data
 
 - **Code execution boundary:** Evaluating `package.js` executes package-author JavaScript at build time, unchanged from Atmosphere source packages. `NpmCatalog` reads only packages reachable from the application's dependency graph rather than scanning arbitrary filesystem paths.
@@ -200,6 +206,7 @@ Only five areas outside `tools/packaging/` require behavioral updates:
 - **Phase 3:** An application with no Atmosphere network access builds using core packages and release pins sourced from npm; workspace symlinks rebuild on file changes while registry packages reuse cached isopacks.
 - **Phase 4:** Default builds succeed without querying Atmosphere or syncing the SQLite remote catalog, and legacy Atmosphere resolution runs only when explicitly opted in prior to removal.
 - **Phase 5:** Generating or installing `dev_bundle` tool dependencies installs zero compiled `.node` addons from source (`node-gyp` / C++ compiler not required), `springboard` preserves exit codes and forwarded signals across tool versions, `dev-bundle.js` resolves release versions via `node:sqlite`, and file watching works via `@parcel/watcher` or `fs.watch` / `fs.watchFile`.
+- **Phase 6:** PRs touching `dev_bundle` manifests or build scripts trigger the path-filtered Linux smoke check, reuse unchanged `Node`/`npm`/`MongoDB` binaries on warm cache or fall back automatically on version bumps, emit a working `dev_bundle` without `.tar.gz` overhead, pass all `verify-dev-bundle-smoke.js` assertions and offline `./meteor --arch` / `./meteor --help`, and stay skipped on unrelated PRs.
 
 ## Risks and recovery
 
@@ -210,6 +217,7 @@ Only five areas outside `tools/packaging/` require behavioral updates:
 - **Irreversible Atmosphere shutdown (Phase 4):** Keep `RemoteCatalog` behind an explicit legacy flag for at least one release cycle before deleting [catalog-remote.js](../tools/packaging/catalog/catalog-remote.js) and [tropohouse.js](../tools/packaging/tropohouse.js), and settle all four open decisions in a dedicated decision record before Phase 3.
 - **Child process TTY/signal behavior without `kexec` (Phase 5):** Using `child_process.spawn` instead of POSIX `execve` introduces a thin parent process during `springboard`. Test `SIGINT`/`SIGTERM` forwarding, stdio inheritance, and non-zero exit codes in CLI unit/self-tests.
 - **Prebuilt `@parcel/watcher` availability (Phase 5):** Unsupported CPU/libc targets without a prebuild fall back to built-in `fs.watch` / `fs.watchFile` instead of requiring `node-gyp`.
+- **Cached base binary drift or Linux-only CI smoke scope (Phase 6):** Version-check `bin/node -v`, `mongodb/bin/mongod --version`, and `npm` version before reusing cached artifacts so any mismatch falls back to clean download/install; Linux `x86_64` CI leaves macOS/Windows `dev_bundle` generation covered by release builds and local tests.
 
 ## Execution checklist
 
@@ -222,19 +230,21 @@ Only five areas outside `tools/packaging/` require behavioral updates:
 - [x] Phase 4: Gate Atmosphere behind `METEOR_DISABLE_ATMOSPHERE` / `METEOR_ATMOSPHERE_MODE=legacy-opt-in` + `METEOR_ALLOW_ATMOSPHERE`.
 - [x] Phase 5: Replace `sqlite3`, `kexec`, `pathwatcher`, and `vscode-nsfw` with `node:sqlite`, `child_process.spawn`, and `fs.watch` / `fs.watchFile` fallback across [dev-bundle-tool-package.js](../scripts/dev-bundle-tool-package.js), [generate-dev-bundle.sh](../scripts/generate-dev-bundle.sh), [dev-bundle.js](../tools/cli/dev-bundle.js), [catalog-remote.js](../tools/packaging/catalog/catalog-remote.js), [main.js](../tools/cli/main.js), [safe-watcher.ts](../tools/fs/safe-watcher.ts), and [safe-watcher-legacy.ts](../tools/fs/safe-watcher-legacy.ts).
 - [x] Phase 5: Verify `dev_bundle` generation and unit/CLI tests pass without source native addon compilation (`npm_config_build_from_source` unnecessary).
+- [x] Phase 6: Add opt-in artifact reuse and direct output in [generate-dev-bundle.sh](../scripts/generate-dev-bundle.sh), unit-tested smoke verifier [verify-dev-bundle-smoke.js](../scripts/ci/verify-dev-bundle-smoke.js), and path-filtered [dev-bundle-smoke.yml](../.github/workflows/dev-bundle-smoke.yml) workflow.
 - [ ] Phase 3–4 (post-release / deferred): Publish core packages to public npm and delete [catalog-remote.js](../tools/packaging/catalog/catalog-remote.js) and [tropohouse.js](../tools/packaging/tropohouse.js) after one transition cycle.
 
 ## Verification results
 
-Executed after final code edit (`03e721eff0`):
+Executed after Phase 6 edits:
 
-- `rg -n "require\(['\"](sqlite3|kexec|pathwatcher|vscode-nsfw)['\"]\)|delete sqlite3/deps" tools/ scripts/ --glob '!**/node_modules/**' --glob '!**/dev_bundle/**' --glob '!**/*.test.*'` — passed (`0` matches).
 - `bash -n scripts/generate-dev-bundle.sh` — passed.
-- `./node_modules/.bin/oxlint --no-ignore scripts/dev-bundle-tool-package.test.js tools/cli/dev-bundle.test.js tools/cli/springboard-spawn.js tools/cli/springboard-spawn.test.js tools/fs/safe-watcher.test.js tools/fs/safe-watcher-legacy.test.js tools/packaging/catalog/catalog-remote.test.js` — passed (`0 warnings, 0 errors` across 7 files).
+- `ruby -ryaml -e "YAML.load_file('.github/workflows/dev-bundle-smoke.yml'); puts 'YAML OK'"` — passed (`YAML OK`).
+- `./dev_bundle/bin/node scripts/ci/verify-dev-bundle-smoke.js` — passed (`bundle=26.15.0.1, node=v26.15.0, npm=11.20.0, mongo=8.0.29, toolAddons=@parcel/watcher-darwin-arm64/watcher.node`), including offline `./meteor --arch` and `./meteor --help`.
+- Warm-reuse build (`DEV_BUNDLE_REUSE_DIR` + `DEV_BUNDLE_OUTPUT_DIR`) of `bash ./scripts/generate-dev-bundle.sh` — passed (`Warm reuse build elapsed: 40s`), logged `Reusing Node v26.15.0`, `Reusing MongoDB v8.0.29`, `Reusing bundled npm 11.20.0`, `Writing dev_bundle directly to ...`, and passed `"$OUT_DIR/bin/node" scripts/ci/verify-dev-bundle-smoke.js --dev-bundle "$OUT_DIR" --skip-meteor-boot`.
 - `npm run fmt:check` — passed (`104 files`).
-- `npm run types:packaging` (`npx tsc --noEmit --project tools/packaging/tsconfig.json`) — passed (`0 errors`).
-- Plain Node load of `tools/cli/dev-bundle.js` (`node -e "require('./tools/cli/dev-bundle.js')"`) — passed (`getDevBundleDir`, `readReleaseToolFromDb`, `DEFAULT_DEV_BUNDLE_DIR`).
-- `npm run test:unit` — passed (`Test Suites: 48 passed, 48 total`, `Tests: 589 passed, 589 total`).
+- `npm run lint` — passed (`0 warnings and 0 errors`, `118 files`).
+- `npm run types:packaging` — passed (`0 errors`).
+- `npm run test:unit` — passed (`Test Suites: 51 passed, 51 total`, `Tests: 602 passed, 602 total`).
 
 Acceptance status:
 
@@ -242,4 +252,5 @@ Acceptance status:
 - **Phase 1:** Passed in unit and offline fixture tests (`NpmCatalog`, `PackageMap`, `IsopackCache`, `npm pack` + `startMockNpmRegistry`). Full Isobuild compilation (`./meteor self-test`) skipped — `dev_bundle` is not built in this checkout.
 - **Phase 2:** Passed in unit and offline `npm install` / `file:*.tgz` tests (`installNpmMeteorPackage`, `writeNpmManifestForPackage`, `resolveTestPackageTarget`). End-to-end `meteor test-packages` runtime execution skipped — `dev_bundle` is not built in this checkout.
 - **Phase 3–4:** Passed in unit and offline simulation tests (`release.load` via `@meteorjs/release`, `getAutoActivatedNpmPackages`, `isAtmosphereEnabled`, zero calls to `catalog.official`). Live npm registry publishing and legacy deletion of `catalog-remote.js` / `tropohouse.js` are deferred per `## Risks and recovery`.
-- **Phase 5:** Passed across tool manifest tests, script syntax check, plain Node `dev-bundle.js` load, `node:sqlite` (`RemoteCatalog` + `readReleaseToolFromDb`), real `spawnSpringboardProcess` signal/exit checks, and watcher fallback unit tests (`48/48` suites, `589/589` tests). Full online `scripts/generate-dev-bundle.sh` tarball download and assembly was not run in this environment.
+- **Phase 5:** Passed across tool manifest tests, script syntax check, plain Node `dev-bundle.js` load, `node:sqlite` (`RemoteCatalog` + `readReleaseToolFromDb`), real `spawnSpringboardProcess` signal/exit checks, watcher fallback unit tests, and local `scripts/generate-dev-bundle.sh` build (`dev_bundle_Darwin_arm64_26.15.0.1.tar.gz`, `1m8s`).
+- **Phase 6:** Passed locally across script/YAML checks, 5 unit tests in [verify-dev-bundle-smoke.test.js](../scripts/ci/verify-dev-bundle-smoke.test.js), full checkout `verify-dev-bundle-smoke.js`, and the warm-reuse direct-output `generate-dev-bundle.sh` smoke build (`40s`). Linux CI runner execution (`ubuntu-latest`) will run on push when `.github/workflows/dev-bundle-smoke.yml` or `dev_bundle` files change.
