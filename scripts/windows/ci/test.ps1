@@ -3,6 +3,7 @@ $jUnit = Join-Path $env:TEMP 'self-test-junit-0.xml'
 
 $tests = @(
   '^assets'
+  '^source maps in JS images '
   '^autoupdate'
   '^modules - scan relative imports of an external npm dependency$'
   '^dynamic import.*development'
