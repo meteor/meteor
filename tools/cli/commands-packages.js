@@ -1517,7 +1517,7 @@ main.registerCommand({
             local: isLocal,
             npm: isNpm,
             weak: isWeak,
-            newerVersion: !isLocal && !isNpm && await getNewerVersion(packageName, packageToPrint.version, catalog.official)
+            newerVersion: !isLocal && !isNpm && catalog.isAtmosphereEnabled() && await getNewerVersion(packageName, packageToPrint.version, catalog.official)
           });
 
           Object.entries(infoSource).forEach(([key, value]) => {
@@ -1635,7 +1635,7 @@ main.registerCommand({
     } else if (mapInfo.kind === 'npm') {
       versionAddendum = " (npm)";
     } else if (mapInfo.kind === 'versioned') {
-      if (await getNewerVersion(packageName, mapInfo.version, catalog.official)) {
+      if (catalog.isAtmosphereEnabled() && await getNewerVersion(packageName, mapInfo.version, catalog.official)) {
         versionAddendum = "*";
         newVersionsAvailable = true;
       }
@@ -2742,7 +2742,7 @@ main.registerCommand({
             versionRecord = projectContext.npmCatalog.getVersion(
                 constraint.package, subConstr.versionString);
           }
-          if (! versionRecord) {
+          if (! versionRecord && catalog.isAtmosphereEnabled()) {
             // XXX #2846 here's an example of something that might require a
             // refresh
             versionRecord = await catalog.official.getVersion(

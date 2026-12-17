@@ -1080,6 +1080,7 @@ Object.assign(Isopack.prototype, {
     includePreCompilerPluginIsopackVersions,
     includeIsopackBuildInfo,
     isopackCache = null,
+    npmIntegrity = null,
   } = {}) {
     var self = this;
     var outputPath = outputDir;
@@ -1137,7 +1138,7 @@ Object.assign(Isopack.prototype, {
           pluginDependencies: self.pluginWatchSet.toJSON(),
           pluginProviderPackageMap: self.pluginProviderPackageMap.toJSON(),
           includeCordovaUnibuild: self.hasCordovaUnibuild(),
-          ...(options.npmIntegrity ? { npmIntegrity: options.npmIntegrity } : {})
+          ...(npmIntegrity ? { npmIntegrity } : {})
         };
       }
 
