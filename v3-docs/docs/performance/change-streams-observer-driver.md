@@ -13,6 +13,7 @@ Before moving production traffic to Change Streams, validate that your MongoDB d
 - Selectors must compile with `Minimongo.Matcher`. Unsupported selectors fall back to the next configured driver.
 - Cursors with `skip` or `limit`, projections Minimongo cannot apply, or `$where`/`$near` selectors are handed to the next configured driver. Live change events are re-matched locally by Minimongo, which cannot evaluate `$where`/`$near` the way MongoDB does; oplog tailing declines those selectors for the same reason.
 - If Change Streams are unavailable, Meteor automatically moves to the next driver in your configured order.
+- Meteor opens one change stream per observed collection, and each one keeps a MongoDB connection while it waits for events. These connections come from a separate pool with no size limit, so `maxPoolSize` caps only query connections. Size your MongoDB connection limit for one connection per observed collection in every server process.
 
 ## Large Change Events
 

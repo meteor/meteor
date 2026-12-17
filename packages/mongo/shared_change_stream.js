@@ -100,7 +100,7 @@ export class SharedChangeStream {
   async _open() {
     if (this._stopped) return;
 
-    const collection = this._mongoHandle.rawCollection(this._collectionName);
+    const collection = this._mongoHandle._changeStreamCollection(this._collectionName);
 
     // Pin the start time before opening: otherwise the stream begins whenever
     // mongo processes the $changeStream command, and writes landing in that gap
