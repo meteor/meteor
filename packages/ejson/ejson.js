@@ -694,6 +694,11 @@ EJSON.clone = (v) => {
 
   if (EJSON.isBinary(v)) {
     ret = EJSON.newBinary(v.length);
+    // A detached or out-of-bounds view has length zero. The byte loop
+    // skipped it, but TypedArray#set would still validate it and throw.
+    if (ret.length === 0) {
+      return ret;
+    }
     // Copy only the visible bytes of a view, including Node Buffer slices.
     // The array polyfill returned on older platforms has no typed-array set.
     if (typeof ret.set === "function") {
