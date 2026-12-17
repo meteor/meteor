@@ -194,6 +194,38 @@ MongoConnection.prototype._maybeBeginWrite = function () {
   }
 };
 
+// The window of a sorted, limited cursor orders documents with
+// Minimongo.Sorter while MongoDB orders the query's result, and the two parse
+// a sort specifier differently outside the forms Meteor documents:
+//   - `{a: 'asc'}` is ascending for MongoDB and descending for Minimongo;
+//   - `[['a', -1]]` is descending for MongoDB and ascending for Minimongo;
+//   - `['a', 'desc']` is one descending key for MongoDB and two ascending keys
+//     for Minimongo.
+// Only a specifier both read the same way can keep a window that matches the
+// query: `{a: 1, b: -1}`, `['a', 'b']` or `[['a', 'asc'], ['b', 'desc']]`.
+const SORT_DIRECTION_WORDS = ['asc', 'desc', 'ascending', 'descending'];
+export function sortReadsTheSameInMinimongo(sort) {
+  if (Array.isArray(sort)) {
+    if (!sort.length) return false;
+    if (sort.every((key) => typeof key === 'string')) {
+      // The node driver takes ['a', 'desc'] for a single [key, direction] pair.
+      return !(
+        sort.length === 2 &&
+        SORT_DIRECTION_WORDS.includes(sort[1].toLowerCase())
+      );
+    }
+    return sort.every((pair) =>
+      Array.isArray(pair) && pair.length === 2 &&
+      typeof pair[0] === 'string' &&
+      (pair[1] === 'asc' || pair[1] === 'desc')
+    );
+  }
+  if (!sort || typeof sort !== 'object' || sort instanceof Map) return false;
+  const directions = Object.values(sort);
+  return directions.length > 0 &&
+    directions.every((direction) => direction === 1 || direction === -1);
+}
+
 // Record the clusterTime of a write on the current DDP write fence so the
 // ChangeStreamObserveDriver can wait for that exact timestamp instead of
 // polling the server for a "current" time that may not be echoed by the
@@ -406,24 +438,6 @@ MongoConnection.prototype.updateAsync = async function (collection_name, selecto
 
   if (!options) options = {};
 
-  var write = self._maybeBeginWrite();
-  var refresh = async function () {
-    await self._refresh(collection_name, selector);
-  };
-
-  var collection = self.rawCollection(collection_name);
-  const session = self.client.startSession();
-  var mongoOpts = {safe: true, session};
-  // Add support for filtered positional operator
-  if (options.arrayFilters !== undefined) mongoOpts.arrayFilters = options.arrayFilters;
-  // explictly enumerate options that minimongo supports
-  if (options.upsert) mongoOpts.upsert = true;
-  if (options.multi) mongoOpts.multi = true;
-  // Lets you get a more more full result from MongoDB. Use with caution:
-  // might not work with C.upsert (as opposed to C.update({upsert:true}) or
-  // with simulated upsert.
-  if (options.fullResult) mongoOpts.fullResult = true;
-
   var mongoSelector = replaceTypes(selector, replaceMeteorAtomWithMongo);
   var mongoMod = replaceTypes(mod, replaceMeteorAtomWithMongo);
 
@@ -450,6 +464,25 @@ MongoConnection.prototype.updateAsync = async function (collection_name, selecto
       throw err;
     }
   }
+  // Begin the write only after validation, so a rejected modifier cannot leave the fence open.
+  var write = self._maybeBeginWrite();
+  var refresh = async function () {
+    await self._refresh(collection_name, selector);
+  };
+
+  var collection = self.rawCollection(collection_name);
+  const session = self.client.startSession();
+  var mongoOpts = {safe: true, session};
+  // Add support for filtered positional operator
+  if (options.arrayFilters !== undefined) mongoOpts.arrayFilters = options.arrayFilters;
+  // explictly enumerate options that minimongo supports
+  if (options.upsert) mongoOpts.upsert = true;
+  if (options.multi) mongoOpts.multi = true;
+  // Lets you get a more more full result from MongoDB. Use with caution:
+  // might not work with C.upsert (as opposed to C.update({upsert:true}) or
+  // with simulated upsert.
+  if (options.fullResult) mongoOpts.fullResult = true;
+
   if (options.upsert &&
     ! isModify &&
     ! knownId &&
@@ -483,6 +516,7 @@ MongoConnection.prototype.updateAsync = async function (collection_name, selecto
         }
       }).catch(async err => {
         try { await session.endSession(); } catch (_) { /* ignore */ }
+        await write.committed();
         throw err;
       });
   } else {
@@ -1048,54 +1082,59 @@ MongoConnection.prototype._observeChanges = async function (
           let localMatcher;
           const reasons = [];
 
-          if (this._supportsChangeStreams === undefined) {
-            const serverReasons = [];
+          if (this._changeStreamServerReasons) {
+            reasons.push(...this._changeStreamServerReasons);
+          } else {
+            // Concurrent first observers share one check, so the reasons are logged once.
+            this._changeStreamSupportCheck ??= (async () => {
+              const serverReasons = [];
 
-            try {
-              // The large-event split stage requires MongoDB 6.0.9+ / 7+.
-              const admin = this.db.admin();
-              const serverInfo = await admin.serverInfo();
-              const isMasterPromise = admin.command({ isMaster: 1 });
-              const versionString = serverInfo.version || 'unknown';
-              const versionParts = versionString.split('.').map(Number);
-              const major = Number.isFinite(versionParts[0]) ? versionParts[0] : 0;
+              try {
+                // The large-event split stage requires MongoDB 6.0.9+ / 7+.
+                const admin = this.db.admin();
+                const serverInfo = await admin.serverInfo();
+                const isMasterPromise = admin.command({ isMaster: 1 });
+                const versionString = serverInfo.version || 'unknown';
+                const versionParts = versionString.split('.').map(Number);
+                const major = Number.isFinite(versionParts[0]) ? versionParts[0] : 0;
 
-              const [, minor = 0, patch = 0] = versionParts;
-              const hasMinVersion = major >= 7 ||
-                (major === 6 && (minor > 0 || (minor === 0 && patch >= 9)));
+                const [, minor = 0, patch = 0] = versionParts;
+                const hasMinVersion = major >= 7 ||
+                  (major === 6 && (minor > 0 || (minor === 0 && patch >= 9)));
 
-              if (!hasMinVersion) {
-                serverReasons.push(`Change Streams require MongoDB 6.0.9+ or 7+ (current ${versionString})`);
-              } else {
-                // Check if we're running on a replica set or sharded cluster.
-                // `isMaster.ismaster` is true on a standalone too (it only means
-                // the node accepts writes), so it is NOT a replica-set signal:
-                // including it made standalone deployments select Change Streams
-                // and then fail at watch() with "$changeStream is only supported
-                // on replica sets". `setName` is the replica-set signal.
-                const isMaster = await isMasterPromise;
-                const isReplicaSet = Boolean(isMaster.setName || isMaster.secondary);
-                const isSharded = isMaster.msg === 'isdbgrid';
+                if (!hasMinVersion) {
+                  serverReasons.push(`Change Streams require MongoDB 6.0.9+ or 7+ (current ${versionString})`);
+                } else {
+                  // Check if we're running on a replica set or sharded cluster.
+                  // `isMaster.ismaster` is true on a standalone too (it only means
+                  // the node accepts writes), so it is NOT a replica-set signal:
+                  // including it made standalone deployments select Change Streams
+                  // and then fail at watch() with "$changeStream is only supported
+                  // on replica sets". `setName` is the replica-set signal.
+                  const isMaster = await isMasterPromise;
+                  const isReplicaSet = Boolean(isMaster.setName || isMaster.secondary);
+                  const isSharded = isMaster.msg === 'isdbgrid';
 
-                if (!(isReplicaSet || isSharded)) {
-                  serverReasons.push('Change Streams require a replica set or sharded cluster');
+                  if (!(isReplicaSet || isSharded)) {
+                    serverReasons.push('Change Streams require a replica set or sharded cluster');
+                  } else if (!(await this.db.command({ ping: 1 }))?.operationTime) {
+                    // Stream starts and fence floors come from ping's operationTime; reported missing on Atlas Flex.
+                    serverReasons.push('Change Streams require ping replies to include operationTime');
+                  }
                 }
+                // Not reached when a check throws, so the next observer retries after a temporary error.
+                this._changeStreamServerReasons = serverReasons;
+              } catch (error) {
+                Meteor._debug("Error checking Change Stream support:", error);
+                serverReasons.push(`Error checking Change Stream support: ${error.message}`);
               }
-            } catch (error) {
-              Meteor._debug("Error checking Change Stream support:", error);
-              serverReasons.push(`Error checking Change Stream support: ${error.message}`);
-            }
 
-            this._changeStreamServerReasons = serverReasons;
-            this._supportsChangeStreams = serverReasons.length === 0;
-          }
-
-          if (!this._supportsChangeStreams) {
-            if (this._changeStreamServerReasons?.length) {
-              reasons.push(...this._changeStreamServerReasons);
-            } else {
-              reasons.push('Change Streams not supported by MongoDB deployment');
-            }
+              if (serverReasons.length) {
+                Meteor._debug(`Change Streams unavailable, using the next reactivity driver: ${serverReasons.join('; ')}`);
+              }
+              return serverReasons;
+            })().finally(() => { this._changeStreamSupportCheck = null; });
+            reasons.push(...await this._changeStreamSupportCheck);
           }
 
           if (ordered) {
@@ -1106,18 +1145,26 @@ MongoConnection.prototype._observeChanges = async function (
             reasons.push('Change Streams cannot be used with _testOnlyPollCallback');
           }
 
-          // Cursors with `skip` or `limit` are not supported. Change streams
-          // emit one event per write across the entire collection, but the
-          // result set of a limit/skip cursor is a moving window — when a doc
-          // outside that window changes it can shift the window, and inferring
-          // that purely from change events would require re-running the
-          // query. Without this fall-back we'd emit added events for any
-          // matching insert anywhere in the collection (regardless of limit),
-          // breaking tests like `livedata server - publish cursor is properly
-          // awaited`. Mirrors OplogObserveDriver.cursorSupported's reasoning.
+          // A limited cursor's result set is a moving window: a change outside
+          // it can shift it. The driver keeps the first `limit` documents in
+          // sort order plus a buffer of the next ones (ObserveWindow, shared
+          // with the oplog driver), so like OplogObserveDriver.cursorSupported
+          // it needs a sort to define the window and can't support skip.
           const csOptions = cursorDescription.options || {};
-          if (csOptions.skip || csOptions.limit) {
-            reasons.push('Cursor with skip/limit not supported by Change Streams');
+          if (csOptions.skip || (csOptions.limit && !csOptions.sort)) {
+            reasons.push('Cursor with skip, or limit without sort, not supported by Change Streams');
+          } else if (csOptions.limit) {
+            if (!(csOptions.limit > 0)) {
+              // MongoDB reads a negative limit as "at most that many, in one
+              // batch"; the window only knows a count.
+              reasons.push('Cursor with a negative limit not supported by Change Streams');
+            } else if (!sortReadsTheSameInMinimongo(csOptions.sort)) {
+              reasons.push('Sort specifier that MongoDB and Minimongo may read differently not supported by Change Streams');
+            } else if (csOptions.disableOplog || csOptions._disableOplog) {
+              // Limited cursors used to be polled whatever the driver, and
+              // this option asks for polling: keep it for them.
+              reasons.push('Limited cursor with disableOplog is polled');
+            }
           }
 
           // Validate unsupported projections up front so Change Streams can
@@ -1183,9 +1230,22 @@ MongoConnection.prototype._observeChanges = async function (
             };
           }
 
+          let localSorter;
+          if (csOptions.limit) {
+            try {
+              localSorter = new Minimongo.Sorter(csOptions.sort, collator);
+            } catch (e) {
+              return {
+                available: false,
+                reason: `Sort not supported by Change Streams: ${e.message}`,
+              };
+            }
+          }
+
           return {
             available: true,
             matcher: localMatcher,
+            sorter: localSorter,
           };
         },
         oplog: () => {
