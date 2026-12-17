@@ -26,8 +26,8 @@ importers:
         specifier: ^0.5.23
         version: 0.5.23
       meteor-node-stubs:
-        specifier: ^1.2.12
-        version: 1.2.27
+        specifier: ^1.2.33
+        version: 1.2.33
       pino:
         specifier: 9.14.0
         version: 9.14.0
@@ -176,8 +176,8 @@ packages:
     resolution: {integrity: sha512-/IXtbwEk5HTPyEwyKX6hGkYXxM9nbj64B+ilVJnC/R6B0pH5G4V3b0pVbL7DBj4tkhBAppbQUlf6F6Xl9LHu1g==}
     engines: {node: '>= 0.4'}
 
-  meteor-node-stubs@1.2.27:
-    resolution: {integrity: sha512-FiT2i2DBiArWAL+BiVze9vUdKrpI3IuPH76hLm8d/KMTCQyqXYOFDS8VWFUxFvMsrpXkFloOiNaHkhiTjzI5mw==}
+  meteor-node-stubs@1.2.33:
+    resolution: {integrity: sha512-51Lgi1Xz5U14DSxKXY4XeR/0EuW87PFPNGXdKtg+jLEVAUb3IktFkoZpKYdIXDteK6Uw2oppamcwIYFwfHjVuA==}
     bundledDependencies:
       - '@meteorjs/crypto-browserify'
       - assert
@@ -411,7 +411,7 @@ snapshots:
 
   math-intrinsics@1.1.0: {}
 
-  meteor-node-stubs@1.2.27:
+  meteor-node-stubs@1.2.33:
     dependencies:
       sha.js: 2.4.12
 

@@ -57,6 +57,8 @@ This populates `Meteor.settings.packages["ddp-server"].transport` on the server,
 
 `DISABLE_SOCKJS=1` is honored as an alias for `DDP_TRANSPORT=uws` for backward compatibility, but it is deprecated. Prefer `DDP_TRANSPORT` for new deployments because it leaves room for additional transport backends and is easier to read in deployment configs.
 
+Up to Meteor 3.4, `DISABLE_SOCKJS=1` kept the SockJS server and only made the client open a raw WebSocket. Since Meteor 3.5 it runs the `uws` server, whose default size limits are lower than those of SockJS. If your app sets it, check the [size limits](#size-limits) when you upgrade.
+
 See the full [`DDP_TRANSPORT`](/cli/environment-variables#ddp-transport) and [`DISABLE_SOCKJS`](/cli/environment-variables#disable-sockjs) reference for details.
 
 ## Operational considerations
@@ -68,6 +70,40 @@ See the full [`DDP_TRANSPORT`](/cli/environment-variables#ddp-transport) and [`D
 - Upgrade HTTP to WebSocket on the DDP path (typically `/sockjs` or your custom DDP URL).
 - Disable session affinity that depends on cookie-based stickiness, since there are no HTTP requests to attach cookies to once the WebSocket is established.
 - Ensure idle WebSocket timeouts are at least as long as your DDP heartbeat interval (default: 35 seconds).
+
+### Size limits {#size-limits}
+
+By default, `uws` accepts smaller handshakes and smaller client messages than SockJS:
+
+| Limit | `sockjs` | `uws` default | Setting under `uws` |
+|-------|----------|---------------|---------------------|
+| Request headers of the WebSocket handshake, cookies included | 16 KiB (Node.js default) | 4 KiB | [`UWS_HTTP_MAX_HEADERS_SIZE`](/cli/environment-variables#uws-http-max-headers-size) environment variable, in bytes |
+| One message from the client | 64 MiB | 48 KiB | `payloadLength`, in KiB (see the [full set of settings](#multitenancy)) |
+
+Under `uws`, the server logs nothing when a client goes over either limit:
+
+- Headers over the limit: the handshake is refused with HTTP 431 and the client cannot connect. A few KB of cookies set on your domain or a parent domain is enough to get there.
+- A message over the limit: the server drops the connection and the client sees close code 1006. Method arguments and subscription parameters count, so a subscription that takes a few thousand document ids as an argument can go over 48 KiB.
+
+To restore the SockJS limits, set both:
+
+```bash
+UWS_HTTP_MAX_HEADERS_SIZE=16384 DDP_TRANSPORT=uws meteor run
+```
+
+```json
+{
+  "packages": {
+    "ddp-server": {
+      "uws": {
+        "payloadLength": 65536
+      }
+    }
+  }
+}
+```
+
+The server holds a whole message in memory before it handles it, so raise `payloadLength` only as far as your largest messages need.
 
 ### Combining with WebSocket compression
 
@@ -163,8 +199,11 @@ The full set of settings:
 | `host` | `"127.0.0.1"` | Address the internal uws server binds to |
 | `payloadLength` | `48` | Max WebSocket payload, in KiB |
 | `timeout` | `45` | Idle timeout, in seconds |
+| `maxBackpressure` | `0` | Max data buffered for one client, in KiB. `0` means no limit, as with SockJS |
 
 If you cannot avoid running on the same port, use distinct loopback hosts (`127.0.0.2`, `127.0.0.3`, …) — Linux routes all of `127.0.0.0/8` to `lo` by default, so each process binds a distinct `(host, port)` tuple and the kernel demuxes correctly.
+
+A limit bounds the memory a slow or stalled client can hold on the server. When a client falls more than `maxBackpressure` behind, the server closes its connection and logs it; the client then reconnects and resubscribes. Keep the limit above the largest initial result of your subscriptions, or that client reconnects in a loop. Values from `1` to `4194303` KiB are accepted; anything else means no limit.
 
 #### Example: multi-tenant `docker-compose.yml`
 
@@ -262,6 +301,7 @@ If you are switching an existing app from `sockjs` to `uws`:
 
 - [ ] Confirm load balancer / reverse proxy upgrades WebSocket (no polling fallback exists).
 - [ ] Confirm WebSocket idle timeouts ≥ Meteor heartbeat interval.
+- [ ] Check that your handshake headers (cookies included) and your largest client messages (method arguments, subscription parameters) fit in the `uws` [size limits](#size-limits), or raise them.
 - [ ] Test on networks representative of your users (mobile, public Wi-Fi, corporate).
 - [ ] Roll out to a subset of traffic first if your load balancer supports it.
 - [ ] Keep `sockjs` available as a rollback (toggle the env var, redeploy).

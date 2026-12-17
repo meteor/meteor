@@ -19,6 +19,10 @@ import { Writable } from "stream";
 class ConcatStream extends Writable {
   constructor() {
     super();
+    this.reset();
+  }
+
+  reset() {
     this.chunks = [];
     this.size = 0;
   }
@@ -446,55 +450,73 @@ Object.assign(exports, {
     const masterProgress = options.progress;
     const outputStream = new ConcatStream();
 
-    function attempt(triesRemaining = maxAttempts, startAt = 0) {
+    async function attempt(triesRemaining = maxAttempts, startAt = 0) {
+      const requestOptions = { ...options };
       if (startAt > 0) {
-        options.headers = {
+        requestOptions.headers = {
           ...options.headers,
           Range: `bytes=${startAt}-`
         };
       }
 
+      // Only package bytes can advance the resume offset. An error response
+      // can itself be interrupted before the request promise settles.
+      let responseError;
+      requestOptions.onRequest = req => {
+        req.once('response', response => {
+          const { statusCode, headers } = response;
+          if (statusCode === 200) {
+            // The server may have ignored Range and sent the whole file.
+            outputStream.reset();
+          } else if (statusCode === 206) {
+            const range = /^bytes (\d+)-/i.exec(headers['content-range']);
+            if (!range || Number(range[1]) !== startAt) {
+              responseError = new Error(`Expected Content-Range starting at byte ${startAt}`);
+              return;
+            }
+          } else {
+            responseError = new Error(`Could not get ${response.request.href}; server returned [${statusCode}]`);
+            return;
+          }
+          req.pipe(outputStream);
+        });
+        if (_.isFunction(options.onRequest)) options.onRequest(req);
+      };
+
       if (masterProgress &&
           masterProgress.addChildTask) {
-        options.progress = masterProgress.addChildTask({
+        requestOptions.progress = masterProgress.addChildTask({
           title: masterProgress.title
         });
       }
 
       try {
-        return Promise.resolve(httpHelpers.request({
-          outputStream,
-          ...options,
-        }));
-
+        await httpHelpers.request(requestOptions);
       } catch (e) {
         const size = outputStream.size;
-        const useTry = size === startAt;
-        const change = size - startAt;
+        const madeProgress = size > startAt;
 
-        if (!useTry || triesRemaining > 0) {
-          if (useTry) {
-            Console.debug(`Request failed, ${triesRemaining - 1} attempts left`);
+        if (madeProgress || triesRemaining > 0) {
+          if (madeProgress) {
+            Console.debug(`Request failed after ${size - startAt} bytes, retrying`);
           } else {
-            Console.debug(`Request failed after ${change} bytes, retrying`);
+            Console.debug(`Request failed, ${triesRemaining - 1} attempts left`);
           }
 
           return new Promise(
             resolve => setTimeout(resolve, retryDelaySecs * 1000)
-          ).then(() => attempt(triesRemaining - (useTry ? 1 : 0), size));
+          ).then(() => attempt(madeProgress ? triesRemaining : triesRemaining - 1, size));
         }
 
         Console.debug(`Request failed ${maxAttempts} times: failing`);
         return Promise.reject(new files.OfflineError(e));
       }
+
+      // Completed HTTP errors are not transport failures.
+      if (responseError) throw responseError;
     }
 
-    const result = await attempt();
-    const response = result.response;
-    if (response.statusCode >= 400 && response.statusCode < 600) {
-      const href = response.request.href;
-      throw Error(`Could not get ${href}; server returned [${response.statusCode}]`);
-    }
+    await attempt();
 
     // Really end the stream if we got this far.
     outputStream.end(true);
