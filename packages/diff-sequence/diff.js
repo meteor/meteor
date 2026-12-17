@@ -57,13 +57,14 @@ DiffSequence.diffQueryOrderedChanges = function (old_results, new_results, obser
   options = options || {};
   const projectionFn = options.projectionFn || EJSON.clone;
 
-  const new_presence_of_id = {};
+  // IDs like "constructor" must never resolve to an inherited index.
+  const new_presence_of_id = Object.create(null);
   new_results.forEach(function (doc) {
     if (new_presence_of_id[doc._id]) Meteor._debug("Duplicate _id in new_results");
     new_presence_of_id[doc._id] = true;
   });
 
-  const old_index_of_id = {};
+  const old_index_of_id = Object.create(null);
   old_results.forEach(function (doc, i) {
     if (doc._id in old_index_of_id) Meteor._debug("Duplicate _id in old_results");
     old_index_of_id[doc._id] = i;
@@ -123,21 +124,24 @@ DiffSequence.diffQueryOrderedChanges = function (old_results, new_results, obser
     const current = old_idx_seq(i);
     if (current !== undefined) {
       let j = max_seq_len;
-      // In-order documents extend the longest subsequence immediately.
-      // Otherwise find the first tail whose old index is >= current.
-      // Using the same strict ordering preserves the choice of anchors.
+      // In-order documents extend the sequence. A swap of neighbors
+      // replaces just the last tail, so check that case before searching.
       if (j > 0 && old_idx_seq(seq_ends[j - 1]) >= current) {
-        let low = 0;
-        let high = j - 1;
-        while (low < high) {
-          const mid = Math.floor((low + high) / 2);
-          if (old_idx_seq(seq_ends[mid]) < current) {
-            low = mid + 1;
-          } else {
-            high = mid;
+        j--;
+        if (j > 0 && old_idx_seq(seq_ends[j - 1]) >= current) {
+          // Find the first tail >= current, preserving the original anchors.
+          let low = 0;
+          let high = j - 1;
+          while (low < high) {
+            const mid = Math.floor((low + high) / 2);
+            if (old_idx_seq(seq_ends[mid]) < current) {
+              low = mid + 1;
+            } else {
+              high = mid;
+            }
           }
+          j = low;
         }
-        j = low;
       }
 
       ptrs[i] = j === 0 ? -1 : seq_ends[j - 1];

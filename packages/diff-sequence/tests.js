@@ -127,6 +127,33 @@ Tinytest.add("diff-sequence - diff changes ordering", function (test) {
   );
 });
 
+Tinytest.add("diff-sequence - ordered diffs treat inherited names as document IDs", (test) => {
+  const docs = [{ _id: "a" }, { _id: "b" }];
+  for (const id of ["constructor", "toString", "__proto__"]) {
+    const next = docs.concat({ _id: id, score: 3 });
+    const events = [];
+    const observer = {
+      addedBefore(key, fields, before) { events.push(["add", key, fields, before]); },
+      removed(key) { events.push(["remove", key]); },
+      movedBefore(key, before) { events.push(["move", key, before]); },
+      changed(key, fields) { events.push(["change", key, fields]); },
+    };
+    DiffSequence.diffQueryOrderedChanges(docs, next, observer);
+    DiffSequence.diffQueryOrderedChanges(next, docs, observer);
+    test.equal(events, [["add", id, { score: 3 }, null], ["remove", id]]);
+  }
+});
+
+Tinytest.add("diff-sequence - adjacent pairs keep the same move anchors", (test) => {
+  const docs = ["a", "b", "c", "d", "e", "f"].map(_id => ({ _id }));
+  const swapped = [1, 0, 3, 2, 5, 4].map(i => docs[i]);
+  const moves = [];
+  DiffSequence.diffQueryOrderedChanges(docs, swapped, {
+    movedBefore(id, before) { moves.push([id, before]); },
+  });
+  test.equal(moves, [["b", "a"], ["d", "c"], ["f", "e"]]);
+});
+
 Tinytest.add("diff-sequence - half rotation preserves move anchors and changed fields", (test) => {
   const docs = Array.from({ length: 64 }, (_, i) => ({ _id: "doc" + i, score: i }));
   const rotated = docs.slice(32).concat(docs.slice(0, 32));
