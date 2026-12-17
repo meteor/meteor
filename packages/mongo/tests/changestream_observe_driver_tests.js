@@ -4528,3 +4528,37 @@ Tinytest.addAsync(
     handle.stop();
   }
 );
+
+Tinytest.addAsync(
+  'changestream - idle streams do not hold up queries on a small pool',
+  async function (test) {
+    const remote = new MongoInternals.RemoteCollectionDriver(
+      process.env.MONGO_URL,
+      { maxPoolSize: 2 }
+    );
+    const collections = Array.from({ length: 4 }, () =>
+      new Mongo.Collection('changestream_test_' + Random.id(), { _driver: remote })
+    );
+    const handles = [];
+    try {
+      for (const c of collections) {
+        handles.push(await c.find().observeChanges({ added() {} }));
+      }
+      test.isTrue(isChangeStreamDriver(handles[0]), 'Should be using ChangeStream driver');
+
+      const timings = [];
+      for (let i = 0; i < 3; i++) {
+        const start = Date.now();
+        await collections[0].findOneAsync();
+        timings.push(Date.now() - start);
+      }
+      test.isTrue(
+        Math.min(...timings) < 500,
+        `queries took ${timings.join(', ')} ms behind ${handles.length} idle change streams`
+      );
+    } finally {
+      for (const handle of handles) await handle.stop();
+      await remote.mongo.close();
+    }
+  }
+);
