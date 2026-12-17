@@ -33,6 +33,28 @@ jest.mock("../tool-env/isopackets.js", () => ({
 }));
 jest.mock("../tool-env/rspack", () => ({ __esModule: true, default: {} }));
 jest.mock("../runners/run-log", () => ({ runLogInstance: {} }));
+jest.mock("../console/console.js", () => ({
+  Console: {
+    debug: jest.fn(),
+    info: jest.fn(),
+    warn: jest.fn(),
+    error: jest.fn(),
+  },
+}));
+jest.mock("../utils/archinfo", () => ({}));
+jest.mock("../utils/buildmessage.js", () => ({
+  assertInCapture: jest.fn(),
+  error: jest.fn(),
+  enterJob: jest.fn(async (_opts, fn) => fn()),
+}));
+jest.mock("../fs/fsFixPath", () => ({}));
+jest.mock("../utils/colon-converter.js", () => ({
+  convert: (value) => value,
+}));
+jest.mock("../utils/utils.js", () => ({}));
+jest.mock("../utils/gc.js", () => ({
+  requestGarbageCollection: jest.fn(),
+}));
 jest.mock("../fs/files", () => ({
   getCurrentNodeBinDir: () => "/node/bin",
   getDevBundle: () => "/dev_bundle",
