@@ -12,6 +12,12 @@ const { defineConfig } = require('@meteorjs/rspack');
  */
 module.exports = defineConfig(Meteor => {
   return {
+    // Development exercises the patch's default. The portable build also
+    // exercises opt-in detection and the explicit bundle override.
+    ...(Meteor.isServer && Meteor.isBuild && {
+      ...Meteor.configureNativeAddonExternalization({ enabled: true }),
+      ...Meteor.compileWithRspack(['rspack-native-false-positive']),
+    }),
     resolve: {
       alias: {
         '@helper/alias': '/imports/helpers/alias.js',

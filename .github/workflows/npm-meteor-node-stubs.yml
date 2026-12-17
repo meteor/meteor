@@ -1,0 +1,81 @@
+name: NPM meteor-node-stubs
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'npm-packages/meteor-node-stubs/**'
+      - 'tools/static-assets/skel-bare/package.json'
+      - 'tools/e2e-tests/regressions/meteor-node-stubs.test.js'
+      - '.github/workflows/npm-meteor-node-stubs.yml'
+  push:
+    branches: [devel]
+    paths:
+      - 'npm-packages/meteor-node-stubs/**'
+      - 'tools/static-assets/skel-bare/package.json'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: meteor-node-stubs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Packed browser stubs
+    runs-on: >-
+      ${{ github.repository == 'meteor/meteor'
+          && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)
+          && 'ubuntu-latest'
+          || fromJSON(format('["self-hosted","linux",{0}]', toJSON(
+               (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)
+               && (vars.METEOR_CI_FORK_LINUX_RUNNER || 'meteor-fork-ci')
+               || vars.METEOR_CI_LINUX_RUNNER || 'oss-vm'))) }}
+    timeout-minutes: 20
+    container:
+      image: node:22-bookworm
+      options: --init
+    env:
+      npm_config_audit: 'false'
+      SWC_NATIVE_BINDING_CACHE: /tmp/meteor-swc-native
+      METEOR_E2E_TEST_RETRIES: 0
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: ci-e2e
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Prepare E2E dependencies
+        uses: ./ci-e2e/.github/actions/prepare-e2e
+
+      - name: Test the checkout archive in both browser programs
+        if: github.event_name != 'workflow_dispatch'
+        working-directory: ci-e2e
+        env:
+          METEOR_ALLOW_SUPERUSER: '1'
+        run: npm run test:e2e:group -- regressions --runTestsByPath regressions/meteor-node-stubs.test.js
+
+      - name: Test the published archive in both browser programs
+        working-directory: ci-e2e
+        env:
+          METEOR_ALLOW_SUPERUSER: '1'
+          METEOR_NODE_STUBS_FROM_REGISTRY: '1'
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          # The bare skeleton's floor moves to the new version after npm publication.
+          if [ "$EVENT_NAME" != workflow_dispatch ] && ! node -e '
+            const { version } = require("./npm-packages/meteor-node-stubs/package.json");
+            const floor = require("./tools/static-assets/skel-bare/package.json").dependencies["meteor-node-stubs"];
+            process.exitCode = floor === "^" + version ? 0 : 1;
+          '; then
+            echo "The bare skeleton has not adopted the checkout version yet. Run this workflow manually after publication."
+            exit 0
+          fi
+          npm run test:e2e:group -- regressions --runTestsByPath regressions/meteor-node-stubs.test.js
+
+      - name: Remove E2E checkout
+        if: always()
+        run: rm -rf -- ci-e2e

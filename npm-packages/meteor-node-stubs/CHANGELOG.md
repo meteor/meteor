@@ -1,3 +1,7 @@
+v1.2.33 - 2026-12-15
+
+* Update bundled `qs` to v6.16.3 to address CVE-2026-110910.
+
 v1.2.32 - 2026-10-21
 
 * Update bundled `qs` to v6.16.1 to address CVE-2026-110816.

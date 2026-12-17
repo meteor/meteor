@@ -22,6 +22,24 @@ selftest.define("bundle", async function () {
   await selftest.expectEqual(files.exists(tarball), true);
 });
 
+selftest.define("build - omit rebuild tools when no npm packages need rebuilding", async function () {
+  const s = new Sandbox();
+  await s.init();
+  s.mkdir(".meteor");
+  s.write(".meteor/release", "none\n");
+  s.write(".meteor/packages", "meteor\n");
+
+  const build = s.run("build", "../output", "--directory", "--server-only");
+  build.waitSecs(60);
+  await build.expectExit(0);
+
+  const server = "../output/bundle/programs/server";
+  await selftest.expectEqual(JSON.parse(s.read(server + "/npm-rebuilds.json")), []);
+  const { dependencies } = JSON.parse(s.read(server + "/package.json"));
+  selftest.expectFalse(Object.hasOwn(dependencies, "node-gyp"));
+  selftest.expectFalse(Object.hasOwn(dependencies, "@mapbox/node-pre-gyp"));
+});
+
 selftest.define("bundle - verify sanitized asset names", async function () {
   const s = new Sandbox();
   await s.init();
