@@ -19,6 +19,10 @@ const windowsWorkflow = fs.readFileSync(
   path.join(__dirname, '../../.github/workflows/windows-selftest.yml'),
   'utf8',
 );
+const prepareE2eAction = fs.readFileSync(
+  path.join(__dirname, '../../.github/actions/prepare-e2e/action.yml'),
+  'utf8',
+);
 
 function matchingCacheBlocks(cachePath) {
   return workflow
@@ -83,7 +87,7 @@ test('dev bundle caches use dependency keys with fallback restores', () => {
   for (const block of cacheBlocks) {
     assert.equal(
       block.match(/^\s*key: (.+)$/m)?.[1],
-      "${{ runner.os }}-${{ runner.arch }}-node-26-meteor-tools-${{ hashFiles('ci-tools/meteor', 'ci-tools/package-lock.json') }}",
+      "${{ runner.os }}-${{ runner.arch }}-node-26-meteor-tools-${{ hashFiles('ci-tools/meteor', 'ci-tools/package-lock.json', 'ci-tools/scripts/generate-dev-bundle.sh', 'ci-tools/scripts/build-dev-bundle-common.sh', 'ci-tools/scripts/dev-bundle-tool-package.js', 'ci-tools/scripts/dev-bundle-server-package.js') }}",
     );
     assert.doesNotMatch(block, /(?:^|['/\s])tools\/package(?:-lock)?\.json/m);
     assert.deepEqual(
@@ -137,4 +141,21 @@ test('Windows preparation retries transient get-ready failures', () => {
     windowsWorkflow,
     /if \(\$attempt -eq \$maxAttempts\) \{\s*throw /,
   );
+});
+
+test('Test Tools and prepare-e2e hash dev_bundle inputs and ensure fresh dev_bundle on cache miss', () => {
+  const devBundleInputs = [
+    'scripts/generate-dev-bundle.sh',
+    'scripts/build-dev-bundle-common.sh',
+    'scripts/dev-bundle-tool-package.js',
+    'scripts/dev-bundle-server-package.js',
+  ];
+
+  for (const input of devBundleInputs) {
+    assert.match(workflow, new RegExp(input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    assert.match(prepareE2eAction, new RegExp(input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  }
+
+  assert.match(workflow, /bash \.\/scripts\/ci\/ensure-dev-bundle\.sh/);
+  assert.match(prepareE2eAction, /bash \.\/scripts\/ci\/ensure-dev-bundle\.sh/);
 });
