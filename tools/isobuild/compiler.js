@@ -215,6 +215,7 @@ compiler.compile = Profile(function (packageSource, options) {
         isopackCache: isopackCache,
         nodeModulesPath: nodeModulesPath,
         devNodeModulesPath: devNodeModulesPath,
+        packageManagedNodeModules: Boolean(packageSource.usePackageNodeModules),
       });
 
       Object.assign(pluginProviderPackageNames,
@@ -379,6 +380,10 @@ var compileUnibuild = Profile(function (options) {
   const isopackCache = options.isopackCache;
   const nodeModulesPath = options.nodeModulesPath;
   const devNodeModulesPath = options.devNodeModulesPath;
+  const packageManagedNodeModules = Boolean(
+    options.packageManagedNodeModules ||
+      (inputSourceArch.pkg && inputSourceArch.pkg.usePackageNodeModules)
+  );
   const isApp = ! inputSourceArch.pkg.name;
   const resources = [];
   const pluginProviderPackageNames = {};
@@ -475,7 +480,7 @@ var compileUnibuild = Profile(function (options) {
       sourcePath: nodeModulesPath,
       npmDiscards: isopk.npmDiscards,
       local: false,
-      packageManaged: Boolean(packageSource.usePackageNodeModules),
+      packageManaged: packageManagedNodeModules,
     });
 
     // If this slice has node modules, we should consider the shrinkwrap file

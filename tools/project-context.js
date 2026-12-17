@@ -12,7 +12,10 @@ var buildmessage = require('./utils/buildmessage.js');
 var catalog = require('./packaging/catalog/catalog');
 var catalogLocal = require('./packaging/catalog/catalog-local');
 var catalogNpm = require('./packaging/catalog/catalog-npm');
-const { getAutoActivatedNpmPackages } = require('./packaging/npm-release');
+const {
+  getAutoActivatedNpmPackages,
+  loadReleaseManifestFromNpm,
+} = require('./packaging/npm-release');
 var Console = require('./console/console.js').Console;
 var files = require('./fs/files');
 var isopackCacheModule = require('./isobuild/isopack-cache.js');
