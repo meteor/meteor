@@ -156,6 +156,7 @@ test('Test Tools and prepare-e2e hash dev_bundle inputs and ensure fresh dev_bun
     assert.match(prepareE2eAction, new RegExp(input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   }
 
-  assert.match(workflow, /bash \.\/scripts\/ci\/ensure-dev-bundle\.sh/);
+  const ensureMatches = workflow.match(/bash \.\/scripts\/ci\/ensure-dev-bundle\.sh/g) || [];
+  assert.equal(ensureMatches.length, workflowJobCount(), 'expected one ensure-dev-bundle guard per job');
   assert.match(prepareE2eAction, /bash \.\/scripts\/ci\/ensure-dev-bundle\.sh/);
 });

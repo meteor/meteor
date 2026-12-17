@@ -6,6 +6,7 @@ const {
   parseAllowlistedRoots,
   collectLintableFiles,
   splitCliArgs,
+  runOxlint,
 } = require("./run-oxlint");
 
 const repoRoot = path.resolve(__dirname, "..");
@@ -89,6 +90,47 @@ describe("scripts/run-oxlint", () => {
       "packages/demo/ok.js",
       "packages/demo/types.ts",
     ]);
+  });
+
+  test("ignores symlinks whose realpath escapes the repository root", () => {
+    const outside = makeTempDir();
+    const repo = makeTempDir();
+    const escapedFile = path.join(outside, "secret.js");
+    writeFile(escapedFile, "const secret = 1;\n");
+    writeFile(path.join(repo, "packages/demo/inside.js"), "const ok = 1;\n");
+    fs.symlinkSync(escapedFile, path.join(repo, "packages/demo/escape.js"));
+
+    expect(collectLintableFiles(repo, ["packages/demo"])).toEqual([
+      "packages/demo/inside.js",
+    ]);
+  });
+
+  test("spawns without shell=true even for filenames containing spaces or metacharacters", () => {
+    const repo = makeTempDir();
+    writeFile(
+      path.join(repo, ".oxlintignore"),
+      "packages/*\n!packages/demo/\n",
+    );
+    writeFile(
+      path.join(repo, "packages/demo/file with spaces & echo.js"),
+      "const ok = 1;\n",
+    );
+
+    const calls = [];
+    const status = runOxlint([], {
+      repoRoot: repo,
+      spawnSync(command, args, opts) {
+        calls.push({ command, args, opts });
+        return { status: 0 };
+      },
+    });
+
+    expect(status).toBe(0);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].opts.shell).toBe(false);
+    expect(calls[0].args).toContain(
+      "packages/demo/file with spaces & echo.js",
+    );
   });
 
   test("splitCliArgs separates flags with values from positional paths", () => {

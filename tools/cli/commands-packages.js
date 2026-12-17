@@ -427,6 +427,11 @@ main.registerCommand({
     return 0;
   }
 
+  if (options['dry-run'] || options['npm-name']) {
+    Console.error("The --dry-run and --npm-name options require --npm.");
+    return 1;
+  }
+
   if (catalog.refreshFailed) {
     Console.printError(catalog.refreshError);
     Console.error("This command requires an up-to-date package catalog.  Exiting.");

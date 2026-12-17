@@ -268,11 +268,41 @@ echo "${BUNDLE_VERSION}" > .bundle_version.txt
 rm -rf build CHANGELOG.md ChangeLog LICENSE README.md .npm
 
 if [ -n "${DEV_BUNDLE_OUTPUT_DIR:-}" ]; then
-    echo "Writing dev_bundle directly to ${DEV_BUNDLE_OUTPUT_DIR}"
+    TARGET_OUTPUT_DIR=$(node -e "const path = require('path'); console.log(path.resolve(process.argv[1], process.argv[2]))" "$CHECKOUT_DIR" "$DEV_BUNDLE_OUTPUT_DIR")
+    if [ -z "$TARGET_OUTPUT_DIR" ] || [ "$TARGET_OUTPUT_DIR" = "/" ] || [ "$TARGET_OUTPUT_DIR" = "$CHECKOUT_DIR" ]; then
+        echo "Refusing unsafe DEV_BUNDLE_OUTPUT_DIR: ${DEV_BUNDLE_OUTPUT_DIR}" >&2
+        exit 1
+    fi
+    if [ -e "$TARGET_OUTPUT_DIR" ]; then
+        if [ -L "$TARGET_OUTPUT_DIR" ] || [ ! -d "$TARGET_OUTPUT_DIR" ]; then
+            echo "Refusing non-directory DEV_BUNDLE_OUTPUT_DIR: ${TARGET_OUTPUT_DIR}" >&2
+            exit 1
+        fi
+        if [ -n "$(ls -A "$TARGET_OUTPUT_DIR" 2>/dev/null || true)" ] \
+            && [ ! -f "$TARGET_OUTPUT_DIR/.bundle_version.txt" ] \
+            && [ ! -x "$TARGET_OUTPUT_DIR/bin/node" ]; then
+            echo "Refusing to overwrite unrecognized non-empty DEV_BUNDLE_OUTPUT_DIR: ${TARGET_OUTPUT_DIR}" >&2
+            exit 1
+        fi
+    fi
+
+    echo "Writing dev_bundle directly to ${TARGET_OUTPUT_DIR}"
     cd "$CHECKOUT_DIR"
-    rm -rf "${DEV_BUNDLE_OUTPUT_DIR}"
-    mkdir -p "$(dirname "${DEV_BUNDLE_OUTPUT_DIR}")"
-    mv "${DIR}" "${DEV_BUNDLE_OUTPUT_DIR}"
+    mkdir -p "$(dirname "${TARGET_OUTPUT_DIR}")"
+    STAGED_OUTPUT_DIR="${TARGET_OUTPUT_DIR}.new.$$"
+    BACKUP_OUTPUT_DIR="${TARGET_OUTPUT_DIR}.old.$$"
+    rm -rf -- "$STAGED_OUTPUT_DIR" "$BACKUP_OUTPUT_DIR"
+    mv "${DIR}" "$STAGED_OUTPUT_DIR"
+    if [ -e "$TARGET_OUTPUT_DIR" ]; then
+        mv "$TARGET_OUTPUT_DIR" "$BACKUP_OUTPUT_DIR"
+    fi
+    if ! mv "$STAGED_OUTPUT_DIR" "$TARGET_OUTPUT_DIR"; then
+        if [ -e "$BACKUP_OUTPUT_DIR" ] && [ ! -e "$TARGET_OUTPUT_DIR" ]; then
+            mv "$BACKUP_OUTPUT_DIR" "$TARGET_OUTPUT_DIR" || true
+        fi
+        exit 1
+    fi
+    rm -rf -- "$BACKUP_OUTPUT_DIR"
 else
     tar czf "${CHECKOUT_DIR}/dev_bundle_${PLATFORM}_${BUNDLE_VERSION}.tar.gz" .
 fi

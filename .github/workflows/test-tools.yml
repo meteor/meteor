@@ -181,6 +181,7 @@ jobs:
           persist-credentials: false
 
       - name: Restore dev bundle cache
+        id: dev-bundle-cache
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -199,6 +200,10 @@ jobs:
           path: |
             ci-tools/packages/**/.npm
           key: ${{ runner.os }}-${{ runner.arch }}-node-26-pkg-npm-${{ hashFiles('ci-tools/packages/**/package.js', 'ci-tools/packages/**/npm-shrinkwrap.json') }}
+
+      - name: Ensure dev_bundle matches current build inputs
+        if: steps.dev-bundle-cache.outputs.cache-hit != 'true'
+        run: bash ./scripts/ci/ensure-dev-bundle.sh
 
       - name: Log environment
         run: |
@@ -272,6 +277,7 @@ jobs:
         run: echo "/home/circleci/.sdkman/candidates/gradle/8.7/bin" >> "$GITHUB_PATH"
 
       - name: Restore dev bundle cache
+        id: dev-bundle-cache
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -290,6 +296,10 @@ jobs:
           path: |
             ci-tools/packages/**/.npm
           key: ${{ runner.os }}-${{ runner.arch }}-node-26-pkg-npm-${{ hashFiles('ci-tools/packages/**/package.js', 'ci-tools/packages/**/npm-shrinkwrap.json') }}
+
+      - name: Ensure dev_bundle matches current build inputs
+        if: steps.dev-bundle-cache.outputs.cache-hit != 'true'
+        run: bash ./scripts/ci/ensure-dev-bundle.sh
 
       - name: Log environment
         env:

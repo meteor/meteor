@@ -72,18 +72,43 @@ function toRepoPosixPath(repoRoot, absPath) {
   return path.relative(repoRoot, absPath).split(path.sep).join("/");
 }
 
-function walkDirectory(repoRoot, dirPath, collected) {
+function isContainedRealPath(realRepoRoot, targetPath) {
+  let realTarget;
+  try {
+    realTarget = fs.realpathSync(targetPath);
+  } catch {
+    return false;
+  }
+  return (
+    realTarget === realRepoRoot ||
+    realTarget.startsWith(`${realRepoRoot}${path.sep}`)
+  );
+}
+
+function walkDirectory(repoRoot, dirPath, collected, realRepoRoot) {
   const entries = fs.readdirSync(dirPath, { withFileTypes: true });
   for (const entry of entries) {
+    const fullPath = path.join(dirPath, entry.name);
     if (entry.isDirectory()) {
       if (isSkippedDirName(entry.name)) {
         continue;
       }
-      walkDirectory(repoRoot, path.join(dirPath, entry.name), collected);
+      walkDirectory(repoRoot, fullPath, collected, realRepoRoot);
       continue;
     }
 
-    if (!entry.isFile() && !entry.isSymbolicLink()) {
+    if (entry.isSymbolicLink()) {
+      if (!isContainedRealPath(realRepoRoot, fullPath)) {
+        continue;
+      }
+      try {
+        if (!fs.statSync(fullPath).isFile()) {
+          continue;
+        }
+      } catch {
+        continue;
+      }
+    } else if (!entry.isFile()) {
       continue;
     }
 
@@ -92,13 +117,14 @@ function walkDirectory(repoRoot, dirPath, collected) {
       continue;
     }
 
-    collected.add(toRepoPosixPath(repoRoot, path.join(dirPath, entry.name)));
+    collected.add(toRepoPosixPath(repoRoot, fullPath));
   }
 }
 
 function collectLintableFiles(repoRoot, relativeRoots, options = {}) {
   const { allowUnfilteredFiles = false } = options;
   const collected = new Set();
+  const realRepoRoot = fs.realpathSync(repoRoot);
 
   for (const relRoot of relativeRoots) {
     const targetPath = path.resolve(repoRoot, relRoot);
@@ -109,8 +135,12 @@ function collectLintableFiles(repoRoot, relativeRoots, options = {}) {
       continue;
     }
 
+    if (!isContainedRealPath(realRepoRoot, targetPath)) {
+      continue;
+    }
+
     if (stat.isDirectory()) {
-      walkDirectory(repoRoot, targetPath, collected);
+      walkDirectory(repoRoot, targetPath, collected, realRepoRoot);
     } else if (stat.isFile()) {
       const ext = path.extname(targetPath);
       const isDocsBundle = targetPath.endsWith(".docs.js");
@@ -175,6 +205,37 @@ function resolveOxlintBin(
   return path.join(fallbackRepoRoot, "node_modules", ".bin", binName);
 }
 
+function resolveOxlintInvocation(
+  repoRoot,
+  fallbackRepoRoot = path.resolve(__dirname, ".."),
+) {
+  if (process.env.OXLINT_BIN) {
+    const explicit = process.env.OXLINT_BIN;
+    if (process.platform === "win32" && /\.(?:[cm]?js)$/i.test(explicit)) {
+      return { command: process.execPath, prefixArgs: [explicit] };
+    }
+    return { command: explicit, prefixArgs: [] };
+  }
+
+  for (const candidateRoot of [repoRoot, fallbackRepoRoot]) {
+    const jsEntry = path.join(
+      candidateRoot,
+      "node_modules",
+      "oxlint",
+      "bin",
+      "oxlint",
+    );
+    if (fs.existsSync(jsEntry)) {
+      return { command: process.execPath, prefixArgs: [jsEntry] };
+    }
+  }
+
+  return {
+    command: resolveOxlintBin(repoRoot, fallbackRepoRoot),
+    prefixArgs: [],
+  };
+}
+
 function getExplicitIgnorePath(flags) {
   for (let i = 0; i < flags.length; i += 1) {
     const flag = flags[i];
@@ -219,16 +280,21 @@ function runOxlint(argv = [], options = {}) {
   }
   oxlintArgs.push(...flags, ...targetFiles);
 
-  const oxlintBin = resolveOxlintBin(repoRoot);
-  const result = spawnSync(oxlintBin, oxlintArgs, {
-    cwd: repoRoot,
-    stdio: options.stdio || "inherit",
-    shell: process.platform === "win32",
-  });
+  const invocation = resolveOxlintInvocation(repoRoot);
+  const spawn = options.spawnSync || spawnSync;
+  const result = spawn(
+    invocation.command,
+    [...invocation.prefixArgs, ...oxlintArgs],
+    {
+      cwd: repoRoot,
+      stdio: options.stdio || "inherit",
+      shell: false,
+    },
+  );
 
   if (result.error) {
     process.stderr.write(
-      `run-oxlint: failed to execute ${oxlintBin}: ${result.error.message}\n`,
+      `run-oxlint: failed to execute ${invocation.command}: ${result.error.message}\n`,
     );
     return 1;
   }
@@ -247,5 +313,6 @@ module.exports = {
   collectLintableFiles,
   splitCliArgs,
   resolveOxlintBin,
+  resolveOxlintInvocation,
   runOxlint,
 };
