@@ -11,7 +11,7 @@
   "dependencies": {
     "@babel/runtime": "^7.23.5",
     "@swc/helpers": "^0.5.23",
-    "meteor-node-stubs": "^1.2.12",
+    "meteor-node-stubs": "^1.2.33",
     "vue": "^3.3.9",
     "vue-meteor-tracker": "^3.0.0-beta.7",
     "vue-router": "^4.2.5"
@@ -33,11 +33,11 @@
   "meteor": {
     "modern": true,
     "mainModule": {
-      "client": "client/main.js",
+      "client": "client/browser/entry/main.js",
       "server": "server/main.js"
     },
     "modules": [
-      "client/meteor.css"
+      "client/browser/entry/meteor.css"
     ],
     "testModule": "tests/main.js"
   }

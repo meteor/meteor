@@ -9,7 +9,7 @@
     "@babel/runtime": "^7.27.6",
     "@swc/helpers": "^0.5.23",
     "jquery": "^3.7.1",
-    "meteor-node-stubs": "^1.2.1"
+    "meteor-node-stubs": "^1.2.33"
   },
   "meteor": {
     "modern": true,

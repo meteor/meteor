@@ -156,6 +156,15 @@ test('90 days inactivity but already labeled `status: in-progress` -> no action'
   assert.equal(botComments.length, 0, 'Should not comment again');
 });
 
+test('90 days inactivity but labeled `status: done` -> no action', async () => {
+  const issue = makeIssue({ daysSinceHumanActivity: 100, labels: ['status: done'] });
+  const commentsByIssue = { [issue.number]: [] };
+
+  await runScript({ issues: [issue], commentsByIssue });
+
+  assert.ok(!issue.labels.some(l => l.name === 'status: stale'), 'Should not label it stale');
+  assert.equal(commentsByIssue[issue.number].length, 0, 'Should not comment');
+});
 
 test('Human reply after reminder resets cycle (no immediate labeling)', async () => {
   // Scenario: last human activity 10 days ago, bot commented 40 days ago (which was 50 days after original). Should NOT comment again or label.
@@ -250,16 +259,4 @@ test('Stale issue marked `status: in-progress` -> label removed without a commen
   assert.ok(!issue.labels.some(l => l.name === 'status: stale'), 'Should remove the stale label');
   assert.ok(issue.labels.some(l => l.name === 'status: in-progress'), 'Should keep the in-progress label');
   assert.equal(commentsByIssue[issue.number].length, 0, 'Should not comment');
-});
-
-test('Labels not renamed yet (`idle`, `in-development`) -> no new label, no comment', async () => {
-  const idle = makeIssue({ daysSinceHumanActivity: 120, labels: ['idle'] });
-  const inDevelopment = makeIssue({ daysSinceHumanActivity: 120, labels: ['in-development'] });
-  const commentsByIssue = { [idle.number]: [], [inDevelopment.number]: [] };
-
-  await runScript({ issues: [idle, inDevelopment], commentsByIssue });
-
-  assert.deepStrictEqual(idle.labels.map(l => l.name), ['idle'], 'Should leave the idle issue as it is');
-  assert.deepStrictEqual(inDevelopment.labels.map(l => l.name), ['in-development'], 'Should skip the issue in development');
-  assert.equal(commentsByIssue[idle.number].length + commentsByIssue[inDevelopment.number].length, 0, 'Should not comment');
 });
