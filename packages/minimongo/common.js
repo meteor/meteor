@@ -54,14 +54,21 @@ export const ELEMENT_OPERATORS = {
       }
 
       const collator = matcher && matcher._collator;
-      // For long lists, avoid calling a separate equality matcher per string
-      // on every document. Set equality is exact for uncollated strings.
-      if (!collator && operand.length >= 16 &&
-          operand.every(option => typeof option === 'string')) {
-        const strings = new Set(operand);
-        // Sparse lists can contribute undefined to the Set, but a hole
-        // must never match a missing field.
-        return value => typeof value === 'string' && strings.has(value);
+      // Index long lists of uncollated strings once per selector. Like
+      // map below, every skips holes and reads by index, even when the
+      // array has its own iterator. new Set(operand) would use that iterator.
+      if (!collator && operand.length >= 16) {
+        const strings = new Set();
+        const allStrings = operand.every(option => {
+          if (typeof option !== 'string') {
+            return false;
+          }
+          strings.add(option);
+          return true;
+        });
+        if (allStrings) {
+          return value => strings.has(value);
+        }
       }
 
       const elementMatchers = operand.map(option => {

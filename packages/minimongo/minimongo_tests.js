@@ -297,6 +297,20 @@ Tinytest.add('minimongo - large string membership preserves array matches and fa
   test.isTrue(matcher.documentMatches({v: '0'}).result);
 });
 
+Tinytest.add('minimongo - $in and $nin use indexed entries with a custom iterator', test => {
+  const collection = new LocalCollection();
+  collection.insert({_id: 'indexed', owner: '0'});
+  collection.insert({_id: 'iterated', owner: 'other'});
+
+  for (const length of [15, 16]) {
+    const owners = Array.from({length}, (_, i) => String(i));
+    owners[Symbol.iterator] = () => ['other'][Symbol.iterator]();
+    const ids = op => collection.find({owner: {[op]: owners}}).fetch().map(doc => doc._id);
+    test.equal(ids('$in'), ['indexed']);
+    test.equal(ids('$nin'), ['iterated']);
+  }
+});
+
 Tinytest.add('minimongo - collation - Matcher equality (case-insensitive)', test => {
   const collation = {locale: 'en', strength: 2};
 
