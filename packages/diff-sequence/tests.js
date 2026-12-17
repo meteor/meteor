@@ -127,6 +127,25 @@ Tinytest.add("diff-sequence - diff changes ordering", function (test) {
   );
 });
 
+Tinytest.add("diff-sequence - half rotation preserves move anchors and changed fields", (test) => {
+  const docs = Array.from({ length: 64 }, (_, i) => ({ _id: "doc" + i, score: i }));
+  const rotated = docs.slice(32).concat(docs.slice(0, 32));
+  rotated[5] = { ...rotated[5], score: 100 };
+  const moves = [];
+  const changes = [];
+  DiffSequence.diffQueryOrderedChanges(docs, rotated, {
+    movedBefore(id, before) {
+      moves.push([id, before]);
+    },
+    changed(id, fields) {
+      changes.push([id, fields]);
+    },
+  });
+  // Both halves are equally long. Keep the same half stationary as before.
+  test.equal(moves, docs.slice(32).map((doc) => [doc._id, "doc0"]));
+  test.equal(changes, [["doc37", { score: 100 }]]);
+});
+
 Tinytest.add("diff-sequence - diff", function (test) {
   // test correctness
 

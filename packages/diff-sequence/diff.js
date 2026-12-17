@@ -92,8 +92,8 @@ DiffSequence.diffQueryOrderedChanges = function (old_results, new_results, obser
   // least one group; the last group is anchored by a virtual "null" id at the
   // end.
 
-  // Asymptotically: O(N k) where k is number of ops, or potentially
-  // O(N log N) if inner loop of LCS were made to be binary search.
+  // Finding the common subsequence takes O(N log N) in the worst case
+  // and O(N) when retained documents stay in order.
 
   //////// LCS (longest common sequence, with respect to _id)
   // (see Wikipedia article on Longest Increasing Subsequence,
@@ -120,16 +120,24 @@ DiffSequence.diffQueryOrderedChanges = function (old_results, new_results, obser
   // for each item in new_results, use it to extend a common subsequence
   // of length j <= max_seq_len
   for (let i = 0; i < N; i++) {
-    if (old_index_of_id[new_results[i]._id] !== undefined) {
+    const current = old_idx_seq(i);
+    if (current !== undefined) {
       let j = max_seq_len;
-      // this inner loop would traditionally be a binary search,
-      // but scanning backwards we will likely find a subseq to extend
-      // pretty soon, bounded for example by the total number of ops.
-      // If this were to be changed to a binary search, we'd still want
-      // to scan backwards a bit as an optimization.
-      while (j > 0) {
-        if (old_idx_seq(seq_ends[j - 1]) < old_idx_seq(i)) break;
-        j--;
+      // In-order documents extend the longest subsequence immediately.
+      // Otherwise find the first tail whose old index is >= current.
+      // Using the same strict ordering preserves the choice of anchors.
+      if (j > 0 && old_idx_seq(seq_ends[j - 1]) >= current) {
+        let low = 0;
+        let high = j - 1;
+        while (low < high) {
+          const mid = Math.floor((low + high) / 2);
+          if (old_idx_seq(seq_ends[mid]) < current) {
+            low = mid + 1;
+          } else {
+            high = mid;
+          }
+        }
+        j = low;
       }
 
       ptrs[i] = j === 0 ? -1 : seq_ends[j - 1];
