@@ -22,6 +22,14 @@ require("./security.js");
 
 const client = require("./client.js");
 
+// Run server integrations after validation and before any module read.
+const beforeFetch = new Set();
+
+exports.onBeforeFetch = function (callback) {
+  beforeFetch.add(callback);
+  return { stop: () => beforeFetch.delete(callback) };
+};
+
 Meteor.startup(() => {
   if (! Package.webapp) {
     // If the webapp package is not in use, there's no way for the
@@ -111,15 +119,33 @@ function middleware(request, response) {
     request.on("aborted", () => {
       chunks.length = 0;
     });
-    request.on("end", () => {
+    request.on("end", async () => {
       if (rejected) return;
       try {
         const requestTree = JSON.parse(Buffer.concat(chunks));
-        validateTree(requestTree);
-        const tree = JSON.stringify(readTree(
-          requestTree,
-          getPlatform(request)
-        ), null, 2);
+        const moduleIds = beforeFetch.size > 0 ? [] : null;
+        validateTree(requestTree, moduleIds);
+        const platform = getPlatform(request);
+
+        if (moduleIds) {
+          try {
+            for (const callback of beforeFetch) {
+              await callback(request, response, { moduleIds, platform });
+              if (response.writableEnded || response.destroyed) return;
+            }
+          } catch (error) {
+            console.error("dynamic-import: before fetch callback failed", error);
+            if (!response.writableEnded && !response.destroyed) {
+              if (!response.headersSent) {
+                response.writeHead(500, { "Cache-Control": "no-store" });
+              }
+              response.end();
+            }
+            return;
+          }
+        }
+
+        const tree = JSON.stringify(readTree(requestTree, platform), null, 2);
 
         response.writeHead(200, {
           "Content-Type": "application/json"
@@ -149,12 +175,16 @@ function middleware(request, response) {
   }
 }
 
-function validateTree(tree) {
-  const stack = [{ node: tree, depth: 0, pathBytes: 0 }];
+function normalizeModulePath(path) {
+  return path.replace(/:/g, "_");
+}
+
+function validateTree(tree, moduleIds) {
+  const stack = [{ node: tree, depth: 0, pathBytes: 0, modulePath: "" }];
   let nodeCount = 0;
 
   while (stack.length > 0) {
-    const { node, depth, pathBytes } = stack.pop();
+    const { node, depth, pathBytes, modulePath } = stack.pop();
     nodeCount += 1;
     if (nodeCount > MAX_TREE_NODES) {
       throw new Error("dynamic import tree has too many nodes");
@@ -167,6 +197,7 @@ function validateTree(tree) {
       if (depth === 0) {
         throw new Error("dynamic import tree root must be an object");
       }
+      if (moduleIds) moduleIds.push(modulePath);
       continue;
     }
     if (!node || typeof node !== "object" || Array.isArray(node)) {
@@ -201,7 +232,8 @@ function validateTree(tree) {
       stack.push({
         node: node[name],
         depth: depth + 1,
-        pathBytes: childPathBytes
+        pathBytes: childPathBytes,
+        modulePath: moduleIds ? modulePath + "/" + normalizeModulePath(name) : ""
       });
     });
   }
@@ -290,7 +322,7 @@ function read(pathParts, platform, failures) {
   const { dynamicRoot } = dynamicImportInfo[platform];
   const absPath = pathNormalize(pathJoin(
     dynamicRoot,
-    pathJoin(...pathParts).replace(/:/g, "_")
+    normalizeModulePath(pathJoin(...pathParts))
   ));
 
   if (! absPath.startsWith(dynamicRoot)) {
