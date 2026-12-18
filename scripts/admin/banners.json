@@ -96,10 +96,12 @@
         "3.6-rc.1",
         "3.6",
         "3.6.1",
-        "3.6.2"
+        "3.6.2-beta.0",
+        "3.6.2",
+        "3.6.3"
       ],
       "banner": {
-        "text": "=> Meteor 3.6.3: An important security update for Meteor 3.6.x.\n   Update with: meteor update --release 3.6.3\n   https://github.com/meteor/meteor/releases/tag/release%2FMETEOR%403.6.3"
+        "text": "=> Meteor 3.6.4 includes a Node.js security update for Meteor 3.6.x.\n   Run meteor update --release 3.6.4, then rebuild and redeploy your app.\n   https://github.com/meteor/meteor/releases/tag/release%2FMETEOR%403.6.4"
       }
     }
   ]
