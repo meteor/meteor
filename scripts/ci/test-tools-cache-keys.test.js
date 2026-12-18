@@ -56,7 +56,7 @@ function restoreKeys(block) {
 }
 
 test('package npm caches use dependency keys without fallback restores', () => {
-  const cacheBlocks = matchingCacheBlocks('packages/**/.npm');
+  const cacheBlocks = matchingCacheBlocks('ci-tools/packages/**/.npm');
 
   assert.equal(
     cacheBlocks.length,
@@ -64,16 +64,16 @@ test('package npm caches use dependency keys without fallback restores', () => {
     'expected one package npm cache per job',
   );
   for (const block of cacheBlocks) {
-    assert.match(
-      block,
-      /^\s*key: \$\{\{ runner\.os \}\}-node-26-pkg-npm-\$\{\{ hashFiles\('packages\/\*\*\/package\.js', 'packages\/\*\*\/npm-shrinkwrap\.json'\) \}\}$/m,
+    assert.equal(
+      block.match(/^\s*key: (.+)$/m)?.[1],
+      "${{ runner.os }}-${{ runner.arch }}-node-26-pkg-npm-${{ hashFiles('ci-tools/packages/**/package.js', 'ci-tools/packages/**/npm-shrinkwrap.json') }}",
     );
     assert.doesNotMatch(block, /^\s*restore-keys:/m);
   }
 });
 
 test('dev bundle caches use dependency keys with fallback restores', () => {
-  const cacheBlocks = matchingCacheBlocks('.meteor');
+  const cacheBlocks = matchingCacheBlocks('ci-tools/.meteor');
 
   assert.equal(
     cacheBlocks.length,
@@ -81,16 +81,16 @@ test('dev bundle caches use dependency keys with fallback restores', () => {
     'expected one dev bundle cache per job',
   );
   for (const block of cacheBlocks) {
-    assert.match(
-      block,
-      /^[ \t]*key: \$\{\{ runner\.os \}\}-node-26-meteor-tools-\$\{\{ hashFiles\('meteor', 'package-lock\.json'\) \}\}$/m,
+    assert.equal(
+      block.match(/^\s*key: (.+)$/m)?.[1],
+      "${{ runner.os }}-${{ runner.arch }}-node-26-meteor-tools-${{ hashFiles('ci-tools/meteor', 'ci-tools/package-lock.json') }}",
     );
-    assert.doesNotMatch(block, /tools\/package(?:-lock)?\.json/);
+    assert.doesNotMatch(block, /(?:^|['/\s])tools\/package(?:-lock)?\.json/m);
     assert.deepEqual(
       restoreKeys(block),
       [
-        '${{ runner.os }}-node-26-meteor-tools-',
-        '${{ runner.os }}-node-26-meteor-',
+        '${{ runner.os }}-${{ runner.arch }}-node-26-meteor-tools-',
+        '${{ runner.os }}-${{ runner.arch }}-node-26-meteor-',
       ],
     );
   }
