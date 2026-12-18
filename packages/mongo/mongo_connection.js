@@ -1072,7 +1072,6 @@ MongoConnection.prototype._observeChanges = async function (
                 // The large-event split stage requires MongoDB 6.0.9+ / 7+.
                 const admin = this.db.admin();
                 const serverInfo = await admin.serverInfo();
-                const isMasterPromise = admin.command({ isMaster: 1 });
                 const versionString = serverInfo.version || 'unknown';
                 const versionParts = versionString.split('.').map(Number);
                 const major = Number.isFinite(versionParts[0]) ? versionParts[0] : 0;
@@ -1085,20 +1084,20 @@ MongoConnection.prototype._observeChanges = async function (
                   serverReasons.push(`Change Streams require MongoDB 6.0.9+ or 7+ (current ${versionString})`);
                 } else {
                   // Check if we're running on a replica set or sharded cluster.
-                  // `isMaster.ismaster` is true on a standalone too (it only means
+                  // `hello.isWritablePrimary` is true on a standalone too (it only means
                   // the node accepts writes), so it is NOT a replica-set signal:
                   // including it made standalone deployments select Change Streams
                   // and then fail at watch() with "$changeStream is only supported
                   // on replica sets". `setName` is the replica-set signal.
-                  const isMaster = await isMasterPromise;
-                  const isReplicaSet = Boolean(isMaster.setName || isMaster.secondary);
-                  const isSharded = isMaster.msg === 'isdbgrid';
+                  const hello = await this.db.command({ hello: 1 });
+                  const isReplicaSet = Boolean(hello.setName || hello.secondary);
+                  const isSharded = hello.msg === 'isdbgrid';
 
                   if (!(isReplicaSet || isSharded)) {
                     serverReasons.push('Change Streams require a replica set or sharded cluster');
-                  } else if (!(await this.db.command({ ping: 1 }))?.operationTime) {
-                    // Stream starts and fence floors come from ping's operationTime; reported missing on Atlas Flex.
-                    serverReasons.push('Change Streams require ping replies to include operationTime');
+                  } else if (!hello.operationTime) {
+                    // Stream starts and fence floors come from hello's operationTime. Atlas Free and Flex omit it from ping.
+                    serverReasons.push('Change Streams require hello replies to include operationTime');
                   }
                 }
                 // Not reached when a check throws, so the next observer retries after a temporary error.
