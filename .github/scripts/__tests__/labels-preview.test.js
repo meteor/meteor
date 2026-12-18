@@ -141,6 +141,18 @@ test('lists the moves and the cases to check', () => {
   assert.match(report(result, 'https://github.com/meteor/meteor'), /- `Severity:has-workaround`: 1 open of 1/);
 });
 
+test('lets an open pull request carry status: done', () => {
+  const withDone = readManifest(`${manifestText}- name: "status: done"\n`);
+  const result = preview(
+    [
+      item(1, ['status: done'], { state: 'open', pull_request: {} }),
+      item(2, ['status: ready'], { state: 'open', pull_request: {} }),
+    ],
+    withDone
+  );
+  assert.deepStrictEqual(result.decide.prStatuses.map(({ number }) => number), [2]);
+});
+
 test('previews the discussions with the issues and the pull requests', () => {
   const result = preview(
     [
