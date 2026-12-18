@@ -14,6 +14,7 @@ import {
   convertToPosixPath,
   containsPath,
 } from "../fs/files";
+import { getPnpmStore, hasPnpmModules } from "./pnpm";
 import { Stats, BigIntStats } from "fs";
 import { wrap } from "optimism";
 import {
@@ -63,6 +64,7 @@ export default class Resolver {
   private extensions: string[];
   private nodeModulesPaths: string[];
   private mainFields: string[];
+  public readonly usesPnpm: boolean;
 
   public statOrNull = optimisticStatOrNull as (path: string) => Stats | BigIntStats | null | undefined;
 
@@ -73,6 +75,7 @@ export default class Resolver {
     nodeModulesPaths = [],
   }: ResolverOptions) {
     this.sourceRoot = sourceRoot;
+    this.usesPnpm = hasPnpmModules(sourceRoot);
     this.extensions = extensions;
     this.targetArch = targetArch;
     this.nodeModulesPaths = nodeModulesPaths;
@@ -320,6 +323,11 @@ export default class Resolver {
       }
     });
 
+    // The scanner follows pnpm links to the package instance. Limit its
+    // dependency search to that store even when it lives outside sourceRoot.
+    if (this.usesPnpm) {
+      sourceRoot = getPnpmStore(absParentPath) || sourceRoot;
+    }
     let resolved = null;
 
     if (sourceRoot) {

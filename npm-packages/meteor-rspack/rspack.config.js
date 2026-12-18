@@ -668,7 +668,7 @@ module.exports = async function (inMeteor = {}, argv = {}) {
           ? [
               {
                 test: /\.html$/i,
-                loader: "ignore-loader",
+                loader: require.resolve("ignore-loader"),
               },
             ]
           : []),
@@ -798,7 +798,7 @@ module.exports = async function (inMeteor = {}, argv = {}) {
           ? [
               {
                 test: /\.html$/i,
-                loader: 'ignore-loader',
+                loader: require.resolve("ignore-loader"),
               },
             ]
           : []),
