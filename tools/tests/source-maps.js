@@ -112,3 +112,54 @@ selftest.define("source maps from a build plugin implementation", ['checkout', '
   await run.match(matchPathRegexp('packages/build-plugin-itself/build-plugin\\.js:2:'));
   await run.stop();
 });
+
+// A JS image can run from disk or be loaded back into memory as a build
+// plugin. Use a URL fragment character in the filename to exercise both paths.
+async function readTestImage() {
+  const bundler = require('../isobuild/bundler.js');
+  const dir = files.mkdtemp('source maps ');
+  const path = 'packages/demo#1.js';
+  const sourceMap = path + '.map';
+  const map = { version: 3, sources: ['original.js'], names: [], mappings: 'AAAA' };
+  const program = files.pathJoin(dir, 'program.json');
+  files.mkdir_p(files.pathJoin(dir, 'packages'));
+  files.writeFile(program, JSON.stringify({
+    format: 'javascript-image-pre1',
+    arch: 'os',
+    load: [{ path, sourceMap }],
+  }));
+  files.writeFile(files.pathJoin(dir, path), 'run();\n//# sourceMappingURL=old.map\n');
+  files.writeFile(files.pathJoin(dir, sourceMap), JSON.stringify(map));
+  return { dir, map, sourceMap, image: await bundler.readJsImage(program) };
+}
+
+selftest.define("source maps in JS images use relative URLs on disk", async function () {
+  const assert = require('node:assert/strict');
+  const Builder = require('../isobuild/builder.js').default;
+  const { dir, image, map } = await readTestImage();
+  const outputPath = files.pathJoin(dir, 'bundle');
+  const builder = new Builder({ outputPath });
+  await builder.init();
+  await image.write(builder);
+  await builder.complete();
+
+  const program = files.readJSONOrNull(files.pathJoin(outputPath, 'program.json'));
+  const [item] = program.load;
+  const source = files.readFile(files.pathJoin(outputPath, item.path), 'utf8');
+  // A virtual sourceURL would resolve this relative URL against the wrong base.
+  assert.doesNotMatch(source, /\/\/# sourceURL=/);
+  assert.deepEqual(source.match(/\/\/# sourceMappingURL=.*/g), [
+    '//# sourceMappingURL=demo%231.js.map',
+  ]);
+  assert.deepEqual(files.readJSONOrNull(files.pathJoin(outputPath, item.sourceMap)), map);
+});
+
+selftest.define("source maps in JS images use file URLs in memory", async function () {
+  const assert = require('node:assert/strict');
+  const { pathToFileURL } = require('node:url');
+  const { dir, image, sourceMap } = await readTestImage();
+  const mapPath = files.convertToOSPath(files.pathJoin(dir, sourceMap));
+  assert.deepEqual(image.jsToLoad[0].source.match(/\/\/# sourceMappingURL=.*/g), [
+    '//# sourceMappingURL=' + pathToFileURL(mapPath).href,
+  ]);
+});
