@@ -5348,6 +5348,7 @@ Tinytest.addAsync(
 // read.
 const emulateAtlasProxy = (mongo, { helloHasOperationTime = true, helloDelayMs = 0 } = {}) => {
   const { db, client } = mongo;
+  const calls = { getDefaultRWConcern: 0 };
   const dbCommand = db.command;
   db.command = async function (command, options) {
     if (command?.hello) await new Promise(r => setTimeout(r, helloDelayMs));
@@ -5365,6 +5366,7 @@ const emulateAtlasProxy = (mongo, { helloHasOperationTime = true, helloDelayMs =
       const adminCommand = target.command;
       target.command = async function (command, opts) {
         if (command?.getDefaultRWConcern) {
+          calls.getDefaultRWConcern++;
           throw Object.assign(new Error('command not found'), {
             code: 59,
             codeName: 'CommandNotFound',
@@ -5375,6 +5377,7 @@ const emulateAtlasProxy = (mongo, { helloHasOperationTime = true, helloDelayMs =
     }
     return target;
   };
+  return calls;
 };
 
 for (const helloHasOperationTime of [true, false]) {
@@ -5430,6 +5433,34 @@ for (const helloHasOperationTime of [true, false]) {
     }
   );
 }
+
+Tinytest.addAsync(
+  'changestream - a server without getDefaultRWConcern is only asked for it once (#14872)',
+  async function (test) {
+    const remote = new MongoInternals.RemoteCollectionDriver(process.env.MONGO_URL);
+    const calls = emulateAtlasProxy(remote.mongo);
+    const handles = [];
+    try {
+      for (let i = 0; i < 2; i++) {
+        const c = new Mongo.Collection('changestream_test_' + Random.id(), { _driver: remote });
+        await c.insertAsync({ n: i });
+        const added = [];
+        handles.push(await c.find({}).observeChanges({
+          added: (id, fields) => added.push(fields),
+        }));
+        test.isTrue(isChangeStreamDriver(handles[i]));
+        test.equal(added, [{ n: i }]);
+      }
+      test.equal(calls.getDefaultRWConcern, 1);
+    } finally {
+      try {
+        for (const handle of handles) await handle.stop();
+      } finally {
+        await remote.mongo.close();
+      }
+    }
+  }
+);
 
 // ============================================================================
 // TRANSLATION BOUNDARY TESTS

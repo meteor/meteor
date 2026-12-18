@@ -261,7 +261,8 @@ export class ChangeStreamObserveDriver {
 
     if (
       readPreferenceMode !== 'primary' ||
-      (readConcernLevel && !['local', 'majority'].includes(readConcernLevel))
+      (readConcernLevel && !['local', 'majority'].includes(readConcernLevel)) ||
+      (!readConcernLevel && this._mongoHandle._lacksGetDefaultRWConcern)
     ) {
       return this._captureSnapshotBoundary();
     }
@@ -319,6 +320,9 @@ export class ChangeStreamObserveDriver {
         readConcern,
       };
     } catch (error) {
+      if (error.code === 59 || error.codeName === 'CommandNotFound') {
+        this._mongoHandle._lacksGetDefaultRWConcern = true;
+      }
       Meteor._debug('Failed to resolve ChangeStream snapshot read concern:', error.message);
       await this._closeSnapshotSession(session);
       return this._captureSnapshotBoundary();
