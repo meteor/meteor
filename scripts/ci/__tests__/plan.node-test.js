@@ -167,6 +167,27 @@ test('a package used by a build plugin runs test-tools', () => {
   assert.equal(result.suites['test-tools'].run, true);
 });
 
+test('a package the CLI loads as an isopacket runs test-tools, transitively', () => {
+  for (const file of ['packages/constraint-solver/constraint-solver.js', 'packages/logic-solver/logic-solver.js']) {
+    const result = plan([file]);
+    assert.equal(result.suites['test-tools'].run, true, file);
+    assert.match(result.suites['test-tools'].reasons.join('\n'), /is loaded into the CLI as an isopacket/);
+  }
+});
+
+test('a package a self-test app uses runs test-tools', () => {
+  const result = plan(['packages/shell-server/main.js']);
+  assert.equal(result.suites['test-tools'].run, true);
+  assert.match(result.suites['test-tools'].reasons.join('\n'), /packages\/shell-server is used by a self-test app/);
+});
+
+test('an isopackets file without the ISOPACKETS list fails to load', () => {
+  const root = makeRepo({ lib: packageJs('lib') });
+  fs.mkdirSync(path.join(root, 'tools', 'tool-env'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'tools', 'tool-env', 'isopackets.js'), 'export const OTHER = {};\n');
+  assert.throws(() => loadPackageGraph(root), /no ISOPACKETS list/);
+});
+
 test('windows runs only on full plans and changes to its own workflow', () => {
   assert.equal(plan(['packages/meteor/server_environment.js']).suites['windows-selftest'].run, false);
   assert.equal(plan(['tools/isobuild/bundler.js']).suites['windows-selftest'].run, false);

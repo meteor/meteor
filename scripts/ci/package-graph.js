@@ -13,6 +13,8 @@ const HARNESS_PACKAGES = new Set([
 ]);
 
 const PACKAGE_JS_TIMEOUT_MS = 5000;
+const ISOPACKETS_FILE = 'tools/tool-env/isopackets.js';
+const SELF_TEST_APP_DIRS = ['tools/tests/apps', 'tools/static-assets'];
 
 /**
  * @typedef {{
@@ -35,6 +37,8 @@ const PACKAGE_JS_TIMEOUT_MS = 5000;
  *   affectedTestPackages(changed: Iterable<string>): string[],
  *   weakDependents(changed: Iterable<string>): string[],
  *   runtimeClosure(names: Iterable<string>): Set<string>,
+ *   isopacketRoots: string[],
+ *   selfTestAppRoots: string[],
  * }} PackageGraph
  */
 
@@ -150,6 +154,34 @@ function loadPackage(repoRoot, dir) {
   return info;
 }
 
+// isopackets.js mixes import and require, so read the literal instead of loading it.
+function readIsopacketRoots(repoRoot) {
+  const file = path.join(repoRoot, ISOPACKETS_FILE);
+  if (!fs.existsSync(file)) return [];
+  const block = /export const ISOPACKETS = \{([\s\S]*?)\n\};/.exec(fs.readFileSync(file, 'utf8'));
+  const names = block
+    ? [...block[1].replace(/\/\/.*$/gm, '').matchAll(/['"]([^'"]+)['"]/g)].map((match) => match[1])
+    : [];
+  if (names.length === 0) throw new Error(`no ISOPACKETS list in ${ISOPACKETS_FILE}`);
+  return names;
+}
+
+function readSelfTestAppRoots(repoRoot) {
+  const names = new Set();
+  for (const dir of SELF_TEST_APP_DIRS) {
+    if (!fs.existsSync(path.join(repoRoot, dir))) continue;
+    for (const app of fs.readdirSync(path.join(repoRoot, dir))) {
+      const file = path.join(repoRoot, dir, app, '.meteor', 'packages');
+      if (!fs.existsSync(file)) continue;
+      for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+        const name = line.replace(/#.*/, '').trim().split('@')[0];
+        if (name) names.add(name);
+      }
+    }
+  }
+  return [...names].sort();
+}
+
 /** @returns {PackageGraph} */
 function loadPackageGraph(repoRoot) {
   const packagesRoot = path.join(repoRoot, 'packages');
@@ -235,6 +267,9 @@ function loadPackageGraph(repoRoot) {
     runtimeClosure(names) {
       return closure(names, new Set());
     },
+
+    isopacketRoots: readIsopacketRoots(repoRoot),
+    selfTestAppRoots: readSelfTestAppRoots(repoRoot),
   };
 }
 

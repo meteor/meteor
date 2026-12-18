@@ -133,7 +133,14 @@ function filterSuite(name, workflow, paths) {
 }
 
 function cliPackageKinds(graph) {
-  const kinds = new Map([...CORE_TOOLING_PACKAGES].map((name) => [name, 'is core CLI tooling']));
+  const kinds = new Map();
+  for (const name of graph.runtimeClosure(graph.selfTestAppRoots)) {
+    kinds.set(name, 'is used by a self-test app');
+  }
+  for (const name of graph.runtimeClosure(graph.isopacketRoots)) {
+    kinds.set(name, 'is loaded into the CLI as an isopacket');
+  }
+  for (const name of CORE_TOOLING_PACKAGES) kinds.set(name, 'is core CLI tooling');
   const pluginPackages = [...graph.packages.values()].filter((info) => info.registersPlugin);
   const pluginDependencies = graph.runtimeClosure(pluginPackages.flatMap((info) => [...info.pluginUses]));
   for (const name of pluginDependencies) {
