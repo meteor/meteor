@@ -3054,11 +3054,11 @@ Tinytest.addAsync(
     const remote = new MongoInternals.RemoteCollectionDriver(process.env.MONGO_URL);
     const { db } = remote.mongo;
     const dbCommand = db.command;
-    let failNextPing = true;
+    let failNextHello = true;
     db.command = async function (command, options) {
-      if (command?.ping && failNextPing) {
-        failNextPing = false;
-        throw new Error('simulated temporary ping failure');
+      if (command?.hello && failNextHello) {
+        failNextHello = false;
+        throw new Error('simulated temporary hello failure');
       }
       return dbCommand.call(this, command, options);
     };
@@ -3532,7 +3532,7 @@ Tinytest.addAsync(
         delete shared._scheduleRestart;
         shared._scheduleRestart(0);
         test.isTrue(await waitFor(() => state.opens.length === 2, 5000), 'the restart reopens the cursor');
-        // A restored token would reopen with startAfter and skip the ping, so
+        // A restored token would reopen with startAfter and skip the hello, so
         // the resync could not release the fence of a write whose event was
         // dropped while the restart was pending.
         test.isTrue(!!state.opens[1].startAtOperationTime, 'the reopen starts from a fresh time');
@@ -5342,17 +5342,22 @@ Tinytest.addAsync(
   }
 );
 
-// Atlas Flex replies to ping without operationTime and lacks getDefaultRWConcern.
-// The ping delay lets a test write land before the first observer's watch().
-const emulateFlexTier = (mongo, pingDelayMs) => {
+// Atlas Free and Flex reply to ping without operationTime and lack
+// getDefaultRWConcern, but their hello replies do include operationTime.
+// Delaying hello gives a test time to write before the stream's start time is
+// read.
+const emulateAtlasProxy = (mongo, { helloHasOperationTime = true, helloDelayMs = 0 } = {}) => {
   const { db, client } = mongo;
+  const calls = { getDefaultRWConcern: 0 };
   const dbCommand = db.command;
   db.command = async function (command, options) {
+    if (command?.hello) await new Promise(r => setTimeout(r, helloDelayMs));
     const result = await dbCommand.call(this, command, options);
-    if (!command?.ping) return result;
-    await new Promise(r => setTimeout(r, pingDelayMs));
-    const { operationTime, $clusterTime, ...reply } = result;
-    return reply;
+    if (command?.ping || (command?.hello && !helloHasOperationTime)) {
+      const { operationTime, $clusterTime, ...reply } = result;
+      return reply;
+    }
+    return result;
   };
   const clientDb = client.db;
   client.db = function (name, options) {
@@ -5361,6 +5366,7 @@ const emulateFlexTier = (mongo, pingDelayMs) => {
       const adminCommand = target.command;
       target.command = async function (command, opts) {
         if (command?.getDefaultRWConcern) {
+          calls.getDefaultRWConcern++;
           throw Object.assign(new Error('command not found'), {
             code: 59,
             codeName: 'CommandNotFound',
@@ -5371,41 +5377,84 @@ const emulateFlexTier = (mongo, pingDelayMs) => {
     }
     return target;
   };
+  return calls;
 };
 
+for (const helloHasOperationTime of [true, false]) {
+  Tinytest.addAsync(
+    `changestream - fence does not hang when ping omits operationTime and hello ${
+      helloHasOperationTime ? 'includes' : 'omits'
+    } it (#14872)`,
+    async function (test) {
+      const remote = new MongoInternals.RemoteCollectionDriver(process.env.MONGO_URL);
+      emulateAtlasProxy(remote.mongo, { helloHasOperationTime, helloDelayMs: 300 });
+      const c = new Mongo.Collection('changestream_test_' + Random.id(), { _driver: remote });
+      const other = new Mongo.Collection('changestream_test_' + Random.id(), { _driver: remote });
+      const added = [];
+      const fence = new DDPServer._WriteFence();
+      let handle;
+      let observing;
+      try {
+        await DDPServer._CurrentWriteFence.withValue(fence, async () => {
+          observing = c.find({}).observeChanges({
+            added: (id, fields) => added.push(fields),
+          });
+          // Write once the observer listens for writes but before its stream is open.
+          test.isTrue(
+            await waitFor(() => Object.keys(remote.mongo._observeMultiplexers).length > 0, 5000, 5),
+            'the observer must be registered before the write'
+          );
+          await c.insertAsync({ n: 'during-start' });
+          // Move the server past that write, so a stream starting now never delivers it.
+          await other.insertAsync({ n: 'unrelated' });
+          handle = await observing;
+        });
+
+        const fired = await Promise.race([
+          fence.armAndWait().then(() => true),
+          new Promise(r => setTimeout(() => r(false), 3000)),
+        ]);
+        test.isTrue(fired, 'the fence must not wait for an unrelated later write');
+        test.isTrue(added.some(f => f.n === 'during-start'), 'the observer must see the write');
+        test.equal(isChangeStreamDriver(handle), helloHasOperationTime);
+        if (helloHasOperationTime) {
+          test.isTrue(
+            handle._multiplexer._observeDriver._sharedStream?._startAtOperationTime,
+            'the stream must not start at whatever time the server opens it'
+          );
+        }
+      } finally {
+        try {
+          await (handle ?? await observing?.catch(() => null))?.stop();
+        } finally {
+          await remote.mongo.close();
+        }
+      }
+    }
+  );
+}
+
 Tinytest.addAsync(
-  'changestream - fence does not hang when ping omits operationTime (#14872)',
+  'changestream - a server without getDefaultRWConcern is only asked for it once (#14872)',
   async function (test) {
     const remote = new MongoInternals.RemoteCollectionDriver(process.env.MONGO_URL);
-    emulateFlexTier(remote.mongo, 300);
-    const c = new Mongo.Collection('changestream_test_' + Random.id(), { _driver: remote });
-    const added = [];
-    const fence = new DDPServer._WriteFence();
-    let handle;
-    let observing;
+    const calls = emulateAtlasProxy(remote.mongo);
+    const handles = [];
     try {
-      await DDPServer._CurrentWriteFence.withValue(fence, async () => {
-        observing = c.find({}).observeChanges({
+      for (let i = 0; i < 2; i++) {
+        const c = new Mongo.Collection('changestream_test_' + Random.id(), { _driver: remote });
+        await c.insertAsync({ n: i });
+        const added = [];
+        handles.push(await c.find({}).observeChanges({
           added: (id, fields) => added.push(fields),
-        });
-        // Write once the observer listens for writes but before its stream is open.
-        test.isTrue(
-          await waitFor(() => Object.keys(remote.mongo._observeMultiplexers).length > 0, 5000, 5),
-          'the observer must be registered before the write'
-        );
-        await c.insertAsync({ n: 'during-start' });
-        handle = await observing;
-      });
-
-      const fired = await Promise.race([
-        fence.armAndWait().then(() => true),
-        new Promise(r => setTimeout(() => r(false), 3000)),
-      ]);
-      test.isTrue(fired, 'the fence must not wait for an unrelated later write');
-      test.isTrue(added.some(f => f.n === 'during-start'), 'the observer must see the write');
+        }));
+        test.isTrue(isChangeStreamDriver(handles[i]));
+        test.equal(added, [{ n: i }]);
+      }
+      test.equal(calls.getDefaultRWConcern, 1);
     } finally {
       try {
-        await (handle ?? await observing?.catch(() => null))?.stop();
+        for (const handle of handles) await handle.stop();
       } finally {
         await remote.mongo.close();
       }
