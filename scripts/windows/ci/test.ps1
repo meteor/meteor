@@ -11,6 +11,7 @@ $tests = @(
   '^npm - prefetch runs speculative work on Windows$'
   '^npm - restore a native package from a compact shrinkwrap$'
   "^npm - reuse npm's complete package lock$"
+  '^builder keeps pnpm package links portable$'
 ) -Join '|'
 
 Write-Host "Running: $tests" -ForegroundColor Yellow

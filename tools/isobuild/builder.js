@@ -3,6 +3,7 @@ import {WatchSet, readAndWatchFile, sha1} from '../fs/watch';
 import files, {
   symlinkWithOverwrite, realpath, rm_recursive_deferred,
 } from '../fs/files';
+import { getPnpmInstance, hasPnpmModules, isPnpmStore } from './pnpm';
 import NpmDiscards from './npm-discards';
 import {Profile} from '../tool-env/profile';
 import {
@@ -73,6 +74,35 @@ function isTransientScratchDir(absPath, nodeModulesRoot) {
     parent = files.pathDirname(parent);
   }
   return parent === nodeModulesRoot;
+}
+
+function isPnpmStoreDirectory(path, modulesDir) {
+  return files.pathDirname(path) === modulesDir &&
+    optimisticStatOrNull(files.pathJoin(modulesDir, ".modules.yaml"))?.isFile() &&
+    isPnpmStore(path);
+}
+
+// Node resolves the nearest installed version. Reuse it for shared peers and
+// cycles, but keep a separate copy when the requested instance differs.
+function canReusePnpmPackage(packages, link, name, target) {
+  let shadowed = false;
+  let dir = link;
+  while (dir !== files.pathDirname(dir)) {
+    dir = files.pathDirname(dir);
+    if (files.pathBasename(dir) !== "node_modules") continue;
+    const candidate = files.pathJoin(dir, name);
+    const installed = packages.get(candidate);
+    if (!installed) continue;
+    if (installed.target === target) {
+      if (!shadowed) return true;
+      // Copying the same cycle again would never reach the intended version.
+      if (link === candidate || link.startsWith(candidate + "/")) {
+        throw new Error("Enable directory symlinks to bundle the pnpm dependency cycle involving " + name);
+      }
+    }
+    shadowed = true;
+  }
+  return false;
 }
 
 // Options:
@@ -315,11 +345,12 @@ Previous builder: ${previousBuilder.outputPath}, this builder: ${outputPath}`
   //   new file written is not cached.
   // - executable: if true, mark the file as executable.
   // - symlink: if set to a string, create a symlink to its value
+  // - symlinkType: optional Node symlink type when the caller knows the target
   //
   // Returns the final canonicalize relPath that was written to.
   //
   // If `file` is used then it will be added to the builder's WatchSet.
-  async write(relPath, {data, file, hash, sanitize, executable, symlink}) {
+  async write(relPath, {data, file, hash, sanitize, executable, symlink, symlinkType}) {
     relPath = this._normalizeFilePath(relPath, sanitize);
 
     let getData = null;
@@ -342,7 +373,7 @@ Previous builder: ${previousBuilder.outputPath}, this builder: ${outputPath}`
     const absPath = files.pathJoin(this.buildPath, relPath);
 
     if (symlink) {
-      await symlinkWithOverwrite(symlink, absPath);
+      await symlinkWithOverwrite(symlink, absPath, symlinkType);
     } else {
       hash = hash || sha1(getData());
 
@@ -560,7 +591,7 @@ Previous builder: ${previousBuilder.outputPath}, this builder: ${outputPath}`
 
   // A version of copyDirectory that works better for copying node_modules
   // directories when symlinks are involved.
-  copyNodeModulesDirectory(options) {
+  async copyNodeModulesDirectory(options) {
     // Although the options.from directory should probably be a
     // node_modules directory, the only essential precondition here is
     // that the destination directory is a node_modules directory.
@@ -583,11 +614,50 @@ Previous builder: ${previousBuilder.outputPath}, this builder: ${outputPath}`
         absFrom, options.to, rootCache, absFrom);
     }
 
+    // Copy each reachable pnpm instance once. Following the installed links
+    // preserves peer variants and cycles without shipping the whole store.
+    const copiedInstances = new Set();
+    const packagesToCopy = new Map();
+    const linkPnpmPackage = async (target, link) => {
+      const instance = getPnpmInstance(target);
+      if (!instance) return false;
+
+      const destination = files.pathJoin(options.to, ".pnpm", files.pathBasename(instance));
+      const bundledTarget = files.pathJoin(destination, files.pathRelative(instance, target));
+      // Try the link before copying the store so a restricted Windows account
+      // can build a self-contained package tree without an unused store.
+      try {
+        await this.write(link, {
+          symlink: options.symlink ? target : files.pathRelative(files.pathDirname(link), bundledTarget),
+          symlinkType: options.symlink ? undefined : "dir",
+        });
+      } catch (error) {
+        if (options.symlink || error.code !== "EPERM" || error.syscall !== "symlink") {
+          throw error;
+        }
+        packagesToCopy.set(link, { target, instance });
+        return true;
+      }
+
+      if (!copiedInstances.has(instance)) {
+        copiedInstances.add(instance);
+        await this._copyDirectory({
+          from: files.pathJoin(instance, "node_modules"),
+          to: files.pathJoin(destination, "node_modules"),
+          symlink: options.symlink,
+          npmDiscards: options.npmDiscards,
+          linkPnpmPackage,
+        });
+      }
+      return true;
+    };
     const userFilter = options.filter;
     // Call this._copyDirectory rather than this.copyDirectory so that the
     // subBuilder hacks from Builder#enter won't apply a second time.
-    return this._copyDirectory(Object.assign({}, options, {
+    await this._copyDirectory(Object.assign({}, options, {
+      linkPnpmPackage: hasPnpmModules(files.pathDirname(absFrom)) && linkPnpmPackage,
       filter: (absPath, isDirectory) => {
+        if (isDirectory && isPnpmStoreDirectory(absPath, absFrom)) return false;
         if (isDirectory && absPath === rootCache) return false;
         if (isDirectory && isTransientScratchDir(absPath, absFrom)) {
           return false;
@@ -595,6 +665,37 @@ Previous builder: ${previousBuilder.outputPath}, this builder: ${outputPath}`
         return userFilter ? userFilter(absPath, isDirectory) : true;
       },
     }));
+
+    if (packagesToCopy.size) {
+      await this._copyPnpmPackages(packagesToCopy, options.npmDiscards);
+    }
+  }
+
+  // Windows junctions would point back to the temporary build directory.
+  // Copy packages and their sibling dependencies as a regular Node tree.
+  // Adding dependencies to the map as we iterate visits siblings first, so
+  // a shared peer is visible even if its consumer appeared earlier on disk.
+  async _copyPnpmPackages(packages, npmDiscards) {
+    for (const [link, { target, instance }] of packages) {
+      await this._copyDirectory({ from: target, to: link, npmDiscards });
+      const modules = files.pathJoin(link, "node_modules");
+      await this._copyDirectory({
+        from: files.pathJoin(instance, "node_modules"),
+        to: modules,
+        npmDiscards,
+        filter: path => path !== target,
+        linkPnpmPackage: (dep, dest) => {
+          const depInstance = getPnpmInstance(dep);
+          if (!depInstance) return false;
+
+          const name = files.pathRelative(modules, dest);
+          if (!canReusePnpmPackage(packages, link, name, dep)) {
+            packages.set(dest, { target: dep, instance: depInstance });
+          }
+          return true;
+        },
+      });
+    }
   }
 
   _ensureAllNonPackageDirectories(absFromDir, relToDir, skipPath, rootDir) {
@@ -605,6 +706,8 @@ Previous builder: ${previousBuilder.outputPath}, this builder: ${outputPath}`
     if (! (dirStat && dirStat.isDirectory())) {
       return;
     }
+
+    if (isPnpmStoreDirectory(absFromDir, rootDir)) return;
 
     const absFromPackageJson =
       files.pathJoin(absFromDir, "package.json");
@@ -675,6 +778,7 @@ Previous builder: ${previousBuilder.outputPath}, this builder: ${outputPath}`
     filter,
     // Keep filtered external file links only when their target is copied.
     preserveCopiedExternalLinks = false,
+    linkPnpmPackage,
   }) {
     if (to.slice(-1) === files.pathSep) {
       to = to.slice(0, -1);
@@ -774,11 +878,11 @@ Previous builder: ${previousBuilder.outputPath}, this builder: ${outputPath}`
         };
 
         let fileStatus = optimisticLStatOrNull(thisAbsFrom);
+        const isLink = fileStatus && fileStatus.isSymbolicLink();
         let dereferencedExternalPath = false;
 
         if (! symlink &&
-            fileStatus &&
-            fileStatus.isSymbolicLink()) {
+            isLink) {
           // If copyDirectory is not allowed to create symbolic links to
           // external files, and this file is a symbolic link that points
           // to an external file, update fileStatus so that we copy this
@@ -819,6 +923,13 @@ Previous builder: ${previousBuilder.outputPath}, this builder: ${outputPath}`
         if (npmDiscards instanceof NpmDiscards &&
             npmDiscards.shouldDiscard(thisAbsFrom, isDirectory)) {
           continue;
+        }
+
+        if (isLink && linkPnpmPackage) {
+          getExternalPath();
+          if (resolvedLinkPath && await linkPnpmPackage(resolvedLinkPath, thisRelTo)) {
+            continue;
+          }
         }
 
         if (isDirectory) {
