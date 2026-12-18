@@ -3058,10 +3058,10 @@ const withLargeChangeStream = async (test, options, run) => {
 
   const opens = [];
   const mongo = defaultMongo();
-  const rawCollection = mongo.rawCollection;
+  const changeStreamCollection = mongo._changeStreamCollection;
   const watch = raw.watch;
-  mongo.rawCollection = function (name) {
-    const collection = rawCollection.call(this, name);
+  mongo._changeStreamCollection = function (name) {
+    const collection = changeStreamCollection.call(this, name);
     if (name === c._name) {
       collection.watch = function (pipeline, watchOptions) {
         opens.push({ ...watchOptions });
@@ -3108,7 +3108,7 @@ const withLargeChangeStream = async (test, options, run) => {
       delete shared._resyncDrivers;
     }
     if (driver) delete driver._onChange;
-    mongo.rawCollection = rawCollection;
+    mongo._changeStreamCollection = changeStreamCollection;
     if (handle) await handle.stop();
     await raw.drop();
   }
@@ -3832,12 +3832,12 @@ const fenceKey = (collectionName, connection) =>
 Tinytest.addAsync('changestream - replays writes after an event adapter closes before its first read', async test => {
   const c = makeCollection();
   const mongo = defaultMongo();
-  const rawCollection = mongo.rawCollection;
+  const changeStreamCollection = mongo._changeStreamCollection;
   const opens = [];
   let first;
   let replacement;
-  mongo.rawCollection = function (name) {
-    const raw = rawCollection.call(this, name);
+  mongo._changeStreamCollection = function (name) {
+    const raw = changeStreamCollection.call(this, name);
     if (name === c._name) {
       const watch = raw.watch.bind(raw);
       raw.watch = (pipeline, options) => {
@@ -3871,7 +3871,7 @@ Tinytest.addAsync('changestream - replays writes after an event adapter closes b
     test.equal(added, ['first', 'second', 'after-reopen']);
     test.equal(seenByAdapter, ['after-reopen']);
   } finally {
-    mongo.rawCollection = rawCollection;
+    mongo._changeStreamCollection = changeStreamCollection;
     await handle?.stop();
   }
 });
@@ -4526,5 +4526,39 @@ Tinytest.addAsync(
     test.equal(f.ref.toHexString(), ref2.toHexString(), 'changed should carry the new ObjectID value');
 
     handle.stop();
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - idle streams do not hold up queries on a small pool',
+  async function (test) {
+    const remote = new MongoInternals.RemoteCollectionDriver(
+      process.env.MONGO_URL,
+      { maxPoolSize: 2 }
+    );
+    const collections = Array.from({ length: 4 }, () =>
+      new Mongo.Collection('changestream_test_' + Random.id(), { _driver: remote })
+    );
+    const handles = [];
+    try {
+      for (const c of collections) {
+        handles.push(await c.find().observeChanges({ added() {} }));
+      }
+      test.isTrue(isChangeStreamDriver(handles[0]), 'Should be using ChangeStream driver');
+
+      const timings = [];
+      for (let i = 0; i < 3; i++) {
+        const start = Date.now();
+        await collections[0].findOneAsync();
+        timings.push(Date.now() - start);
+      }
+      test.isTrue(
+        Math.min(...timings) < 500,
+        `queries took ${timings.join(', ')} ms behind ${handles.length} idle change streams`
+      );
+    } finally {
+      for (const handle of handles) await handle.stop();
+      await remote.mongo.close();
+    }
   }
 );

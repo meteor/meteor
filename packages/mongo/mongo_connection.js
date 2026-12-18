@@ -92,6 +92,13 @@ export const MongoConnection = function (url, options) {
 
   self.client = new MongoDB.MongoClient(url, mongoOptions);
   self.db = self.client.db();
+  // An open change stream holds a connection while it waits for events, so
+  // streams get their own unbounded pool instead of queueing queries behind them.
+  self._changeStreamClient = new MongoDB.MongoClient(url, {
+    ...mongoOptions,
+    maxPoolSize: 0,
+    minPoolSize: 0,
+  });
 
   self.client.on('serverDescriptionChanged', Meteor.bindEnvironment(event => {
     // When the connection is no longer against the primary node, execute all
@@ -130,6 +137,7 @@ MongoConnection.prototype._close = async function() {
   // work even outside a fiber since the 'close' method is not
   // actually asynchronous.
   await self.client.close();
+  await self._changeStreamClient.close();
 };
 
 MongoConnection.prototype.close = function () {
@@ -149,6 +157,10 @@ MongoConnection.prototype.rawCollection = function (collectionName) {
     throw Error("rawCollection called before Connection created?");
 
   return self.db.collection(collectionName);
+};
+
+MongoConnection.prototype._changeStreamCollection = function (collectionName) {
+  return this._changeStreamClient.db(this.db.databaseName).collection(collectionName);
 };
 
 // Shared change stream for a collection, created on first use. It deregisters
