@@ -194,3 +194,36 @@ declare module "meteor/meteor" {
   }
 }
 expectTypeOf(legacyUser.services?.google?.accessToken).toEqualTypeOf<string | undefined>();
+
+// --- Method apply options ---
+expectTypeOf<Meteor.MethodApplyOptions<string>["returnServerResultPromise"]>()
+  .toEqualTypeOf<boolean | undefined>();
+
+// --- Disconnect options ---
+expectTypeOf<Meteor.DisconnectOptions>().toBeObject();
+expectTypeOf(Meteor.disconnect).toBeCallableWith();
+expectTypeOf(Meteor.disconnect).toBeCallableWith({ _permanent: true, _error: "reason" });
+
+// --- DDP server handler registries ---
+expectTypeOf<Meteor.Server>().toBeObject();
+expectTypeOf(Meteor.server).toEqualTypeOf<Meteor.Server>();
+expectTypeOf<Meteor.PublishHandler>().toBeFunction();
+expectTypeOf(Meteor.server.method_handlers).toEqualTypeOf<Record<string, Meteor.MethodHandler>>();
+expectTypeOf(Meteor.server.publish_handlers).toEqualTypeOf<Record<string, Meteor.PublishHandler>>();
+expectTypeOf(Meteor.server.universal_publish_handlers).toEqualTypeOf<Meteor.PublishHandler[]>();
+expectTypeOf<ThisParameterType<Meteor.PublishHandler>>().toEqualTypeOf<Subscription>();
+// Publish functions with typed parameters can be stored as handlers.
+const typedPublish = function (this: Subscription, _id: string) {};
+expectTypeOf(typedPublish).toMatchTypeOf<Meteor.PublishHandler>();
+
+// --- Async context ---
+expectTypeOf(Meteor._runFresh(() => 1)).toEqualTypeOf<number>();
+expectTypeOf(Meteor._runFresh(async () => "x")).toEqualTypeOf<Promise<string>>();
+
+// --- Assets global ---
+expectTypeOf(Assets.getTextAsync("a.txt")).toEqualTypeOf<Promise<string>>();
+expectTypeOf(Assets.getTextAsync("a.txt", (_error, _result) => {})).toBeVoid();
+expectTypeOf(Assets.getBinaryAsync("a.bin")).toEqualTypeOf<Promise<Uint8Array>>();
+expectTypeOf(Assets.getBinaryAsync("a.bin", (_error, _result) => {})).toBeVoid();
+expectTypeOf(Assets.absoluteFilePath("a.txt")).toBeString();
+expectTypeOf(Assets.getServerDir()).toBeString();
