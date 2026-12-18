@@ -72,6 +72,13 @@ Load these for detailed context on specific topics:
 | Web | `webapp`, `autoupdate`, `reload` |
 | Reactivity | `tracker`, `reactive-var`, `reactive-dict` |
 
+## Runtime
+
+- Bundled runtime (`devel` / Meteor 3.6): **Node.js 26.15.0** and **npm 11.20.0** — check `scripts/build-dev-bundle-common.sh` (`NODE_VERSION`, `NPM_VERSION`)
+- Documented host minimum for `npm install -g meteor`: **Node.js 24+** — check `v3-docs/docs/about/install.md`
+- Package/runtime floors: `engines.node` (`>=20.x`) in `npm-packages/meteor-installer/package.json` and `MIN_NODE_VERSION` (`v18.16.0`) in `tools/cli/main.js` and `tools/static-assets/server/boot.js`
+- Keep this section current whenever bumping `NODE_VERSION`, `NPM_VERSION`, host install requirements, `engines.node`, or `MIN_NODE_VERSION`
+
 ## Notes
 
 - `docs/` and `guide/` are the public documentation website, not agent context

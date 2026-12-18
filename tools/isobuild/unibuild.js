@@ -254,12 +254,18 @@ export class Unibuild {
     // Figure out where the npm dependencies go.
     let node_modules = {};
     for (const nmd of Object.values(unibuild.nodeModulesDirectories)) {
-      const bundlePath = _.has(npmDirsToCopy, nmd.sourcePath)
-          // We already have this npm directory from another unibuild.
-          ? npmDirsToCopy[nmd.sourcePath]
-          : npmDirsToCopy[nmd.sourcePath] =
-              nmd.getPreferredBundlePath("isopack");
-      node_modules[bundlePath] = await nmd.toJSON();
+      const sourceKey = nmd.sourcePath.replace(/[\\/]+$/, "");
+      const existing = _.has(npmDirsToCopy, sourceKey)
+        ? npmDirsToCopy[sourceKey]
+        : null;
+      const entry =
+        existing ||
+        (npmDirsToCopy[sourceKey] = {
+          sourcePath: nmd.sourcePath,
+          to: nmd.getPreferredBundlePath("isopack"),
+          filter: nmd.packageManaged ? nmd.getProdPackagePredicate() : null,
+        });
+      node_modules[entry.to] = await nmd.toJSON();
     }
 
     const preferredPaths = Object.keys(node_modules);

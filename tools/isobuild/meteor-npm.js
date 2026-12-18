@@ -157,21 +157,22 @@ meteorNpm.updateDependencies = async function (packageName,
 
 // Returns a flattened dictionary of npm package names used in production,
 // or false if there is no package.json file in the parent directory.
-export const getProdPackageNames = wrapOptimistic(nodeModulesDir => {
+export const getProdPackageNames = wrapOptimistic((nodeModulesDir, packageRootDir) => {
   const names = Object.create(null);
   const dirs = Object.create(null);
   const nodeModulesDirStack = [];
 
   // Returns true iff dir is a package directory.
-  function walk(dir) {
+  function walk(dir, overrideNodeModulesDir) {
     const packageJsonPath = files.pathJoin(dir, "package.json");
     const packageJsonStat = optimisticStatOrNull(packageJsonPath);
 
     if (packageJsonStat &&
         packageJsonStat.isFile()) {
       const pkg = optimisticReadJsonOrNull(packageJsonPath);
-      const nodeModulesDir = files.pathJoin(dir, "node_modules");
-      nodeModulesDirStack.push(nodeModulesDir);
+      const pkgNodeModulesDir =
+        overrideNodeModulesDir || files.pathJoin(dir, "node_modules");
+      nodeModulesDirStack.push(pkgNodeModulesDir);
 
       // Scan all dependencies except pkg.devDependencies.
       scanDeps(pkg.dependencies);
@@ -183,7 +184,7 @@ export const getProdPackageNames = wrapOptimistic(nodeModulesDir => {
 
       assert.strictEqual(
         nodeModulesDirStack.pop(),
-        nodeModulesDir
+        pkgNodeModulesDir
       );
 
       return true;
@@ -231,7 +232,7 @@ export const getProdPackageNames = wrapOptimistic(nodeModulesDir => {
   // that we don't know or care which packages are production-specific.
   // Concretely, this means your app needs to have a package.json file if
   // you want any npm packages to be excluded in production.
-  return walk(files.pathDirname(nodeModulesDir)) && names;
+  return walk(packageRootDir || files.pathDirname(nodeModulesDir), nodeModulesDir) && names;
 });
 
 const lastRebuildJSONFilename = ".meteor-last-rebuild-version.json";

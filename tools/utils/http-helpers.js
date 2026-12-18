@@ -10,7 +10,7 @@ var _ = require('underscore');
 var files = require('../fs/files');
 var auth = require('../meteor-services/auth.js');
 var config = require('../meteor-services/config.js');
-var release = require('../packaging/release.js');
+var release = require('../packaging/release');
 var Console = require('../console/console.js').Console;
 var timeoutScaleFactor = require('./utils.js').timeoutScaleFactor;
 

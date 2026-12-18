@@ -1,5 +1,5 @@
 import { Stats } from 'fs';
-import ParcelWatcher from "@parcel/watcher";
+import type ParcelWatcher from "@parcel/watcher";
 import { watch as watchLegacy, addWatchRoot as addWatchRootLegacy, closeAllWatchers as closeAllWatchersLegacy } from './safe-watcher-legacy';
 
 import { Profile } from "../tool-env/profile";
@@ -134,6 +134,33 @@ const symlinkRoots = new Set<string>();
 // Set METEOR_WATCH_FORCE_POLLING environment variable to a truthy value to
 // force the use of files.watchFile instead of ParcelWatcher.
 let watcherEnabled = !JSON.parse(process.env.METEOR_WATCH_FORCE_POLLING || "false");
+let parcelWatcherModule: typeof ParcelWatcher | false | null = null;
+
+function loadParcelWatcher(): typeof ParcelWatcher | null {
+  if (!watcherEnabled || parcelWatcherModule === false) {
+    return null;
+  }
+  if (parcelWatcherModule) {
+    return parcelWatcherModule;
+  }
+  try {
+    const loaded = require("@parcel/watcher");
+    const resolved = loaded && loaded.default ? loaded.default : loaded;
+    if (!resolved || typeof resolved.subscribe !== "function") {
+      throw new Error("@parcel/watcher missing subscribe export");
+    }
+    parcelWatcherModule = resolved;
+    return resolved;
+  } catch (error: any) {
+    console.warn(
+      "Failed to load @parcel/watcher, falling back to polling:",
+      error?.message || error
+    );
+    parcelWatcherModule = false;
+    watcherEnabled = false;
+    return null;
+  }
+}
 
 /**
  * Polling fallback globals.
@@ -313,6 +340,11 @@ async function ensureWatchRoot(dirPath: string): Promise<void> {
     return;
   }
 
+  const parcelWatcher = loadParcelWatcher();
+  if (!parcelWatcher) {
+    return;
+  }
+
   // If an ancestor is already watched, skip this one.
   for (const root of watchRoots) {
     const rel = pathRelative(root, dirPath);
@@ -360,7 +392,7 @@ async function ensureWatchRoot(dirPath: string): Promise<void> {
   const ignorePatterns = [`${ignPrefix}node_modules/**`, `${ignPrefix}.meteor/local/!(modern)`];
   try {
     watchRoots.add(dirPath);
-    const subscription = await ParcelWatcher.subscribe(
+    const subscription = await parcelWatcher.subscribe(
         osDirPath,
         (err, events) => {
           if (err) {
@@ -470,9 +502,12 @@ const watchModern =
       if (shouldIgnorePath(absPath)) {
         return { close() {} };
       }
-      // If native watching is disabled, the path is a symbolic link, or the path is within a symlink root,
+      // If native watching is disabled, unavailable, the path is a symbolic link, or the path is within a symlink root,
       // use the polling strategy. Symbolic links are not supported natively in some operating systems,
       // and paths within symlink roots should also use polling for consistency.
+      if (watcherEnabled) {
+        loadParcelWatcher();
+      }
       if (!watcherEnabled || isWithinSymlinkRoot(absPath) || isSymbolicLink(absPath)) {
         return startPolling(absPath, callback);
       }
@@ -553,6 +588,10 @@ export async function closeAllWatchers() {
   for (const root of Array.from(watchRoots)) {
     await safeUnsubscribeSub(root);
   }
+  for (const [absPath, info] of Array.from(pollingWatchers.entries())) {
+    unwatchFile(convertToOSPath(absPath), info.pollCallback);
+  }
+  pollingWatchers.clear();
 }
 
 function hasPriority(absPath: string) {

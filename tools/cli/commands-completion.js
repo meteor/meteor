@@ -1,7 +1,7 @@
 const main = require("./main.js");
 const { Console } = require("../console/console.js");
 const files = require("../fs/files");
-const catalog = require("../packaging/catalog/catalog.js");
+const catalog = require("../packaging/catalog/catalog");
 const { ProjectContext } = require("../project-context.js");
 
 const GLOBAL_OPTION_SUGGESTIONS = ["--release", "--help", "-h"];

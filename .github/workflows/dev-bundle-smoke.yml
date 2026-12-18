@@ -1,0 +1,130 @@
+name: Dev Bundle Smoke
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'scripts/generate-dev-bundle.sh'
+      - 'scripts/build-dev-bundle-common.sh'
+      - 'scripts/dev-bundle-tool-package.js'
+      - 'scripts/dev-bundle-server-package.js'
+      - 'scripts/ci/verify-dev-bundle-smoke.js'
+      - '.github/workflows/dev-bundle-smoke.yml'
+
+concurrency:
+  group: dev-bundle-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Build & verify dev_bundle (Linux)
+    runs-on: >-
+      ${{ github.repository == 'meteor/meteor'
+          && 'ubuntu-latest'
+          || fromJSON(format('["self-hosted","linux",{0}]', toJSON(
+               (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)
+               && (vars.METEOR_CI_FORK_LINUX_RUNNER || 'meteor-fork-ci')
+               || vars.METEOR_CI_LINUX_RUNNER || 'oss-vm'))) }}
+    timeout-minutes: 15
+    env:
+      npm_config_audit: 'false'
+      METEOR_DISABLE_ATMOSPHERE: '1'
+    steps:
+      - name: Prepare smoke workspace
+        run: |
+          rm -rf -- .ci-dev-bundle-smoke "${RUNNER_TEMP}/dev-bundle-base" "${RUNNER_TEMP}/dev-bundle-npm-cache"
+          mkdir -p .ci-dev-bundle-smoke
+
+      - uses: actions/checkout@v6
+        with:
+          path: .ci-dev-bundle-smoke/source
+          persist-credentials: false
+
+      - name: Resolve dev_bundle versions
+        id: versions
+        run: |
+          common=".ci-dev-bundle-smoke/source/scripts/build-dev-bundle-common.sh"
+          platform="$(uname)_$(uname -m)"
+          node_version="$(sed -n 's/^NODE_VERSION=//p' "$common" | head -n1)"
+          mongo_version="$(sed -n 's/^MONGO_VERSION_64BIT=//p' "$common" | head -n1)"
+          npm_version="$(sed -n 's/^NPM_VERSION=//p' "$common" | head -n1)"
+          {
+            echo "platform=${platform}"
+            echo "node=${node_version}"
+            echo "mongo=${mongo_version}"
+            echo "npm=${npm_version}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Restore reusable base binaries
+        id: base-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/dev-bundle-base
+          key: dev-bundle-base-${{ steps.versions.outputs.platform }}-node-${{ steps.versions.outputs.node }}-mongo-${{ steps.versions.outputs.mongo }}-npm-${{ steps.versions.outputs.npm }}
+          restore-keys: |
+            dev-bundle-base-${{ steps.versions.outputs.platform }}-node-${{ steps.versions.outputs.node }}-mongo-${{ steps.versions.outputs.mongo }}-
+
+      - name: Restore dev_bundle npm cache
+        id: npm-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/dev-bundle-npm-cache
+          key: dev-bundle-npm-${{ steps.versions.outputs.platform }}-${{ hashFiles('.ci-dev-bundle-smoke/source/scripts/dev-bundle-tool-package.js', '.ci-dev-bundle-smoke/source/scripts/dev-bundle-server-package.js') }}
+          restore-keys: |
+            dev-bundle-npm-${{ steps.versions.outputs.platform }}-
+
+      - name: Build dev_bundle
+        run: |
+          source_dir="${PWD}/.ci-dev-bundle-smoke/source"
+          cd "$source_dir"
+          DEV_BUNDLE_REUSE_DIR="${RUNNER_TEMP}/dev-bundle-base" \
+          DEV_BUNDLE_OUTPUT_DIR="${source_dir}/dev_bundle" \
+          npm_config_cache="${RUNNER_TEMP}/dev-bundle-npm-cache" \
+          bash ./scripts/generate-dev-bundle.sh
+
+      - name: Verify dev_bundle smoke checks
+        run: |
+          cd .ci-dev-bundle-smoke/source
+          ./dev_bundle/bin/node ./scripts/ci/verify-dev-bundle-smoke.js
+
+      - name: Stage reusable base binaries
+        if: steps.base-cache.outputs.cache-hit != 'true'
+        run: |
+          base_dir="${RUNNER_TEMP}/dev-bundle-base"
+          bundle_dir=".ci-dev-bundle-smoke/source/dev_bundle"
+          rm -rf -- "$base_dir"
+          mkdir -p "$base_dir/bin" "$base_dir/lib/node_modules" "$base_dir/mongodb/bin"
+          cp -RPp "$bundle_dir/bin/node" "$base_dir/bin/"
+          for cmd in npm npx corepack; do
+            if [ -e "$bundle_dir/bin/$cmd" ] || [ -L "$bundle_dir/bin/$cmd" ]; then
+              cp -RPp "$bundle_dir/bin/$cmd" "$base_dir/bin/"
+            fi
+          done
+          cp -RPp "$bundle_dir/include" "$base_dir/"
+          if [ -d "$bundle_dir/share" ]; then
+            cp -RPp "$bundle_dir/share" "$base_dir/"
+          fi
+          cp -RPp "$bundle_dir/lib/node_modules/npm" "$base_dir/lib/node_modules/"
+          cp -p "$bundle_dir/mongodb/bin/mongod" "$bundle_dir/mongodb/bin/mongos" "$base_dir/mongodb/bin/"
+
+      - name: Save reusable base binaries
+        if: steps.base-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/dev-bundle-base
+          key: ${{ steps.base-cache.outputs.cache-primary-key }}
+
+      - name: Save dev_bundle npm cache
+        if: steps.npm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/dev-bundle-npm-cache
+          key: ${{ steps.npm-cache.outputs.cache-primary-key }}
+
+      - name: Remove smoke workspace
+        if: always()
+        run: rm -rf -- .ci-dev-bundle-smoke "${RUNNER_TEMP}/dev-bundle-base" "${RUNNER_TEMP}/dev-bundle-npm-cache"

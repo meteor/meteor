@@ -13,13 +13,17 @@ var Console = require('../console/console.js').Console;
 var files = require('../fs/files');
 var warehouse = require('../packaging/warehouse.js');
 var tropohouse = require('../packaging/tropohouse.js');
-var release = require('../packaging/release.js');
+var release = require('../packaging/release');
 var projectContextModule = require('../project-context.js');
-var catalog = require('../packaging/catalog/catalog.js');
+var catalog = require('../packaging/catalog/catalog');
 var buildmessage = require('../utils/buildmessage.js');
 var httpHelpers = require('../utils/http-helpers.js');
 const { makeGlobalAsyncLocalStorage } = require("../utils/fiber-helpers");
 const archinfo = require('../utils/archinfo');
+const {
+  spawnSpringboardProcess,
+  exitWithSpringboardResult,
+} = require('./springboard-spawn.js');
 import { isEmacs } from "../utils/utils.js";
 
 var main = exports;
@@ -464,7 +468,7 @@ var springboard = async function (rel, options) {
     process.exit(1);
   }
 
-  const packageMapModule = require('../packaging/package-map.js');
+  const packageMapModule = require('../packaging/package-map');
   const packageMap = new packageMapModule.PackageMap({
     [toolsPkg]: toolsVersion,
   });
@@ -562,20 +566,12 @@ var springboard = async function (rel, options) {
     isWindows ? "meteor.bat" : "meteor",
   );
 
-  if (isWindows) {
-    process.exit(await new Promise(function (resolve) {
-      var execPath = files.convertToOSPath(executable);
-      var child = require("child_process").spawn(execPath, newArgv, {
-        env: process.env,
-        stdio: 'inherit',
-        shell: true,
-      }).on('exit', resolve);
-    }));
-  }
-
-  // Now exec; we're not coming back.
-  require('kexec')(executable, newArgv);
-  throw Error('exec failed?');
+  const result = await spawnSpringboardProcess(
+    files.convertToOSPath(executable),
+    newArgv,
+    { env: process.env, isWindows },
+  );
+  exitWithSpringboardResult(result);
 };
 
 // Springboard to a pre-0.9.0 release.
@@ -590,9 +586,12 @@ var oldSpringboard = async function (toolsVersion) {
   // process, so that the springboarded process can reestablish it.
   await catalog.official.closePermanently();
 
-  // Now exec; we're not coming back.
-  require('kexec')(cmd, newArgv);
-  throw Error('exec failed?');
+  const result = await spawnSpringboardProcess(
+    files.convertToOSPath(cmd),
+    newArgv,
+    { env: process.env, isWindows: process.platform === "win32" },
+  );
+  exitWithSpringboardResult(result);
 };
 
 
@@ -1041,7 +1040,7 @@ makeGlobalAsyncLocalStorage().run({}, async function () {
       // mean we've downloaded the tool or any packages yet.)  release.load just
       // does a single sqlite query; it doesn't refresh the catalog.
       try {
-        rel = await release.load(releaseName);
+        rel = await release.load(releaseName, { projectDir: appDir });
       } catch (e) {
         if (!(e instanceof release.NoSuchReleaseError)) {
           throw e;
@@ -1069,7 +1068,7 @@ makeGlobalAsyncLocalStorage().run({}, async function () {
         // Try to load the release even if the refresh failed, since it might
         // have failed on a later page than the one we needed.
         try {
-          rel = await release.load(releaseName);
+          rel = await release.load(releaseName, { projectDir: appDir });
         } catch (e) {
           if (!(e instanceof release.NoSuchReleaseError)) {
             throw e;
@@ -1077,7 +1076,7 @@ makeGlobalAsyncLocalStorage().run({}, async function () {
         }
       }
 
-      if (!rel && process.platform !== "win32") {
+      if (!rel && process.platform !== "win32" && catalog.isAtmosphereEnabled()) {
         // ATTEMPT 4: legacy release, loading from warehouse server.
         manifest = null;
         try {
@@ -1099,7 +1098,7 @@ makeGlobalAsyncLocalStorage().run({}, async function () {
             }
             // Treat this like a failure to refresh the catalog
             // (map the old world to the new world)
-            catalog.refreshFailed = true;
+            catalog.setRefreshFailed(true);
           } else {
             throw e;
           }
@@ -1117,7 +1116,7 @@ makeGlobalAsyncLocalStorage().run({}, async function () {
       // Let's do some processing here. If the user/release file specified a
       // track, we need to display that correctly, and if they didn't, we should
       // make it clear that we are talking about the default track.
-      var catalogUtils = require('../packaging/catalog/catalog-utils.js');
+      var catalogUtils = require('../packaging/catalog/catalog-utils');
       var trackAndVersion = catalogUtils.splitReleaseName(releaseName);
       var displayRelease = catalogUtils.displayRelease(
         trackAndVersion[0], trackAndVersion[1]);
@@ -1581,14 +1580,18 @@ makeGlobalAsyncLocalStorage().run({}, async function () {
       // Load the metadata for the latest release (or at least, the latest
       // release we know about locally). We should only do this if we know there
       // is some latest release on this track.
-      var latestRelease = await release.load(await release.latestKnown(e.track));
+      var latestRelease = await release.load(await release.latestKnown(e.track), {
+        projectDir: options && options.appDir,
+      });
       await springboard(latestRelease, { releaseOverride: latestRelease.name });
       // (does not return)
     } else if (e instanceof main.SpringboardToSpecificRelease) {
       // Springboard to a specific release. This is only throw by
       // publish-for-arch, which is catalog.Refresh.OnceAtStart, so we ought to
       // have decent knowledge of the latest release.
-      var nextRelease = await release.load(e.fullReleaseName);
+      var nextRelease = await release.load(e.fullReleaseName, {
+        projectDir: options && options.appDir,
+      });
       await springboard(nextRelease, { releaseOverride: e.fullReleaseName });
       // (does not return)
     } else if (e instanceof main.WaitForExit) {

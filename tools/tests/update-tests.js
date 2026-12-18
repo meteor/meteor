@@ -1,5 +1,5 @@
 import selftest, { Sandbox } from '../tool-testing/selftest.js';
-import catalog from '../packaging/catalog/catalog.js';
+import * as catalog from '../packaging/catalog/catalog';
 
 const DEFAULT_RELEASE_TRACK = catalog.DEFAULT_TRACK;
 const SIMPLE_WAREHOUSE = {

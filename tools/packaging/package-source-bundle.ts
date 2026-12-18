@@ -1,22 +1,42 @@
-"use strict";
+import type { FilesBoundary } from "./types";
 
-const files = require("../fs/files");
+const defaultFiles = require("../fs/files") as FilesBoundary;
 
 const DECLARATION_FILE_PATTERN = /\.d\.ts(?:\.map)?$/;
+
+export interface AddTypeDeclarationSourcesOptions {
+  packageDir: string;
+  typesDir: string | null | undefined;
+  typesEntry?: string | null;
+  typesModules?: Record<string, string> | null;
+  sourceFiles: string[];
+  fileSystem?: FilesBoundary;
+}
+
+export type AddTypeDeclarationSourcesResult =
+  | {
+      ok: true;
+      declarationSources: string[];
+      sourceFiles: string[];
+    }
+  | {
+      ok: false;
+      error: string;
+    };
 
 /**
  * Make directory-mode declaration files an explicit part of a package source
  * bundle instead of relying on their incidental presence in isopack watch
  * sets. Returns package-root-relative, standard-format paths.
  */
-function addTypeDeclarationSources({
+export function addTypeDeclarationSources({
   packageDir,
   typesDir,
   typesEntry,
   typesModules,
   sourceFiles,
-  fileSystem = files,
-}) {
+  fileSystem = defaultFiles,
+}: AddTypeDeclarationSourcesOptions): AddTypeDeclarationSourcesResult {
   if (!typesDir) {
     return {
       ok: true,
@@ -35,9 +55,9 @@ function addTypeDeclarationSources({
     };
   }
 
-  const declarationSources = [];
+  const declarationSources: string[] = [];
 
-  const visit = (absoluteDir) => {
+  const visit = (absoluteDir: string): void => {
     for (const entry of fileSystem.readdirWithTypes(absoluteDir)) {
       const absolutePath = fileSystem.pathJoin(absoluteDir, entry.name);
       if (entry.isDirectory()) {
@@ -55,16 +75,17 @@ function addTypeDeclarationSources({
   try {
     visit(absoluteTypesDir);
   } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
     return {
       ok: false,
       error:
         `api.types(): declaration directory "${typesDir}" is missing or ` +
-        `unreadable: ${error.message}`,
+        `unreadable: ${message}`,
     };
   }
 
   declarationSources.sort();
-  if (!declarationSources.some((path) => path.endsWith(".d.ts"))) {
+  if (!declarationSources.some((declarationPath) => declarationPath.endsWith(".d.ts"))) {
     return {
       ok: false,
       error:
@@ -76,12 +97,16 @@ function addTypeDeclarationSources({
   const expectedDeclarations = Array.from(
     new Set(
       [typesEntry, ...Object.values(typesModules || {})]
-        .filter(Boolean)
-        .map((path) => fileSystem.convertToStandardPath(path.replace(/^\.\//, ""))),
-    ),
+        .filter((item): item is string => Boolean(item))
+        .map((item) =>
+          fileSystem.convertToStandardPath(item.replace(/^\.\//, ""))
+        )
+    )
   );
   const declarationSet = new Set(declarationSources);
-  const missingDeclarations = expectedDeclarations.filter((path) => !declarationSet.has(path));
+  const missingDeclarations = expectedDeclarations.filter(
+    (declarationPath) => !declarationSet.has(declarationPath)
+  );
   if (missingDeclarations.length > 0) {
     return {
       ok: false,
@@ -97,5 +122,3 @@ function addTypeDeclarationSources({
     sourceFiles: Array.from(new Set([...sourceFiles, ...declarationSources])),
   };
 }
-
-module.exports = { addTypeDeclarationSources };

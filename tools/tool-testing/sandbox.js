@@ -49,15 +49,15 @@ import {
   getPackageStorage,
 } from '../meteor-services/config.js';
 import { host as archInfoHost } from '../utils/archinfo';
-import { current as releaseCurrent } from '../packaging/release.js';
+import { current as releaseCurrent } from '../packaging/release';
 import { FinishedUpgraders } from '../project-context.js';
 import { allUpgraders } from '../upgraders.js';
-import { DEFAULT_TRACK } from '../packaging/catalog/catalog.js';
+import { DEFAULT_TRACK } from '../packaging/catalog/catalog';
 import { RemoteCatalog } from '../packaging/catalog/catalog-remote.js';
 import { IsopackCache } from '../isobuild/isopack-cache.js';
 import { randomToken } from '../utils/utils.js';
 import { Tropohouse } from '../packaging/tropohouse.js';
-import { PackageMap } from '../packaging/package-map.js';
+import { PackageMap } from '../packaging/package-map';
 import { capture, enterJob } from '../utils/buildmessage.js';
 
 const hasOwn = Object.prototype.hasOwnProperty;
@@ -629,7 +629,7 @@ async function newSelfTestCatalog() {
     throw Error("Only can build packages from a checkout");
   }
 
-  const catalogLocal = require('../packaging/catalog/catalog-local.js');
+  const catalogLocal = require('../packaging/catalog/catalog-local');
   const selfTestCatalog = new catalogLocal.LocalCatalog;
   const messages = await capture(
     { title: "scanning local core packages" },

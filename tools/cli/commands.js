@@ -11,7 +11,7 @@ var runLog = require('../runners/run-log.js');
 var utils = require('../utils/utils.js');
 var httpHelpers = require('../utils/http-helpers.js');
 var archinfo = require('../utils/archinfo');
-var catalog = require('../packaging/catalog/catalog.js');
+var catalog = require('../packaging/catalog/catalog');
 var stats = require('../meteor-services/stats.js');
 var Console = require('../console/console.js').Console;
 const {
@@ -28,7 +28,11 @@ const inquirer = require('inquirer');
 const semver = require("semver");
 
 var projectContextModule = require('../project-context.js');
-var release = require('../packaging/release.js');
+var release = require('../packaging/release');
+const {
+  isLocalPackagePathArg,
+  resolveTestPackageTarget,
+} = require('../packaging/npm-package-cli');
 
 const { Profile } = require("../tool-env/profile");
 const open = require('open')
@@ -2509,6 +2513,7 @@ async function doTestCommand(options) {
   if (options["test-packages"]) {
     projectContextOptions.projectDir = testRunnerAppDir;
     projectContextOptions.projectDirForLocalPackages = options.appDir;
+    projectContextOptions.npmCatalogProjectDir = options.appDir || null;
 
     try {
       const { install } = require("./default-npm-deps.js");
@@ -2531,7 +2536,7 @@ async function doTestCommand(options) {
     // Find any packages mentioned by a path instead of a package name. We will
     // load them explicitly into the catalog.
     var packagesByPath = _.filter(options.args, function (p) {
-      return p.indexOf('/') !== -1;
+      return isLocalPackagePathArg(p);
     });
     // If we're currently in an app, we still want to use the real app's
     // packages subdirectory, not the test runner app's empty one.
@@ -2699,41 +2704,16 @@ var getTestPackageNames = async function (projectContext, packageNames) {
   await main.captureAndExit("=> Errors while collecting tests:", async function () {
     for (const p of packageNames) {
       await buildmessage.enterJob("trying to test package `" + p + "`", async function () {
-        // If it's a package name, look it up the normal way.
-        if (p.indexOf('/') === -1) {
-          if (p.indexOf('@') !== -1) {
-            buildmessage.error(
-                "You may not specify versions for local packages: " + p );
-            return;  // recover by ignoring
-          }
-          // Check to see if this is a real local package, and if it is a real
-          // local package, if it has tests.
-          var version = await projectContext.localCatalog.getLatestVersion(p);
-          if (! version) {
-            buildmessage.error("Not a known local package, cannot test");
-          } else if (version.testName) {
-            testPackages.push(version.testName);
-          } else if (packageNamesSpecifiedExplicitly) {
-            // It's only an error to *ask* to test a package with no tests, not
-            // to come across a package with no tests when you say "test all
-            // packages".
-            buildmessage.error("Package has no tests");
-          }
-        } else {
-          // Otherwise, it's a directory; find it by source root.
-          version = projectContext.localCatalog.getVersionBySourceRoot(
-              files.pathResolve(p));
-          if (! version) {
-            buildmessage.error("Package not found in local catalog");
-            return;
-          }
-          if (version.testName) {
-            testPackages.push(version.testName);
-          }
-          // It is not an error to mention a package by directory that is a
-          // package but has no tests; this means you can run `meteor
-          // test-packages $APP/packages/*` without having to worry about the
-          // packages that don't have tests.
+        const resolved = resolveTestPackageTarget(projectContext, p, {
+          explicit: packageNamesSpecifiedExplicitly,
+          pathResolve: (targetPath) => files.pathResolve(targetPath),
+        });
+        if (!resolved.ok) {
+          buildmessage.error(resolved.error);
+          return;
+        }
+        if (resolved.testName) {
+          testPackages.push(resolved.testName);
         }
       });
     }

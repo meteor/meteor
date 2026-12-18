@@ -12,6 +12,12 @@ on:
       - "scripts/ci/build-test-matrix.js"
       - "scripts/ci/build-test-matrix.test.js"
       - "scripts/ci/test-tools-cache-keys.test.js"
+      - "scripts/generate-dev-bundle.sh"
+      - "scripts/build-dev-bundle-common.sh"
+      - "scripts/dev-bundle-tool-package.js"
+      - "scripts/dev-bundle-server-package.js"
+      - "scripts/ci/ensure-dev-bundle.sh"
+      - "scripts/ci/verify-dev-bundle-smoke.js"
 
 defaults:
   run:
@@ -88,7 +94,7 @@ jobs:
             ci-tools/.meteor
             ci-tools/.babel-cache
             ci-tools/dev_bundle
-          key: ${{ runner.os }}-${{ runner.arch }}-node-26-meteor-tools-${{ hashFiles('ci-tools/meteor', 'ci-tools/package-lock.json') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-node-26-meteor-tools-${{ hashFiles('ci-tools/meteor', 'ci-tools/package-lock.json', 'ci-tools/scripts/generate-dev-bundle.sh', 'ci-tools/scripts/build-dev-bundle-common.sh', 'ci-tools/scripts/dev-bundle-tool-package.js', 'ci-tools/scripts/dev-bundle-server-package.js') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-node-26-meteor-tools-
             ${{ runner.os }}-${{ runner.arch }}-node-26-meteor-
@@ -103,6 +109,10 @@ jobs:
 
       - name: Validate Test Tools cache keys
         run: node --test scripts/ci/test-tools-cache-keys.test.js
+
+      - name: Ensure dev_bundle matches current build inputs
+        if: steps.dev-bundle-cache.outputs.cache-hit != 'true'
+        run: bash ./scripts/ci/ensure-dev-bundle.sh
 
       - name: Prepare Meteor
         # Run on every workflow so the package catalog at .meteor/package-metadata
@@ -171,6 +181,7 @@ jobs:
           persist-credentials: false
 
       - name: Restore dev bundle cache
+        id: dev-bundle-cache
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -178,7 +189,7 @@ jobs:
             ci-tools/.meteor
             ci-tools/.babel-cache
             ci-tools/dev_bundle
-          key: ${{ runner.os }}-${{ runner.arch }}-node-26-meteor-tools-${{ hashFiles('ci-tools/meteor', 'ci-tools/package-lock.json') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-node-26-meteor-tools-${{ hashFiles('ci-tools/meteor', 'ci-tools/package-lock.json', 'ci-tools/scripts/generate-dev-bundle.sh', 'ci-tools/scripts/build-dev-bundle-common.sh', 'ci-tools/scripts/dev-bundle-tool-package.js', 'ci-tools/scripts/dev-bundle-server-package.js') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-node-26-meteor-tools-
             ${{ runner.os }}-${{ runner.arch }}-node-26-meteor-
@@ -189,6 +200,10 @@ jobs:
           path: |
             ci-tools/packages/**/.npm
           key: ${{ runner.os }}-${{ runner.arch }}-node-26-pkg-npm-${{ hashFiles('ci-tools/packages/**/package.js', 'ci-tools/packages/**/npm-shrinkwrap.json') }}
+
+      - name: Ensure dev_bundle matches current build inputs
+        if: steps.dev-bundle-cache.outputs.cache-hit != 'true'
+        run: bash ./scripts/ci/ensure-dev-bundle.sh
 
       - name: Log environment
         run: |
@@ -262,6 +277,7 @@ jobs:
         run: echo "/home/circleci/.sdkman/candidates/gradle/8.7/bin" >> "$GITHUB_PATH"
 
       - name: Restore dev bundle cache
+        id: dev-bundle-cache
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -269,7 +285,7 @@ jobs:
             ci-tools/.meteor
             ci-tools/.babel-cache
             ci-tools/dev_bundle
-          key: ${{ runner.os }}-${{ runner.arch }}-node-26-meteor-tools-${{ hashFiles('ci-tools/meteor', 'ci-tools/package-lock.json') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-node-26-meteor-tools-${{ hashFiles('ci-tools/meteor', 'ci-tools/package-lock.json', 'ci-tools/scripts/generate-dev-bundle.sh', 'ci-tools/scripts/build-dev-bundle-common.sh', 'ci-tools/scripts/dev-bundle-tool-package.js', 'ci-tools/scripts/dev-bundle-server-package.js') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-node-26-meteor-tools-
             ${{ runner.os }}-${{ runner.arch }}-node-26-meteor-
@@ -280,6 +296,10 @@ jobs:
           path: |
             ci-tools/packages/**/.npm
           key: ${{ runner.os }}-${{ runner.arch }}-node-26-pkg-npm-${{ hashFiles('ci-tools/packages/**/package.js', 'ci-tools/packages/**/npm-shrinkwrap.json') }}
+
+      - name: Ensure dev_bundle matches current build inputs
+        if: steps.dev-bundle-cache.outputs.cache-hit != 'true'
+        run: bash ./scripts/ci/ensure-dev-bundle.sh
 
       - name: Log environment
         env:
