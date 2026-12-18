@@ -1,0 +1,17 @@
+appId: com.meteor.accountse2e
+---
+- tapOn: "Sign in with ${PROVIDER}"
+- extendedWaitUntil:
+    visible: "Approve"
+    timeout: 30000
+- tapOn: "Approve"
+- extendedWaitUntil:
+    visible: "Verified ${PROVIDER} ${IDENTITY}"
+    timeout: 30000
+- tapOn: "Log out"
+- assertVisible: "Signed out"
+- tapOn: "Sign in with ${PROVIDER}"
+- tapOn: "Deny"
+- extendedWaitUntil:
+    visible: "Login cancelled"
+    timeout: 30000
