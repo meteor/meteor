@@ -176,7 +176,7 @@ Focused Blaze and Galvanized Iron Router fixture that exercises the standard E2E
 | A concurrent regular test run preserves the rebuilt development scaffold and its lazy-package HTTP route | Run, Test once |
 | Transient test drivers leave the app's `.meteor/versions` unchanged while the development server stays responsive | Run, Test, Test once |
 | A shared source edit reruns watch-mode tests and updates the concurrent app response without rewriting `.meteor/versions` | Run, Test |
-| Normal and full-app tests use isolated `_build/test` and `_build/app-test` module directories in both startup orders | Test |
+| Normal and full-app tests use isolated `_build/test` and `_build/app-test` module directories and persistent caches in both startup orders. The full-app Blaze client renders after switching modes with warm caches. | Test |
 | Full-app tests build and execute the app client with no `testModule` or a server-only `testModule` | Test |
 
 ### full-blaze
@@ -191,6 +191,8 @@ Full Blaze app with an `imports/` structure and regular `meteor test` coverage. 
 | `.meteorignore` excludes nested Less from runtime output and Meteor's merged stylesheet | Run, Prod |
 | Regular test mode (`meteor test`, without `--full-app`) | Test, Test once |
 | FlowRouter Extra route renders the Blaze home template | Run, Prod |
+| FlowRouter dynamic imports defer compiled HTML download and registration until navigation, with templates ready before the controller executes (#14803); includes a default-bundler control and Rspack eager/lazy watch transitions | Run, Prod |
+| Route-lazy Blaze templates load and render in a built Rspack app | Build (boot) |
 | HMR disabled (incompatible with Blaze) | Run, Prod |
 
 ### typescript
