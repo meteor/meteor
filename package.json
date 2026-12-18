@@ -47,6 +47,8 @@
     "lint:fix": "oxlint --fix --ignore-path .oxlintignore .",
     "install:unit": "cd tools/unit-tests && npm install",
     "test:unit": "cd tools/unit-tests && npm test",
+    "install:bench": "cd tools/benchmarks && npm ci",
+    "bench": "cd tools/benchmarks && npm run bench --",
     "install:e2e": "cd tools/e2e-tests && npm install && npx playwright install --with-deps chromium chromium-headless-shell",
     "test:e2e": "cd tools/e2e-tests && npm test -- ",
     "test:e2e:group": "cd tools/e2e-tests && npm run test:group --",

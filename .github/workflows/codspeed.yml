@@ -1,0 +1,49 @@
+name: CodSpeed Benchmarks
+
+# Runs the benchmarks in tools/benchmarks under CodSpeed's CPU simulation and
+# reports the results on pull requests. Pushes to devel give the baseline that
+# pull requests are compared with.
+on:
+  push:
+    branches:
+      - devel
+  pull_request:
+    paths:
+      - 'packages/**'
+      - 'tools/benchmarks/**'
+      - '.github/workflows/codspeed.yml'
+  # Lets CodSpeed trigger runs on past commits to build the initial history.
+  workflow_dispatch:
+
+concurrency:
+  group: codspeed-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  id-token: write # OIDC authentication with CodSpeed
+
+jobs:
+  benchmarks:
+    name: Run benchmarks
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tools/benchmarks/package-lock.json
+
+      - name: Install dependencies
+        run: npm run install:bench
+
+      - name: Run the benchmarks
+        uses: CodSpeedHQ/action@v5
+        with:
+          mode: simulation
+          run: npm run bench
