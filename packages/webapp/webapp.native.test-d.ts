@@ -1,4 +1,5 @@
 import { expectTypeOf } from "expect-type";
+import type { Application } from "express";
 import { WebApp, WebAppInternals } from "./webapp.native";
 import type { CategorizedRequest, StaticFiles } from "./webapp.native";
 
@@ -10,15 +11,12 @@ expectTypeOf(WebAppInternals).toBeObject();
 // --- WebApp consts ---
 expectTypeOf(WebApp.defaultArch).toBeString();
 expectTypeOf(WebApp.clientPrograms).toBeObject();
-// These are typed `express.Application`, which surfaces as `any` under the repo's
-// type setup — so a structural matcher can't be applied. `.toBeAny()` documents that
-// (and will fail loudly if the express handler typings are ever tightened).
-expectTypeOf(WebApp.connectHandlers).toBeAny();
-expectTypeOf(WebApp.handlers).toBeAny();
-expectTypeOf(WebApp.rawConnectHandlers).toBeAny();
-expectTypeOf(WebApp.rawHandlers).toBeAny();
+expectTypeOf(WebApp.connectHandlers).toEqualTypeOf<Application>();
+expectTypeOf(WebApp.handlers).toEqualTypeOf<Application>();
+expectTypeOf(WebApp.rawConnectHandlers).toEqualTypeOf<Application>();
+expectTypeOf(WebApp.rawHandlers).toEqualTypeOf<Application>();
 expectTypeOf(WebApp.httpServer).toBeObject();
-expectTypeOf(WebApp.expressApp).toBeAny();
+expectTypeOf(WebApp.expressApp).toEqualTypeOf<Application>();
 expectTypeOf(WebApp.express).toBeFunction();
 declare const legacyWebAppCallback: Function;
 WebApp.onListening(legacyWebAppCallback);
