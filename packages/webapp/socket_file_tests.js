@@ -4,6 +4,7 @@ import { createServer as createServerHttp } from 'http';
 import {
   removeExistingSocketFile,
   registerSocketFileCleanup,
+  getWorkerSocketPath,
 } from './socket_file.js';
 import { EventEmitter } from 'events';
 import { tmpdir, userInfo, platform } from 'os';
@@ -167,6 +168,75 @@ Tinytest.add(
   }
 );
 
+const fakeWorkerCluster = ({ id = 3, name } = {}) => ({
+  isWorker: true,
+  worker: { id, process: { env: name ? { name } : {} } },
+});
+
+Tinytest.add('socket file - worker suffix uses the cluster worker id', test => {
+  test.equal(
+    getWorkerSocketPath('/tmp/meteor.sock', {
+      env: {},
+      loadCluster: () => fakeWorkerCluster(),
+    }),
+    '/tmp/meteor.sock.3.sock'
+  );
+});
+
+Tinytest.add('socket file - worker suffix prefers the worker name', test => {
+  test.equal(
+    getWorkerSocketPath('/tmp/meteor.sock', {
+      env: {},
+      loadCluster: () => fakeWorkerCluster({ name: 'worker1' }),
+    }),
+    '/tmp/meteor.sock.worker1.sock'
+  );
+});
+
+Tinytest.add('socket file - no worker suffix outside a cluster worker', test => {
+  test.equal(
+    getWorkerSocketPath('/tmp/meteor.sock', {
+      env: {},
+      loadCluster: () => ({ isWorker: false }),
+    }),
+    '/tmp/meteor.sock'
+  );
+  test.equal(
+    getWorkerSocketPath('/tmp/meteor.sock', {
+      env: {},
+      loadCluster: () => { throw new Error('cluster unavailable'); },
+    }),
+    '/tmp/meteor.sock'
+  );
+});
+
+Tinytest.add(
+  'socket file - UNIX_SOCKET_NO_WORKER_SUFFIX keeps the path as given',
+  test => {
+    let clusterLoaded = false;
+    test.equal(
+      getWorkerSocketPath('/tmp/meteor.worker1.sock', {
+        env: { UNIX_SOCKET_NO_WORKER_SUFFIX: '1' },
+        loadCluster: () => {
+          clusterLoaded = true;
+          return fakeWorkerCluster();
+        },
+      }),
+      '/tmp/meteor.worker1.sock'
+    );
+    test.isFalse(clusterLoaded);
+
+    // An empty value leaves the default suffix behaviour in place.
+    test.equal(
+      getWorkerSocketPath('/tmp/meteor.sock', {
+        env: { UNIX_SOCKET_NO_WORKER_SUFFIX: '' },
+        loadCluster: () => fakeWorkerCluster(),
+      }),
+      '/tmp/meteor.sock.3.sock'
+    );
+  }
+);
+
 function prepareServer() {
   removeTestSocketFile();
   removeExistingSocketFile(testSocketFile);
@@ -247,4 +317,94 @@ testAsyncMulti(
       return closeServer({ httpServer, server });
     },
   ]
+);
+
+// Runs the server start-up as a fake cluster worker and reports which socket
+// file it listened on, so the wiring from the environment to the socket path
+// is exercised end to end rather than through getWorkerSocketPath alone.
+const startAsFakeClusterWorker = async ({ noWorkerSuffix }) => {
+  const cluster = require('cluster');
+  const hadOwnWorker = Object.hasOwn(cluster, 'worker');
+  const original = { isWorker: cluster.isWorker, worker: cluster.worker };
+  const suffixedSocketFile = `${testSocketFile}.7.sock`;
+  const isSocket = (path) => {
+    try {
+      return statSync(path).isSocket();
+    } catch (error) {
+      return false;
+    }
+  };
+  const socketEnvKeys = [
+    'UNIX_SOCKET_PATH',
+    'UNIX_SOCKET_NO_WORKER_SUFFIX',
+    'UNIX_SOCKET_GROUP',
+    'UNIX_SOCKET_PERMISSIONS',
+  ];
+  const originalEnv = socketEnvKeys.map((key) => [key, process.env[key]]);
+  const httpServer = createServerHttp(express());
+  let listenTimer;
+
+  try {
+    removeTestSocketFile();
+    removeTestSocketFile(suffixedSocketFile);
+    socketEnvKeys.forEach((key) => delete process.env[key]);
+    process.env.UNIX_SOCKET_PATH = testSocketFile;
+    if (noWorkerSuffix) {
+      process.env.UNIX_SOCKET_NO_WORKER_SUFFIX = '1';
+    }
+    cluster.isWorker = true;
+    cluster.worker = { id: 7, process: { env: {} } };
+
+    const listening = new Promise((resolve, reject) => {
+      httpServer.once('listening', resolve);
+      httpServer.once('error', reject);
+      listenTimer = setTimeout(
+        () => reject(new Error('server did not start listening')),
+        10000
+      );
+    });
+    await Promise.all([main({ httpServer }), listening]);
+    return {
+      plain: isSocket(testSocketFile),
+      suffixed: isSocket(suffixedSocketFile),
+    };
+  } finally {
+    clearTimeout(listenTimer);
+    cluster.isWorker = original.isWorker;
+    if (hadOwnWorker) {
+      cluster.worker = original.worker;
+    } else {
+      delete cluster.worker;
+    }
+    originalEnv.forEach(([key, value]) => {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    });
+    await new Promise((resolve) => httpServer.close(resolve));
+    removeTestSocketFile();
+    removeTestSocketFile(suffixedSocketFile);
+  }
+};
+
+Tinytest.addAsync(
+  'socket usage - cluster worker gets a suffixed socket file by default',
+  async (test) => {
+    test.equal(
+      await startAsFakeClusterWorker({ noWorkerSuffix: false }),
+      { plain: false, suffixed: true }
+    );
+  }
+);
+
+Tinytest.addAsync(
+  'socket usage - UNIX_SOCKET_NO_WORKER_SUFFIX uses the socket path as given',
+  async (test) => {
+    test.equal(
+      await startAsFakeClusterWorker({ noWorkerSuffix: true }),
+      { plain: true, suffixed: false }
+    );
+  }
 );
