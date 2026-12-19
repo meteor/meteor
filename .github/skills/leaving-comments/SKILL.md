@@ -38,7 +38,9 @@ A new PR or issue body answers every item of the repository template. `gh pr cre
   - `## Summary`: what the change accomplishes and why, the big picture first.
   - `## Related`: the issue it fixes (`Fixes #123`) or the Discussions thread for a feature. Work over an hour needs a prior issue or discussion; when there is none, tell the user before opening.
   - `## Tests`: the tests added for the new behavior or bug fix and the commands run. When no test was added, say why.
-- Issue: `.github/ISSUE_TEMPLATE/`. Issues are bug reports only; feature requests go to [Discussions](https://github.com/meteor/meteor/discussions), questions to the [forums](https://forums.meteor.com/), and Blaze bugs to `meteor/blaze`. The body answers each checklist item under its own heading: Meteor version, last working Meteor version (or "unknown"), operating system, expected behavior, actual behavior, and a reproduction (repository URL and steps).
+- Issue: `.github/ISSUE_TEMPLATE/`. Use the format that fits the post: the bug template, or one of the other formats `config.yml` lists, such as a feature request or a shared investigation. Blaze bugs go to `meteor/blaze`.
+  - A bug report answers each checklist item under its own heading: Meteor version, last working Meteor version (or "unknown"), operating system, expected behavior, actual behavior, and a reproduction (repository URL and steps).
+  - Any other issue states what it proposes or found, the evidence behind it, and links to related issues or discussions.
 
 Template HTML comments are guidance, not body content: answer them and leave the comment out. Ask the user for any answer you cannot verify, such as a version, OS, or reproduction repository; an unanswered item is a reason to ask, never to invent. Before posting, check that every template item has an answer.
 
