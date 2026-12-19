@@ -290,6 +290,30 @@ Tinytest.add("ejson - toJSONValue escapes $-prefixed keys that look like EJSON t
   test.equal(result.$escape.$date, 12345);
 });
 
+Tinytest.add("ejson - in-place decoding keeps containers and converts each value once", (test) => {
+  const nested = [
+    null,
+    { when: { $date: 123 } },
+    { $escape: { $date: 456 } },
+    { $binary: "AQID" },
+    { $type: "Holder", $value: { $date: 789 } },
+  ];
+  const input = { nested, plain: { $date: 123, label: "literal" } };
+  const copy = EJSON.fromJSONValue(input);
+  test.equal(nested[1].when, { $date: 123 });
+
+  const decoded = EJSON._adjustTypesFromJSONValue(input);
+  test.isTrue(decoded === input);
+  test.isTrue(decoded.nested === nested);
+  test.equal(nested[1].when.getTime(), 123);
+  test.equal(nested[2], { $date: 456 });
+  test.equal(Array.from(nested[3]), [1, 2, 3]);
+  test.isTrue(nested[4] instanceof EJSONTest.Holder);
+  test.equal(nested[4].content, { $date: 789 });
+  test.equal(decoded.plain, { $date: 123, label: "literal" });
+  test.isTrue(EJSON.equals(decoded, copy));
+});
+
 Tinytest.add("ejson - fromJSONValue primitives pass through unchanged", (test) => {
   test.equal(EJSON.fromJSONValue(42), 42);
   test.equal(EJSON.fromJSONValue("hello"), "hello");
