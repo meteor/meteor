@@ -1,12 +1,4 @@
-import {
-  ELEMENT_OPERATORS,
-  equalityElementMatcher,
-  expandArraysInBranches,
-  hasOwn,
-  isOperatorObject,
-  makeLookupFunction,
-  regexpElementMatcher,
-} from './common.js';
+import {expandArraysInBranches, makeLookupFunction} from './common.js';
 
 // Give a sort spec, which can be in any of these forms:
 //   {"key1": 1, "key2": -1}
@@ -130,110 +122,65 @@ export default class Sorter {
       throw new Error('can\'t generate keys without a spec');
     }
 
-    const pathFromIndices = indices => `${indices.join(',')},`;
-
     let knownPaths = null;
+    let arrayFields;
 
-    // maps index -> ({'' -> value} or {path -> value})
-    const valuesByIndexAndPath = this._sortSpecParts.map(spec => {
-      // Expand any leaf arrays that we find, and ignore those arrays
-      // themselves.  (We never sort based on an array itself.)
-      let branches = expandArraysInBranches(spec.lookup(doc), true);
+    // Build the shared part of the key once. Only fields that traverse an
+    // array need a separate value for each path.
+    const baseKey = this._sortSpecParts.map((spec, index) => {
+      const branches = spec.lookup(doc);
 
-      // If there are no values for a key (eg, key goes to an empty array),
-      // pretend we found one undefined value.
-      if (!branches.length) {
-        branches = [{ value: void 0 }];
+      // Most fields contribute one value to every key. A single branch can
+      // still come from an array (including an explicit numeric index).
+      if (branches.length === 1 && !branches[0].arrayIndices &&
+          !Array.isArray(branches[0].value)) {
+        return branches[0].value;
       }
 
-      const element = Object.create(null);
-      let usedPaths = false;
+      const expanded = expandArraysInBranches(branches, true);
+      if (!expanded.length) {
+        // An empty array sorts like a missing field.
+        return undefined;
+      }
 
-      branches.forEach(branch => {
-        if (!branch.arrayIndices) {
-          // If there are no array indices for a branch, then it must be the
-          // only branch, because the only thing that produces multiple branches
-          // is the use of arrays.
-          if (branches.length > 1) {
-            throw Error('multiple branches but no array used?');
-          }
-
-          element[''] = branch.value;
-          return;
-        }
-
-        usedPaths = true;
-
-        const path = pathFromIndices(branch.arrayIndices);
-
-        if (hasOwn.call(element, path)) {
+      const values = new Map();
+      expanded.forEach(branch => {
+        const path = `${branch.arrayIndices.join(',')},`;
+        if (values.has(path)) {
           throw Error(`duplicate path: ${path}`);
         }
 
-        element[path] = branch.value;
-
-        // If two sort fields both go into arrays, they have to go into the
-        // exact same arrays and we have to find the same paths.  This is
-        // roughly the same condition that makes MongoDB throw this strange
-        // error message.  eg, the main thing is that if sort spec is {a: 1,
-        // b:1} then a and b cannot both be arrays.
-        //
-        // (In MongoDB it seems to be OK to have {a: 1, 'a.x.y': 1} where 'a'
-        // and 'a.x.y' are both arrays, but we don't allow this for now.
-        // #NestedArraySort
-        // XXX achieve full compatibility here
-        if (knownPaths && !hasOwn.call(knownPaths, path)) {
+        // All array fields must have exactly the same paths. Otherwise we
+        // could combine values from different elements of the same array.
+        // This is stricter than MongoDB for nested arrays (#NestedArraySort).
+        if (knownPaths && !knownPaths.has(path)) {
           throw Error('cannot index parallel arrays');
         }
+        values.set(path, branch.value);
       });
 
-      if (knownPaths) {
-        // Similarly to above, paths must match everywhere, unless this is a
-        // non-array field.
-        if (!hasOwn.call(element, '') &&
-            Object.keys(knownPaths).length !== Object.keys(element).length) {
-          throw Error('cannot index parallel arrays!');
-        }
-      } else if (usedPaths) {
-        knownPaths = {};
-
-        Object.keys(element).forEach(path => {
-          knownPaths[path] = true;
-        });
+      if (!knownPaths) {
+        knownPaths = values;
+        arrayFields = [];
+      } else if (knownPaths.size !== values.size) {
+        throw Error('cannot index parallel arrays!');
       }
 
-      return element;
+      arrayFields.push({index, values});
+      return undefined;
     });
 
     if (!knownPaths) {
-      // Easy case: no use of arrays.
-      const soleKey = valuesByIndexAndPath.map(values => {
-        if (!hasOwn.call(values, '')) {
-          throw Error('no value in sole key case?');
-        }
-
-        return values[''];
-      });
-
-      cb(soleKey);
-
+      cb(baseKey);
       return;
     }
 
-    Object.keys(knownPaths).forEach(path => {
-      const key = valuesByIndexAndPath.map(values => {
-        if (hasOwn.call(values, '')) {
-          return values[''];
-        }
-
-        if (!hasOwn.call(values, path)) {
-          throw Error('missing path?');
-        }
-
-        return values[path];
+    knownPaths.forEach((_, path) => {
+      const pathKey = baseKey.slice();
+      arrayFields.forEach(({index, values}) => {
+        pathKey[index] = values.get(path);
       });
-
-      cb(key);
+      cb(pathKey);
     });
   }
 
