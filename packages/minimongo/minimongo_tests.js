@@ -275,6 +275,42 @@ Tinytest.add('minimongo - collation - _createCollator maps MongoDB options to In
   test.equal(caseLevel.compare('a', 'á'), 0);    // accents still ignored
 });
 
+Tinytest.add('minimongo - large string membership preserves array matches and fallbacks', test => {
+  const values = Array.from({length: 16}, (_, i) => String(i));
+  const matches = (options, value, collation) =>
+    new Minimongo.Matcher({v: {$in: options}}, undefined, collation)
+      .documentMatches({v: value}).result;
+
+  const matcher = new Minimongo.Matcher({v: {$in: values}});
+  test.equal(matcher.documentMatches({v: ['other', '15', '0']}).arrayIndices, [1]);
+  test.isFalse(matcher.documentMatches({v: 15}).result);
+  test.isFalse(matcher.documentMatches({}).result);
+  test.isFalse(new Minimongo.Matcher({v: {$nin: values}}).documentMatches({v: ['0']}).result);
+  test.isTrue(matches(values.concat('ABC'), 'abc', {locale: 'en', strength: 2}));
+  test.isTrue(matches(values.concat(/abc/), 'abc'));
+  test.isTrue(matches(values.concat(null), undefined));
+  test.isTrue(matches(values.concat(15), 15));
+  test.throws(() => new Minimongo.Matcher({v: {$in: values.concat({$gt: 2})}}));
+
+  delete values[0];
+  test.isFalse(matches(values, undefined));
+  test.isTrue(matcher.documentMatches({v: '0'}).result);
+});
+
+Tinytest.add('minimongo - $in and $nin use indexed entries with a custom iterator', test => {
+  const collection = new LocalCollection();
+  collection.insert({_id: 'indexed', owner: '0'});
+  collection.insert({_id: 'iterated', owner: 'other'});
+
+  for (const length of [15, 16]) {
+    const owners = Array.from({length}, (_, i) => String(i));
+    owners[Symbol.iterator] = () => ['other'][Symbol.iterator]();
+    const ids = op => collection.find({owner: {[op]: owners}}).fetch().map(doc => doc._id);
+    test.equal(ids('$in'), ['indexed']);
+    test.equal(ids('$nin'), ['iterated']);
+  }
+});
+
 Tinytest.add('minimongo - collation - Matcher equality (case-insensitive)', test => {
   const collation = {locale: 'en', strength: 2};
 
