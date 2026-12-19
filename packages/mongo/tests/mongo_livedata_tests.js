@@ -4356,6 +4356,95 @@ if (Meteor.isServer) {
     test.equal(itemIds.length, 2);
     test.equal(itemIds, ['a', 'b']);
   });
+
+  // a cursor only stays open on the server if its results don't fit in the
+  // first batch (101 documents by default)
+  const withMultiBatchCollection = async (name, callback) => {
+    const collection = new Mongo.Collection(name);
+    try {
+      await collection
+        .rawCollection()
+        .insertMany(times(200, i => ({ _id: `${i}`, i })));
+      await callback(collection);
+    } finally {
+      await collection.dropCollectionAsync();
+    }
+  };
+
+  const countOpenCursors = async collection => {
+    const db = collection.rawDatabase();
+    const result = await db.admin().command({
+      aggregate: 1,
+      pipeline: [
+        { $currentOp: { idleCursors: true } },
+        {
+          $match: {
+            type: 'idleCursor',
+            ns: `${db.databaseName}.${collection._name}`,
+          },
+        },
+      ],
+      cursor: {},
+    });
+    return result.cursor.firstBatch.length;
+  };
+
+  Tinytest.addAsync('mongo-livedata - asyncIterator closes the cursor on break', async function(test) {
+    await withMultiBatchCollection(`asynciterator_break_test_${test.runId()}`, async Collection => {
+      for await (const item of Collection.find()) {
+        test.equal(await countOpenCursors(Collection), 1);
+        break;
+      }
+      test.equal(await countOpenCursors(Collection), 0);
+    });
+  });
+
+  Tinytest.addAsync('mongo-livedata - asyncIterator closes the cursor when a transform throws', async function(test) {
+    await withMultiBatchCollection(`asynciterator_transform_test_${test.runId()}`, async Collection => {
+      const cursor = Collection.find({}, {
+        transform() {
+          throw new Error('transform failed');
+        },
+      });
+      await test.throwsAsync(async () => {
+        for await (const item of cursor);
+      }, 'transform failed');
+      test.equal(await countOpenCursors(Collection), 0);
+    });
+  });
+
+  Tinytest.addAsync('mongo-livedata - asyncIterator starts from the beginning each time', async function(test) {
+    await withMultiBatchCollection(`asynciterator_restart_test_${test.runId()}`, async Collection => {
+      const cursor = Collection.find({}, { sort: { i: 1 } });
+
+      for await (const item of cursor) {
+        if (item.i === 4) break;
+      }
+
+      const seen = [];
+      for await (const item of cursor) {
+        seen.push(item.i);
+      }
+      test.equal(seen, times(200));
+
+      test.equal((await cursor.fetchAsync()).map(item => item.i), times(200));
+    });
+  });
+
+  Tinytest.addAsync('mongo-livedata - asyncIterator is unaffected by a nested loop over the same cursor', async function(test) {
+    await withMultiBatchCollection(`asynciterator_nested_test_${test.runId()}`, async Collection => {
+      const cursor = Collection.find({}, { sort: { i: 1 } });
+
+      const seen = [];
+      for await (const item of cursor) {
+        seen.push(item.i);
+        if (item.i === 0) {
+          for await (const inner of cursor) break;
+        }
+      }
+      test.equal(seen, times(200));
+    });
+  });
 }
 
 testAsyncMulti(
