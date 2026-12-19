@@ -663,6 +663,50 @@ const newPolyfillBinary = (bytes) => {
   return binary;
 };
 
+Tinytest.add("ejson - clone copies just the binary view into independent storage", (test) => {
+  const inputs = [new Uint8Array([9, 1, 2, 3, 8])];
+  if (Meteor.isServer) {
+    inputs.push(Buffer.from([9, 1, 2, 3, 8]));
+  }
+  for (const input of inputs) {
+    const view = input.subarray(1, 4);
+    const copy = EJSON.clone(view);
+    test.isTrue(EJSON.isBinary(copy));
+    test.equal(Array.from(copy), [1, 2, 3]);
+    copy[0] = 7;
+    view[1] = 6;
+    test.equal(Array.from(input), [9, 1, 6, 3, 8]);
+    test.equal(Array.from(copy), [7, 2, 3]);
+    test.equal(EJSON.clone(input.subarray(2, 2)).length, 0);
+  }
+});
+
+if (typeof structuredClone === "function") {
+  Tinytest.add("ejson - clone treats a detached byte view as empty", (test) => {
+    const bytes = new Uint8Array([1, 2, 3]);
+    structuredClone(bytes, { transfer: [bytes.buffer] });
+    test.equal(bytes.byteLength, 0);
+    const copy = EJSON.clone({ bytes }).bytes;
+    test.isTrue(EJSON.isBinary(copy));
+    test.equal(copy.length, 0);
+  });
+}
+
+if (typeof ArrayBuffer.prototype.resize === "function") {
+  Tinytest.add("ejson - clone respects view bounds on resizable buffers", (test) => {
+    const buffer = new ArrayBuffer(8, { maxByteLength: 16 });
+    const view = new Uint8Array(buffer, 4, 4);
+    buffer.resize(2);
+    const empty = EJSON.clone(view);
+    test.isTrue(EJSON.isBinary(empty));
+    test.equal(empty.length, 0);
+    buffer.resize(8);
+    view[0] = 7;
+    test.equal(Array.from(EJSON.clone(view)), [7, 0, 0, 0]);
+    test.equal(empty.length, 0);
+  });
+}
+
 Tinytest.add("ejson - isBinary accepts only arrays marked by newBinary", (test) => {
   test.isTrue(EJSON.isBinary(newPolyfillBinary([1, 2, 3])));
 
