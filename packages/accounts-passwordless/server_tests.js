@@ -124,3 +124,11 @@ Tinytest.add('passwordless - Valid token without email', test => {
 
   test.isFalse(!!result.error);
 });
+
+Tinytest.addAsync('passwordless - public signup rejects role options', async test => {
+  for (const userData of [{ role: 'admin' }, { scope: 'tenant' }]) {
+    await test.throwsAsync(() => Meteor.server.method_handlers.requestLoginTokenForUser({
+      selector: { email: 'roles-test@example.com' }, userData,
+    }), /Roles can only be assigned by the server/);
+  }
+});
