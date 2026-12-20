@@ -258,6 +258,27 @@ export interface EmailTemplates {
 export namespace Accounts {
   var emailTemplates: EmailTemplates;
 
+  /**
+   * Replace the fields published to a logged-in user for their own user
+   * document (by default `profile`, `username` and `emails`). The fields are
+   * read in a `Meteor.startup` callback that accounts-base registers, so call
+   * this before that callback runs, for example at the top level of server code.
+   * @param fields Dictionary of fields to return or exclude.
+   */
+  function setDefaultPublishFields(fields: Mongo.FieldSpecifier): void;
+
+  /**
+   * Read a per-connection value that accounts-base stores, such as the login
+   * token (`"loginToken"`). Returns `undefined` when the connection or field is unknown.
+   */
+  function _getAccountData(connectionId: string, field: string): unknown;
+
+  /**
+   * Set a per-connection value. Passing `undefined` deletes the field. Does
+   * nothing for a connection accounts-base is not tracking.
+   */
+  function _setAccountData(connectionId: string, field: string, value: unknown): void;
+
   function addEmailAsync(userId: string, newEmail: string, verified?: boolean): Promise<void>;
 
   function removeEmail(userId: string, email: string): Promise<void>;
