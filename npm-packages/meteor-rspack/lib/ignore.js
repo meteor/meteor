@@ -64,10 +64,10 @@ function requestDirectory(projectDir, context, request, resolveFile) {
 
   // An extensionless import can resolve to server.js beside server/.
   // Let Rspack choose the extension and preserve the original directory for links.
-  const resolved = resolveFile?.(context || projectDir, target);
-  return resolved && resolved.startsWith(file + '.') && path.dirname(resolved) === parent
-    ? parent
-    : file;
+  const resource = resolveFile?.(context || projectDir, target);
+  if (!resource) return file;
+  const resolved = resourcePath(resource);
+  return resolved.startsWith(file + '.') && path.dirname(resolved) === parent ? parent : file;
 }
 
 /**

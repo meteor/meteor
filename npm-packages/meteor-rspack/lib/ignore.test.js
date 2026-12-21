@@ -113,6 +113,14 @@ describe('requested directories', () => {
     expect(requestDirectory(root, context, './api/server', () => false)).toBe(server);
   });
 
+  test('recognize a sibling file when Rspack escapes a # in the project path', () => {
+    const app = path.join(root, 'app#1');
+    const directory = path.join(app, 'server');
+    fs.mkdirSync(directory, { recursive: true });
+    const resolve = () => directory.replace(/#/g, '\u200b#') + '.js';
+    expect(requestDirectory(app, app, './server', resolve)).toBe(app);
+  });
+
   test('leave bare and aliased requests to the resolved path', () => {
     expect(requestDirectory(root, context, 'pkg/server/index')).toBe(null);
     expect(requestDirectory(root, context, '@alias/server/keys')).toBe(null);

@@ -107,8 +107,8 @@ function createCacheStrategy(
 
   return {
     cache: {
-      // Rebuild graphs that treated a sibling file as an excluded directory.
-      version: `cache-v3-${[mode, side, outputDir].filter(Boolean).join('-')}`,
+      // Rebuild graphs with outdated directory decisions, including escaped paths.
+      version: `cache-v4-${[mode, side, outputDir].filter(Boolean).join('-')}`,
       type: "persistent",
       storage: {
         type: "filesystem",
