@@ -12,6 +12,16 @@ import path from 'path';
 const NATIVE_FALSE_POSITIVE_MARKER =
   'RSPACK_NATIVE_FALSE_POSITIVE_BUNDLED';
 const RSPACK_LESS_MARKER = '--rspack-owned-nested-less';
+const CLIENT_MARKERS = [
+  'METEOR_CLIENT_DIRECTORY_MARKER',
+  'METEOR_CLIENT_GUARD_MARKER',
+  'METEOR_CLIENT_LAZY_MARKER',
+];
+const SERVER_MARKERS = [
+  'METEOR_SERVER_DIRECTORY_MARKER',
+  'METEOR_SERVER_GUARD_MARKER',
+  NATIVE_FALSE_POSITIVE_MARKER,
+];
 
 describe('R.Router App Bundling /', () => {
   describe('Meteor+Rspack Bundler /', testMeteorRspackBundler({
@@ -142,17 +152,12 @@ describe('R.Router App Bundling /', () => {
       },
       afterBuild: async ({ buildOutputDir, result }) => {
         await waitForReactEnvs(result.outputLines, { isTsxEnabled: true });
-        expect(
-          await directoryContains(
-            path.join(
-              buildOutputDir,
-              'bundle',
-              'programs',
-              'server'
-            ),
-            NATIVE_FALSE_POSITIVE_MARKER
-          )
-        ).toBe(true);
+        const programs = path.join(buildOutputDir, 'bundle', 'programs');
+        for (const arch of ['web.browser', 'web.browser.legacy', 'server']) {
+          const markers = await collectProgramMarkers(path.join(programs, arch), arch);
+          const expected = arch === 'server' ? SERVER_MARKERS : CLIENT_MARKERS;
+          expect({ arch, markers }).toEqual({ arch, markers: new Set(expected) });
+        }
         // This build can reuse the earlier production compilation. Babel config
         // execution is checked during initialization and the first production run.
         // Check custom plugin gets loaded from rspack.config.override.js file
@@ -232,25 +237,23 @@ async function assert404Page(port, options = {}) {
   console.log(`✅ 404 page test passed${modeText ? ' ' + modeText : ''}`);
 }
 
-async function directoryContains(directory, needle) {
-  if (!(await fs.pathExists(directory))) return false;
-
+// Check the JavaScript shipped by meteor build, including lazy chunks in app/.
+async function collectProgramMarkers(directory, arch, markers = new Set()) {
   const entries = await fs.readdir(directory, { withFileTypes: true });
   for (const entry of entries) {
-    if (entry.isDirectory() && entry.name === 'node_modules') continue;
     const entryPath = path.join(directory, entry.name);
     if (entry.isDirectory()) {
-      if (await directoryContains(entryPath, needle)) return true;
-    } else if (
-      entry.isFile() &&
-      entry.name.endsWith('.js') &&
-      (await fs.readFile(entryPath, 'utf8')).includes(needle)
-    ) {
-      return true;
+      if (arch === 'server' && entry.name === 'node_modules') continue;
+      await collectProgramMarkers(entryPath, arch, markers);
+    } else if (entry.isFile() && /\.[cm]?js$/.test(entry.name)) {
+      const source = await fs.readFile(entryPath, 'utf8');
+      for (const marker of [...CLIENT_MARKERS, ...SERVER_MARKERS]) {
+        if (source.includes(marker)) markers.add(marker);
+      }
     }
   }
 
-  return false;
+  return markers;
 }
 
 async function assertNestedRspackLessOwnership(tempDir) {
