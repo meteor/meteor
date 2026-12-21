@@ -1,6 +1,27 @@
 var fs = require('fs');
 var path = require('path');
 
+// Match the app directory rules in ImportScanner.getSourceRootAbsModuleId.
+// Dependencies own their directory layout once we reach node_modules.
+function isInAppDirectory(projectDir, resource, directory) {
+  // Rspack escapes literal ? and # in a resource path with a null byte.
+  const file = resource.split(/(?<!\0)[?#]/, 1)[0].replace(/\0([?#])/g, '$1');
+  if (!path.isAbsolute(file)) return false;
+
+  const relative = path.relative(projectDir, file);
+  if (relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
+    return false;
+  }
+
+  const folders = relative.split(path.sep);
+  folders.pop();
+  for (const folder of folders) {
+    if (folder === 'node_modules') return false;
+    if (folder === directory) return true;
+  }
+  return false;
+}
+
 /**
  * Splits a whitespace-delimited list of ignore patterns, as accepted by the
  * METEOR_IGNORE environment variable.
@@ -218,6 +239,7 @@ function createIgnoreMatcherSource(entries = []) {
 }
 
 module.exports = {
+  isInAppDirectory,
   createIgnoreGlobConfig,
   createIgnoreMatcherSource,
   createIgnoreRegex,

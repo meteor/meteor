@@ -1,0 +1,1 @@
+console.log('METEOR_SERVER_DIRECTORY_MARKER');

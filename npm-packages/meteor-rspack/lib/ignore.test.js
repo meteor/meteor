@@ -7,7 +7,33 @@ const {
   createIgnoreMatcherSource,
   createIgnoreRegex,
   getMeteorIgnoreEntries,
+  isInAppDirectory,
 } = require('./ignore.js');
+
+describe.each(['server', 'client'])('%s app directories', directory => {
+  const root = path.resolve('workspace', directory, 'app');
+  const matches = file => isInAppDirectory(root, path.resolve(root, file), directory);
+
+  test('matches exact directory names at the root and in nested app code', () => {
+    expect(matches(`${directory}/main.js`)).toBe(true);
+    expect(matches(`imports/api/${directory}/data.json?raw`)).toBe(true);
+    expect(matches(`imports/api/${directory}-shared/main.js`)).toBe(false);
+    expect(matches(`imports/api/${directory}.js`)).toBe(false);
+  });
+
+  test('ignores parent directories, sibling projects and dependency internals', () => {
+    expect(matches('imports/api/shared.js')).toBe(false);
+    expect(matches(`../app-other/${directory}/main.js`)).toBe(false);
+    expect(matches(`imports/node_modules/pkg/${directory}/main.js`)).toBe(false);
+    expect(matches(`${directory}/node_modules/pkg/main.js`)).toBe(true);
+  });
+
+  test('only considers the path portion of a resolved resource', () => {
+    expect(matches(`imports/shared.js?path=/${directory}/index.js`)).toBe(false);
+    expect(matches(`imports/shared.js#/${directory}/index.js`)).toBe(false);
+    expect(matches(`imports/a\0#b/${directory}/index.js`)).toBe(true);
+  });
+});
 
 // Compiles the factory emitted into the generated eager-test module and wires
 // it to the same `ignore` module that module imports, so the assertions below

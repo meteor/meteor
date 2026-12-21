@@ -88,6 +88,15 @@ describe('R.Router App Bundling /', () => {
       },
       afterRunProduction: async ({ result, port, tempDir }) => {
         await waitForReactEnvs(result.outputLines, { isTsxEnabled: true });
+        // Both entries load @helper/alias. Each marker must ship on exactly one side.
+        const output = path.join(tempDir, '_build', 'main-prod');
+        const client = await fs.readFile(path.join(output, 'client-rspack.js'), 'utf8');
+        const server = await fs.readFile(path.join(output, 'server-rspack.js'), 'utf8');
+        expect(client).toContain('METEOR_CLIENT_DIRECTORY_MARKER');
+        expect(client).not.toContain('METEOR_SERVER_DIRECTORY_MARKER');
+        expect(server).toContain('METEOR_SERVER_DIRECTORY_MARKER');
+        expect(server).not.toContain('METEOR_CLIENT_DIRECTORY_MARKER');
+
         await waitForMeteorOutput(result.outputLines, /.*bcrypt runtime hash \$2.*/);
         await waitForMeteorOutput(
           result.outputLines,

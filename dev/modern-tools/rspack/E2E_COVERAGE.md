@@ -108,6 +108,7 @@ Full-featured React Router app with custom packages, Less, and advanced rspack c
 | `resolve.extensions` loading (`.jsx`) | Run |
 | `rspack.config.override.js` custom plugin loading | Run, Test, Build |
 | User-level `devServer.onListening` composed with meteor-rspack default | Run |
+| Shared imports include nested `server/` code only in the server bundle and `client/` code only in the client bundle | Prod |
 | React + TSX environment detection | Run, Prod, Test, Build |
 | Full-app tests after development exclude stale run-mode HTML and report zero client/server failures | Test once |
 | Full-app test mode (`--full-app`) | Test |

@@ -16,7 +16,11 @@ const {
   extractDelegatedFiles,
 } = require('./plugins/MeteorRspackOutputPlugin.js');
 const { generateEagerTestFile } = require("./lib/test.js");
-const { getMeteorIgnoreEntries, createIgnoreGlobConfig } = require("./lib/ignore");
+const {
+  getMeteorIgnoreEntries,
+  createIgnoreGlobConfig,
+  isInAppDirectory,
+} = require("./lib/ignore");
 const {
   compileWithMeteor,
   compileWithRspack,
@@ -106,7 +110,8 @@ function createCacheStrategy(
 
   return {
     cache: {
-      version: `cache-${[mode, side, outputDir].filter(Boolean).join('-')}`,
+      // Rebuild module graphs created before app directory filtering.
+      version: `cache-v2-${[mode, side, outputDir].filter(Boolean).join('-')}`,
       type: "persistent",
       storage: {
         type: "filesystem",
@@ -1073,7 +1078,24 @@ module.exports = async function (inMeteor = {}, argv = {}) {
       };
     },
   });
-  config.plugins = [meteorRspackOutputPlugin, ...(config.plugins || [])];
+
+  // Apply the rule to the resolved app file, including aliased imports.
+  const excludedDirectory = isClient ? 'server' : 'client';
+  const excludeAppDirectory = new NormalModuleReplacementPlugin(
+    new RegExp('[\\\\/]' + excludedDirectory + '[\\\\/]'),
+    ({ createData }) => {
+      if (!createData) return;
+      if (!isInAppDirectory(projectDir, createData.resource, excludedDirectory)) return;
+
+      // An empty object is valid both as JavaScript and as JSON.
+      createData.resource = require.resolve('./lib/empty.json');
+    }
+  );
+  config.plugins = [
+    meteorRspackOutputPlugin,
+    ...(config.plugins || []),
+    excludeAppDirectory,
+  ];
 
   return [config];
 }
