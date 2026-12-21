@@ -52,6 +52,14 @@ describe('R.Router App Bundling /', () => {
     customAssertions: {
       afterInit: async ({ result }) => {
         await waitForMeteorOutput(result.outputLines, /.*babel-plugin-react-compiler.*/);
+        for (const [excluded, target] of [['server', 'client'], ['client', 'server']]) {
+          await waitForMeteorOutput(
+            result.outputLines,
+            `Meteor excluded ${excluded}-only file imports/api/${excluded}/marker.js ` +
+              `from the ${target} bundle (imported by imports/helpers/alias.js).`,
+            { timeout: 10000 }
+          );
+        }
       },
       afterRun: async ({ result, port, tempDir }) => {
         await waitForReactEnvs(result.outputLines, { isTsxEnabled: true });

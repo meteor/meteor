@@ -1,11 +1,15 @@
 var fs = require('fs');
 var path = require('path');
 
+function resourcePath(resource) {
+  // Rspack escapes literal ? and # in a resource path with a null byte.
+  return resource.split(/(?<!\0)[?#]/, 1)[0].replace(/\0([?#])/g, '$1');
+}
+
 // Match the app directory rules in ImportScanner.getSourceRootAbsModuleId.
 // Dependencies own their directory layout once we reach node_modules.
 function isInAppDirectory(projectDir, resource, directory) {
-  // Rspack escapes literal ? and # in a resource path with a null byte.
-  const file = resource.split(/(?<!\0)[?#]/, 1)[0].replace(/\0([?#])/g, '$1');
+  const file = resourcePath(resource);
   if (!path.isAbsolute(file)) return false;
 
   const relative = path.relative(projectDir, file);
@@ -239,6 +243,7 @@ function createIgnoreMatcherSource(entries = []) {
 }
 
 module.exports = {
+  resourcePath,
   isInAppDirectory,
   createIgnoreGlobConfig,
   createIgnoreMatcherSource,

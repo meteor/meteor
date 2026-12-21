@@ -108,6 +108,7 @@ Full-featured React Router app with custom packages, Less, and advanced rspack c
 | `resolve.extensions` loading (`.jsx`) | Run |
 | `rspack.config.override.js` custom plugin loading | Run, Test, Build |
 | User-level `devServer.onListening` composed with meteor-rspack default | Run |
+| Warnings identify the excluded file, importer and target bundle for both app directory rules | Init |
 | Shared imports include nested `server/` code only in the server bundle and `client/` code only in the client bundle | Prod, Build |
 | Final modern and legacy browser programs, including lazy JavaScript, and the server program retain only the matching `Meteor.isClient` or `Meteor.isServer` block marker | Build |
 | React + TSX environment detection | Run, Prod, Test, Build |
