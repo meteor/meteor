@@ -29,6 +29,8 @@ export class SharedChangeStream {
     this._stopped = false;
     // Last seen resume token; a restart replays from here (startAfter).
     this._resumeToken = null;
+    // Replay from the original watch position if it closes before the first event.
+    this._startAtOperationTime = null;
     // A split event is delivered only after every fragment arrives. Keep both
     // this assembly and the last fragment's token across resumable restarts:
     // MongoDB resumes at the NEXT fragment, not at the start of the event.
@@ -56,6 +58,7 @@ export class SharedChangeStream {
     // emits both 'error' and 'close' for one failure, so this de-dupes the count;
     // reset in _open for each fresh cursor.
     this._failureCounted = false;
+    this._moreFetched = false;
   }
 
   get size() {
@@ -102,9 +105,9 @@ export class SharedChangeStream {
     // Pin the start time before opening: otherwise the stream begins whenever
     // mongo processes the $changeStream command, and writes landing in that gap
     // are dropped. Skipped on resume (the token already pins the start).
-    let startAtOperationTime;
+    let startAtOperationTime = this._historyLost ? null : this._startAtOperationTime;
     this._resyncFloorOperationTime = null;
-    if (!this._resumeToken) {
+    if (!this._resumeToken && !startAtOperationTime) {
       try {
         const pingRes = await this._mongoHandle.db.command({ ping: 1 });
         startAtOperationTime = pingRes?.operationTime;
@@ -120,6 +123,7 @@ export class SharedChangeStream {
         this._resyncFloorOperationTime = startAtOperationTime;
         startAtOperationTime = new MongoDB.Timestamp(startAtOperationTime.add(1));
       }
+      this._startAtOperationTime = startAtOperationTime;
     }
 
     if (this._stopped) return;
@@ -147,6 +151,8 @@ export class SharedChangeStream {
 
     changeStream.on('change', Meteor.bindEnvironment((change) => {
       if (this._stopped || this._changeStream !== changeStream) return;
+      const cursor = changeStream.cursor;
+      this._moreFetched = typeof cursor?.bufferedCount === 'function' && cursor.bufferedCount() > 0;
       this._onChange(change);
     }));
 
@@ -191,6 +197,13 @@ export class SharedChangeStream {
         Meteor?.settings?.packages?.mongo?.changeStream?.delay?.close || 100
       ));
     }));
+  }
+
+  // Events in a single server reply can share a clusterTime. A fence at that
+  // time waits for the remaining buffered events. An adapter may hide the
+  // buffer, and the cursor cannot report events in a future reply.
+  hasUndeliveredChanges() {
+    return this._moreFetched;
   }
 
   _onChange(change) {
@@ -303,6 +316,8 @@ export class SharedChangeStream {
   // _open. (A failed REOPEN is counted directly in _restart's catch — no cursor
   // was created there, so this flag doesn't apply.)
   _noteFailure() {
+    // Without either position a reopen must reconcile what it could have missed.
+    if (!this._resumeToken && !this._startAtOperationTime) this._historyLost = true;
     if (!this._failureCounted) {
       this._failureCounted = true;
       this._restartFailures += 1;
@@ -409,6 +424,7 @@ export class SharedChangeStream {
   async _closeStream() {
     const stream = this._changeStream;
     this._changeStream = null;
+    this._moreFetched = false;
     if (stream) {
       try {
         await stream.close();

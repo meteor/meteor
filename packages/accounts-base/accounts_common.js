@@ -1,5 +1,7 @@
 import { Meteor } from 'meteor/meteor';
 
+export const LOGOUT_ALL_CLIENTS_FAILED = 'logout-all-clients-failed';
+
 // config option keys
 const VALID_CONFIG_KEYS = [
   'sendVerificationEmail',
