@@ -35,8 +35,17 @@ runs:
           echo "::warning::Release branches install @meteorjs/rspack from npm. Verify the expected version is published."
         fi
 
+    - name: Prepare checkout Babel packages
+      id: checkout-babel
+      if: github.event_name == 'pull_request'
+      shell: bash
+      working-directory: ci-e2e
+      # A nested local action would need its metadata again after the checkout is removed.
+      run: node .github/actions/prepare-checkout-babel/prepare.mjs
+
     - name: Restore E2E dependencies
       id: cache
+      if: steps.checkout-babel.outputs.active != 'true'
       uses: actions/cache/restore@v4
       with:
         path: ${{ steps.configure.outputs.cache-paths }}

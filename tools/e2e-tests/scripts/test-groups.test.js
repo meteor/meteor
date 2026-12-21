@@ -14,14 +14,18 @@ const { spawnSync } = require('child_process');
 const { auditTestCoverage } = require('./audit-test-groups');
 
 describe('CLI / E2E test group fallback /', () => {
-  test('keeps server runtime separate and splits the long React and Vue workload', () => {
+  test('assigns the longer suites to their own groups without overlap', () => {
     const matchingGroups = name => Object.entries(EXPLICIT_TEST_GROUPS)
       .filter(([, group]) => new RegExp(group.pattern).test(name))
       .map(([group]) => group);
 
     expect(matchingGroups('Regressions / Server Runtime / builds the app'))
       .toEqual(['server_runtime']);
-    expect(matchingGroups('Regressions / Concurrent Modes / isolates artifacts'))
+    expect(matchingGroups('Regressions / Rspack concurrent modes / isolates artifacts'))
+      .toEqual(['concurrent_modes']);
+    expect(matchingGroups('Regressions / Source Maps / builds the app'))
+      .toEqual(['source_maps']);
+    expect(matchingGroups('Regressions / Rapid server restarts / edits the app'))
       .toEqual(['regressions']);
     expect(matchingGroups('Regression / npm-shrinkwrap transitive deps / honours pins'))
       .toEqual(['regressions']);
@@ -32,6 +36,10 @@ describe('CLI / E2E test group fallback /', () => {
     expect(matchingGroups('Meteor Skeletons / Pnpm Skeleton / creates the app'))
       .toEqual(['monorepo']);
     expect(matchingGroups('Blaze Router Integration / renders a route'))
+      .toEqual(['blaze_routes']);
+    expect(matchingGroups('Full Blaze App Bundling / Dynamic route import / Meteor+Rspack / loads lazily'))
+      .toEqual(['blaze_routes']);
+    expect(matchingGroups('Full Blaze App Bundling / Meteor+Rspack Bundler / builds the app'))
       .toEqual(['blaze']);
     expect(matchingGroups('Meteor Skeletons / PWA Skeleton / registers its worker'))
       .toEqual(['full_pwa_skeleton']);

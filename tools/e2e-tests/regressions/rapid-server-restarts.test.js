@@ -4,6 +4,7 @@ import {
   cleanupTempDir,
   killMeteorProcess,
   killProcessByPort,
+  resetPlaywrightPage,
   runMeteorCommand,
   wait,
   waitForMeteorOutput,
@@ -49,6 +50,7 @@ describe('Regressions / Rapid server restarts /', () => {
   }, process.env.CI ? 600000 : 300000);
 
   afterEach(async () => {
+    await resetPlaywrightPage();
     await killMeteorProcess(meteorProcess);
     meteorProcess = null;
     await killProcessByPort([APP_PORT, RSPACK_PORT]);
@@ -118,6 +120,10 @@ describe('Regressions / Rapid server restarts /', () => {
     await fs.appendFile(path.join(tempDir, 'client/main.jsx'), '\nglobalThis.__ipcRefresh = "after-restarts";\n');
     await page.waitForFunction(() => globalThis.__ipcRefresh === 'after-restarts');
     await assertRspackScriptTag(APP_PORT);
+
+    // The script check navigates to a fresh page. Let its SockJS handshake
+    // finish before hanging the server, keeping the browser open throughout.
+    await page.waitForFunction(() => window.Meteor?.status().connected);
 
     // A client refresh must not prevent a server edit from replacing an app
     // that is alive but no longer answers IPC messages.

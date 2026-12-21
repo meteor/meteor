@@ -122,7 +122,14 @@ describe.each([
         <p id="tagged-route-result">Route template loaded on demand</p>
       </template>
     `);
-    if (useRspack) await linkLocalRspack(tempDir);
+    if (useRspack) {
+      // The published 3.0.0 predates the lazy template loader. Only PRs
+      // need the candidate override. Release CI must still test npm.
+      const { version } = require('../../npm-packages/meteor-rspack/package.json');
+      await linkLocalRspack(tempDir, {
+        forceLocal: process.env.GITHUB_EVENT_NAME === 'pull_request' && version === '3.0.0',
+      });
+    }
   }, 300_000);
 
   afterEach(async () => {
