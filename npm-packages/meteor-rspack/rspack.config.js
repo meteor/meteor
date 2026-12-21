@@ -10,6 +10,7 @@ const HtmlRspackPlugin = require('./plugins/HtmlRspackPlugin.js');
 const { RequireExternalsPlugin } = require('./plugins/RequireExtenalsPlugin.js');
 const { BlazeTemplatesPlugin } = require('./plugins/BlazeTemplatesPlugin.js');
 const { AssetExternalsPlugin } = require('./plugins/AssetExternalsPlugin.js');
+const { AppDirectoryPlugin } = require('./plugins/AppDirectoryPlugin.js');
 const {
   MeteorRspackOutputPlugin,
   extractDelegatedExtensions,
@@ -106,7 +107,8 @@ function createCacheStrategy(
 
   return {
     cache: {
-      version: `cache-${[mode, side, outputDir].filter(Boolean).join('-')}`,
+      // Rebuild graphs with outdated directory decisions, including escaped paths.
+      version: `cache-v4-${[mode, side, outputDir].filter(Boolean).join('-')}`,
       type: "persistent",
       storage: {
         type: "filesystem",
@@ -1073,7 +1075,12 @@ module.exports = async function (inMeteor = {}, argv = {}) {
       };
     },
   });
-  config.plugins = [meteorRspackOutputPlugin, ...(config.plugins || [])];
+
+  config.plugins = [
+    meteorRspackOutputPlugin,
+    ...(config.plugins || []),
+    new AppDirectoryPlugin({ projectDir, isClient }),
+  ];
 
   return [config];
 }

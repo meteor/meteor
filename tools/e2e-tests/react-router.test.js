@@ -12,6 +12,23 @@ import path from 'path';
 const NATIVE_FALSE_POSITIVE_MARKER =
   'RSPACK_NATIVE_FALSE_POSITIVE_BUNDLED';
 const RSPACK_LESS_MARKER = '--rspack-owned-nested-less';
+const SHARED_MARKERS = [
+  'METEOR_SHARED_CLIENT_FILE_MARKER',
+  'METEOR_SHARED_SERVER_FILE_MARKER',
+];
+const CLIENT_MARKERS = [
+  ...SHARED_MARKERS,
+  'METEOR_CLIENT_DIRECTORY_MARKER',
+  'METEOR_CLIENT_GUARD_MARKER',
+  'METEOR_CLIENT_LAZY_MARKER',
+];
+const SERVER_MARKERS = [
+  ...SHARED_MARKERS,
+  'METEOR_SERVER_DIRECTORY_MARKER',
+  'METEOR_SERVER_GUARD_MARKER',
+  NATIVE_FALSE_POSITIVE_MARKER,
+];
+const ALL_MARKERS = new Set([...CLIENT_MARKERS, ...SERVER_MARKERS]);
 
 describe('R.Router App Bundling /', () => {
   describe('Meteor+Rspack Bundler /', testMeteorRspackBundler({
@@ -42,6 +59,18 @@ describe('R.Router App Bundling /', () => {
     customAssertions: {
       afterInit: async ({ result }) => {
         await waitForMeteorOutput(result.outputLines, /.*babel-plugin-react-compiler.*/);
+        for (const [excluded, target] of [['server', 'client'], ['client', 'server']]) {
+          await waitForMeteorOutput(
+            result.outputLines,
+            `Meteor excluded ${excluded}-only file imports/api/${excluded}/marker.js ` +
+              `from the ${target} bundle (imported by imports/helpers/alias.js).`,
+            { timeout: 10000 }
+          );
+        }
+        // The extensionless imports of the adjacent .js files must stay quiet.
+        expect(result.outputLines.join('\n')).not.toMatch(
+          /Meteor excluded .*imports\/api\/(?:client\/|server\/)?(?:client|server)\.js /
+        );
       },
       afterRun: async ({ result, port, tempDir }) => {
         await waitForReactEnvs(result.outputLines, { isTsxEnabled: true });
@@ -88,6 +117,19 @@ describe('R.Router App Bundling /', () => {
       },
       afterRunProduction: async ({ result, port, tempDir }) => {
         await waitForReactEnvs(result.outputLines, { isTsxEnabled: true });
+        // Both entries load @helper/alias. Only the directory markers are target-specific.
+        const output = path.join(tempDir, '_build', 'main-prod');
+        const client = await fs.readFile(path.join(output, 'client-rspack.js'), 'utf8');
+        const server = await fs.readFile(path.join(output, 'server-rspack.js'), 'utf8');
+        for (const marker of SHARED_MARKERS) {
+          expect(client).toContain(marker);
+          expect(server).toContain(marker);
+        }
+        expect(client).toContain('METEOR_CLIENT_DIRECTORY_MARKER');
+        expect(client).not.toContain('METEOR_SERVER_DIRECTORY_MARKER');
+        expect(server).toContain('METEOR_SERVER_DIRECTORY_MARKER');
+        expect(server).not.toContain('METEOR_CLIENT_DIRECTORY_MARKER');
+
         await waitForMeteorOutput(result.outputLines, /.*bcrypt runtime hash \$2.*/);
         await waitForMeteorOutput(
           result.outputLines,
@@ -133,17 +175,12 @@ describe('R.Router App Bundling /', () => {
       },
       afterBuild: async ({ buildOutputDir, result }) => {
         await waitForReactEnvs(result.outputLines, { isTsxEnabled: true });
-        expect(
-          await directoryContains(
-            path.join(
-              buildOutputDir,
-              'bundle',
-              'programs',
-              'server'
-            ),
-            NATIVE_FALSE_POSITIVE_MARKER
-          )
-        ).toBe(true);
+        const programs = path.join(buildOutputDir, 'bundle', 'programs');
+        for (const arch of ['web.browser', 'web.browser.legacy', 'server']) {
+          const markers = await collectProgramMarkers(path.join(programs, arch), arch);
+          const expected = arch === 'server' ? SERVER_MARKERS : CLIENT_MARKERS;
+          expect({ arch, markers }).toEqual({ arch, markers: new Set(expected) });
+        }
         // This build can reuse the earlier production compilation. Babel config
         // execution is checked during initialization and the first production run.
         // Check custom plugin gets loaded from rspack.config.override.js file
@@ -223,25 +260,23 @@ async function assert404Page(port, options = {}) {
   console.log(`✅ 404 page test passed${modeText ? ' ' + modeText : ''}`);
 }
 
-async function directoryContains(directory, needle) {
-  if (!(await fs.pathExists(directory))) return false;
-
+// Check the JavaScript shipped by meteor build, including lazy chunks in app/.
+async function collectProgramMarkers(directory, arch, markers = new Set()) {
   const entries = await fs.readdir(directory, { withFileTypes: true });
   for (const entry of entries) {
-    if (entry.isDirectory() && entry.name === 'node_modules') continue;
     const entryPath = path.join(directory, entry.name);
     if (entry.isDirectory()) {
-      if (await directoryContains(entryPath, needle)) return true;
-    } else if (
-      entry.isFile() &&
-      entry.name.endsWith('.js') &&
-      (await fs.readFile(entryPath, 'utf8')).includes(needle)
-    ) {
-      return true;
+      if (arch === 'server' && entry.name === 'node_modules') continue;
+      await collectProgramMarkers(entryPath, arch, markers);
+    } else if (entry.isFile() && /\.[cm]?js$/.test(entry.name)) {
+      const source = await fs.readFile(entryPath, 'utf8');
+      for (const marker of ALL_MARKERS) {
+        if (source.includes(marker)) markers.add(marker);
+      }
     }
   }
 
-  return false;
+  return markers;
 }
 
 async function assertNestedRspackLessOwnership(tempDir) {
