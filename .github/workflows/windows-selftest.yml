@@ -46,7 +46,8 @@ jobs:
           && 'windows-2022'
           || 'windows-2019-meteor' }}
     concurrency:
-      group: ${{ github.head_ref || github.ref }}-meteor-selftest-windows
+      # Fork PRs often share branch names such as patch-1.
+      group: ${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref }}-meteor-selftest-windows
       cancel-in-progress: true
 
     steps:
