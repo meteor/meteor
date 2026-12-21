@@ -147,11 +147,6 @@
   color: "d93f0b"
   description: "Valid, but not soon"
 
-# ci: how much CI a pull request runs
-- name: "ci: full"
-  color: "0e8a16"
-  description: "Plan every CI suite, not only the ones the changes affect"
-
 # Standalone labels, outside the facets
 - name: "experimental"
   color: "d4c5f9"

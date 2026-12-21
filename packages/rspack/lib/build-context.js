@@ -7,6 +7,7 @@ import { getClientArchitectureEntries } from './architectures';
 
 const fs = require('fs');
 const path = require('path');
+const createIgnore = require('ignore');
 
 const { getCustomConfigFilePath } = require('./processes');
 
@@ -168,8 +169,10 @@ export function ensureModuleFilesExist() {
     mainEntryFile: mainServerFiles.entryFile,
   };
 
-  const moduleFiles = {
+  const mainModuleFiles = {
     /* Main module files for client and server */
+    [getBuildFilePath({ isMain: true, isClient: true, ...env, role: FILE_ROLE.publicPath })]:
+      getBuildFileContent({ isMain: true, isClient: true, ...env, role: FILE_ROLE.publicPath, ...mainClientFiles }),
     [getBuildFilePath({ isMain: true, isClient: true, ...env, ...commandRole })]:
       getBuildFileContent({ isMain: true, isClient: true, ...env, ...commandRole, ...mainClientFiles }),
     [getBuildFilePath({ isMain: true, isClient: true, ...env, role: FILE_ROLE.entry })]:
@@ -182,6 +185,8 @@ export function ensureModuleFilesExist() {
       getBuildFileContent({ isMain: true, isServer: true, ...env, role: FILE_ROLE.entry, ...mainServerFiles }),
     [getBuildFilePath({ isMain: true, isServer: true, ...env, role: FILE_ROLE.output })]:
       getBuildFileContent({ isMain: true, isServer: true, ...env, role: FILE_ROLE.output, ...mainServerFiles }),
+  };
+  const testModuleFiles = {
     /* Test module files when test module, test module files for client and server are present or eager discovery */
     [getBuildFilePath({ isTest: true, isTestFullApp, isTestModule, isClient: true, ...commandRole })]:
       getBuildFileContent({ isTest: true, isTestFullApp, isTestModule, isClient: true, ...commandRole, ...testClientFiles }),
@@ -202,26 +207,28 @@ export function ensureModuleFilesExist() {
     ...(isMeteorAppTest() ? getClientArchitectureEntries() : []),
   ];
   for (const entry of architectureEntries) {
+    const moduleFiles = entry.isTest ? testModuleFiles : mainModuleFiles;
     const config = {
       ...env,
       ...entry,
       outputFile: getBuildFilePath({ ...env, ...entry, role: FILE_ROLE.output, onlyFilename: true }),
     };
-    for (const role of [commandRole.role, FILE_ROLE.entry, FILE_ROLE.output]) {
+    const roles = [commandRole.role, FILE_ROLE.entry, FILE_ROLE.output];
+    if (!entry.isTest) roles.push(FILE_ROLE.publicPath);
+    for (const role of roles) {
       moduleFiles[getBuildFilePath({ ...config, role })] =
         getBuildFileContent({ ...config, role });
     }
   }
 
-  // Main and current test-mode scaffolds are regenerated on every run so their
-  // `*-meteor.js` mainModule files are available on disk. Rspack output bundles
-  // are the exception: they receive the real compiled bundle from Rspack, so
-  // once one exists we only leave it be.
-  // Overwriting it with the placeholder here would wipe the live build output
-  // of a concurrent instance in that mode (a dev server + a `meteor test` run
-  // sharing an app directory), leaving it to serve a blank bundle.
-  const isOutputBundleFile = (filename) =>
-    filename.endsWith('-rspack.js') || filename.endsWith('-rspack.cjs');
+  const moduleFiles = { ...mainModuleFiles, ...testModuleFiles };
+
+  // A `meteor test` process does not own the main-mode scaffolds, including
+  // architecture-specific clients: a dev server sharing the app directory does.
+  // Test runs only create them when they are missing.
+  const createOnlyFiles = new Set(
+    isMeteorAppTest() ? Object.keys(mainModuleFiles) : [],
+  );
 
   Object.entries(moduleFiles).forEach(([filename, defaultContent]) => {
     // 1. Build full path and ensure directory exists
@@ -238,9 +245,12 @@ export function ensureModuleFilesExist() {
 
     // 2. If the file exists, check its contents
     if (fs.existsSync(filePath)) {
-      // Never overwrite an output bundle that already exists — it may hold a
-      // real (or concurrently building) compiled bundle.
-      if (isOutputBundleFile(filename)) {
+      // Leave protected files alone without reading them; output bundles can
+      // be large compiled bundles.
+      if (!canRewriteModuleFile({
+        filename,
+        createOnly: createOnlyFiles.has(filename),
+      })) {
         return;
       }
 
@@ -252,7 +262,7 @@ export function ensureModuleFilesExist() {
         return;
       }
 
-      // 3. If it doesn't already start with the new defaultContent, overwrite it
+      // 3. If it doesn't already include the new defaultContent, overwrite it
       if (!existing.includes(defaultContent)) {
         try {
           fs.writeFileSync(filePath, defaultContent, 'utf8');
@@ -270,6 +280,37 @@ export function ensureModuleFilesExist() {
       }
     }
   });
+}
+
+/**
+ * Checks whether a scaffold filename is an Rspack output bundle
+ * (`*-rspack.js` / `*-rspack.cjs`).
+ * @param {string} filename - Scaffold path relative to the build context
+ * @returns {boolean}
+ */
+function isOutputBundleFile(filename) {
+  return filename.endsWith('-rspack.js') || filename.endsWith('-rspack.cjs');
+}
+
+/**
+ * Decides whether ensureModuleFilesExist() may overwrite a scaffold file that
+ * already exists.
+ *
+ * Output bundles are never overwritten: they receive the real compiled bundle
+ * from Rspack, and replacing one with the placeholder would wipe the live
+ * build output of a concurrent instance (a dev server + a `meteor test` run
+ * sharing an app directory), leaving it to serve a blank bundle.
+ *
+ * Create-only files belong to another command mode and are never overwritten
+ * either. Every other file may be rewritten when it no longer contains its
+ * placeholder content.
+ * @param {Object} options
+ * @param {string} options.filename - Scaffold path relative to the build context
+ * @param {boolean} [options.createOnly] - Whether the file is create-only
+ * @returns {boolean}
+ */
+export function canRewriteModuleFile({ filename, createOnly = false }) {
+  return !createOnly && !isOutputBundleFile(filename);
 }
 
 export function bumpServerRuntimeBuildId() {
@@ -398,6 +439,8 @@ export function getBuildFilePath(config) {
     role = 'meteor';
   } else if ([FILE_ROLE.output].includes(role)) {
     role = 'rspack';
+  } else if ([FILE_ROLE.publicPath].includes(role)) {
+    role = 'public-path';
   }
 
   // 5. Use .cjs for the CommonJS development server bundle so Node does not
@@ -430,12 +473,15 @@ export function getBuildFilePath(config) {
  * @param {string} side - The side (client, server, test)
  * @param {string} env - The environment (development, production)
  * @param {string} module - The module (main, test)
- * @param {string} role - The role (build, entry, run, output)
+ * @param {string} role - The role (build, entry, run, output, publicPath)
  * @returns {string} The banner content
  */
 function getBanner(config, side, env, module, role) {
   const envDisplay = capitalizeFirstLetter(env || module);
   const sideDisplay = capitalizeFirstLetter(side);
+  const publicPathStage = config?.isClient
+    ? `[   ${side}-public-path.js ] ──▶ `
+    : '';
   const outputFilename = getBuildFilePath({
     ...config,
     role: FILE_ROLE.output,
@@ -547,6 +593,31 @@ ${AUTO_GENERATED_WARNING}
   }
 
   // For main modules (not test mode), use the new templates
+  // Public path files
+  if (role === FILE_ROLE.publicPath) {
+    return `/**
+* @file ${side}-public-path.js
+* @description Sets the Rspack public path from Meteor's runtime configuration
+* --------------------------------------------------------------------------
+* 🌐 Rspack ${sideDisplay} Public Path (${envDisplay})
+* --------------------------------------------------------------------------
+* • [■ ${side}-public-path.js ] ──▶ [   ${side}-entry.js ] ──▶ [   ${side}-rspack.js ] ──▶ [   ${side}-meteor.js ]
+*
+* Imported first by \`${side}-entry.js\` so that chunk, asset and hot-update
+* URLs constructed by the Rspack runtime honor a path prefix configured through
+* \`ROOT_URL\`, for example \`ROOT_URL=https://example.com/live/\`. Meteor derives
+* the prefix at runtime and exposes it as
+* \`__meteor_runtime_config__.ROOT_URL_PATH_PREFIX\`.
+*
+* When \`ROOT_URL\` has no path prefix, this module leaves the public path
+* unchanged. Keeping the bootstrap in every client bundle allows the same
+* production build to run at the root URL or under a sub-path.
+* See meteor/meteor#14523.
+*
+${AUTO_GENERATED_WARNING}
+*/`;
+  }
+
   // Entry files
   if (role === FILE_ROLE.entry) {
     if (!config?.entryFile) {
@@ -556,7 +627,7 @@ ${AUTO_GENERATED_WARNING}
 * --------------------------------------------------------------------------
 * 🔌 Rspack ${sideDisplay} Entry (${envDisplay})
 * --------------------------------------------------------------------------
-* • [■ ${side}-entry.js ] ──▶ [   ${outputFilename} ] ──▶ [   ${side}-meteor.js ]
+* • ${publicPathStage}[■ ${side}-entry.js ] ──▶ [   ${outputFilename} ] ──▶ [   ${side}-meteor.js ]
 *
 * This file is empty because \`meteor.mainModule.${side}\` is not set in package.json.
 *
@@ -569,7 +640,7 @@ ${AUTO_GENERATED_WARNING}
 * --------------------------------------------------------------------------
 * 🔌 Rspack ${sideDisplay} Entry (${envDisplay})
 * --------------------------------------------------------------------------
-* • [■ ${side}-entry.js ] ──▶ [   ${outputFilename} ] ──▶ [   ${side}-meteor.js ]
+* • ${publicPathStage}[■ ${side}-entry.js ] ──▶ [   ${outputFilename} ] ──▶ [   ${side}-meteor.js ]
 *
 * This file is the entry point that Rspack uses to start the build process.
 * It imports the module defined in \`meteor.mainModule.${side}\` inside package.json.
@@ -589,7 +660,7 @@ ${AUTO_GENERATED_WARNING}
 * --------------------------------------------------------------------------
 * ⚡ Rspack ${sideDisplay} App (${envDisplay})
 * --------------------------------------------------------------------------
-* • [   ${side}-entry.js ] ──▶ [■ ${outputFilename} ] ──▶ [   ${side}-meteor.js ]
+* • ${publicPathStage}[   ${side}-entry.js ] ──▶ [■ ${outputFilename} ] ──▶ [   ${side}-meteor.js ]
 *
 * This file is empty because \`meteor.mainModule.${side}\` is not set in package.json.
 *
@@ -602,7 +673,7 @@ ${AUTO_GENERATED_WARNING}
 * --------------------------------------------------------------------------
 * ⚡ Rspack ${sideDisplay} App (${envDisplay})
 * --------------------------------------------------------------------------
-* • [   ${side}-entry.js ] ──▶ [■ ${outputFilename} ] ──▶ [   ${side}-meteor.js ]
+* • ${publicPathStage}[   ${side}-entry.js ] ──▶ [■ ${outputFilename} ] ──▶ [   ${side}-meteor.js ]
 *
 * This file is the bundled output generated by Rspack.
 * It contains all application code and assets combined into one build.
@@ -622,7 +693,7 @@ ${AUTO_GENERATED_WARNING}
 * --------------------------------------------------------------------------
 * ☄️ Meteor ${sideDisplay} App (${envDisplay})
 * --------------------------------------------------------------------------
-* • [   ${side}-entry.js ] ──▶ [   ${outputFilename} ] ──▶ [■ ${side}-meteor.js ]
+* • ${publicPathStage}[   ${side}-entry.js ] ──▶ [   ${outputFilename} ] ──▶ [■ ${side}-meteor.js ]
 *
 * This file is empty because \`meteor.mainModule.${side}\` is not set in package.json.
 *
@@ -635,7 +706,7 @@ ${AUTO_GENERATED_WARNING}
 * --------------------------------------------------------------------------
 * ☄️ Meteor ${sideDisplay} App (${envDisplay})
 * --------------------------------------------------------------------------
-* • [   ${side}-entry.js ] ──▶ [   ${outputFilename} ] ──▶ [■ ${side}-meteor.js ]
+* • ${publicPathStage}[   ${side}-entry.js ] ──▶ [   ${outputFilename} ] ──▶ [■ ${side}-meteor.js ]
 *
 * This file overrides the corresponding \`meteor.mainModule.${side}\` entry in
 * package.json. Meteor loads it at runtime, and it imports the Rspack
@@ -679,12 +750,164 @@ if (module.hot) {
 }
 
 /**
+ * Finds nested HTML files that Meteor would traditionally load eagerly.
+ * Rspack applications replace meteor.mainModule, which otherwise makes the
+ * JavaScript generated for these HTML files lazy unless they are imported.
+ *
+ * Each .meteorignore file applies relative to its own directory, matching the
+ * hierarchical behavior of Meteor's source scanner.
+ *
+ * @param {string} entryFile App-relative client entry module
+ * @returns {string[]} App-relative POSIX HTML paths
+ */
+export function findNestedMeteorHtmlFiles(entryFile) {
+  if (!entryFile) return [];
+
+  const appDir = getMeteorAppDir();
+  const entryDir = path.dirname(entryFile);
+  const absoluteEntryDir = path.resolve(appDir, entryDir);
+  const relativeEntryDir = path.relative(appDir, absoluteEntryDir);
+
+  if (
+    relativeEntryDir.startsWith('..') ||
+    path.isAbsolute(relativeEntryDir) ||
+    !fs.existsSync(absoluteEntryDir)
+  ) {
+    return [];
+  }
+
+  const matcherCache = new Map();
+  const getMatcher = directory => {
+    if (matcherCache.has(directory)) {
+      return matcherCache.get(directory);
+    }
+
+    const meteorIgnorePath = path.join(directory, '.meteorignore');
+    let matcher = null;
+    if (fs.existsSync(meteorIgnorePath)) {
+      matcher = createIgnore().add(fs.readFileSync(meteorIgnorePath, 'utf8'));
+    }
+    matcherCache.set(directory, matcher);
+    return matcher;
+  };
+
+  const ancestorMatchers = [];
+  let currentDir = appDir;
+  const entryParts = relativeEntryDir
+    .split(path.sep)
+    .filter(part => part && part !== '.');
+  for (const part of entryParts) {
+    ancestorMatchers.push({ directory: currentDir, matcher: getMatcher(currentDir) });
+    currentDir = path.join(currentDir, part);
+  }
+
+  const files = [];
+  const excludedDirectories = new Set([
+    '.git',
+    '.meteor',
+    'imports',
+    'node_modules',
+    'server',
+    'tests',
+  ]);
+
+  const isIgnored = (absolutePath, isDirectory, matchers) => {
+    return matchers.some(({ directory, matcher }) => {
+      if (!matcher) return false;
+      let relativePath = path.relative(directory, absolutePath).replace(/\\/g, '/');
+      if (!relativePath || relativePath.startsWith('../')) return false;
+      if (isDirectory) relativePath += '/';
+      return matcher.ignores(relativePath);
+    });
+  };
+
+  const scan = (directory, inheritedMatchers) => {
+    const matchers = [
+      ...inheritedMatchers,
+      { directory, matcher: getMatcher(directory) },
+    ];
+
+    for (const dirent of fs.readdirSync(directory, { withFileTypes: true })) {
+      const absolutePath = path.join(directory, dirent.name);
+
+      if (dirent.isDirectory()) {
+        const isExcludedTopLevelDirectory =
+          directory === appDir &&
+          ['packages', 'private', 'programs', 'public'].includes(dirent.name);
+        if (
+          dirent.name.startsWith('.') ||
+          excludedDirectories.has(dirent.name) ||
+          isExcludedTopLevelDirectory ||
+          isIgnored(absolutePath, true, matchers)
+        ) {
+          continue;
+        }
+        scan(absolutePath, matchers);
+        continue;
+      }
+
+      if (
+        !dirent.isFile() ||
+        dirent.name.startsWith('.') ||
+        path.extname(dirent.name).toLowerCase() !== '.html' ||
+        isIgnored(absolutePath, false, matchers)
+      ) {
+        continue;
+      }
+
+      const relativeToEntry = path.relative(absoluteEntryDir, absolutePath);
+      if (!relativeToEntry.includes(path.sep)) {
+        continue;
+      }
+
+      files.push(path.relative(appDir, absolutePath).replace(/\\/g, '/'));
+    }
+  };
+
+  scan(absoluteEntryDir, ancestorMatchers);
+  return files.sort();
+}
+
+function getMeteorHtmlImports(config) {
+  // Blaze templates compile to JavaScript modules that must be imported to
+  // preserve eager loading below a custom main-module directory. Files
+  // compiled by static-html are non-JavaScript resources and remain eager
+  // without generated imports. Importing them would reference modules they
+  // do not produce.
+  if (!config?.isClient || config?.isTest || !isMeteorBlazeProject()) {
+    return '';
+  }
+
+  const htmlFiles = findNestedMeteorHtmlFiles(config.entryFile);
+  if (htmlFiles.length === 0) return '';
+
+  return `/* Eager Meteor HTML files below the client entry directory */\n${htmlFiles
+    .map(file => `import ${JSON.stringify('../../' + file)};`)
+    .join('\n')}`;
+}
+
+/**
  * Gets the import content based on configuration
  * @returns {string} The import content
  */
 function getImportContent(config, side, role) {
   if (!config?.entryFile && !config?.isTest) {
     return '';
+  }
+
+  if (role === FILE_ROLE.publicPath) {
+    const isDevServer = isMeteorAppRun() && config.isDevelopment && !config.isNative && !config.arch;
+    return `/* Apply the Meteor prefix only to the adapter's default public path.
+   Development chunks and hot updates go through Meteor's Rspack proxy. */
+var rootUrlPathPrefix =
+  (typeof __meteor_runtime_config__ !== 'undefined' &&
+    __meteor_runtime_config__.ROOT_URL_PATH_PREFIX) ||
+  '';
+if (rootUrlPathPrefix &&
+    typeof __meteor_rspack_default_public_path__ !== 'undefined' &&
+    __webpack_public_path__ === __meteor_rspack_default_public_path__) {
+  __webpack_public_path__ = rootUrlPathPrefix${isDevServer ? " + '/__rspack__'" : ''} + __webpack_public_path__;
+}`;
   }
 
   if (role === FILE_ROLE.entry) {
@@ -707,10 +930,24 @@ import '../../${config.entryFile}';`
     }
 
     if (config?.entryFile) {
+      if (config?.isClient) {
+        const publicPathFile = getBuildFilePath({
+          isClient: true,
+          role: FILE_ROLE.publicPath,
+          onlyFilename: true,
+        });
+        return `/* Link to 🌐 Rspack Client Public Path (must be imported first) */
+import './${publicPathFile}';
+
+/* Link to 🔌 Meteor ${capitalizeFirstLetter(side)} Entry */
+import '../../${config?.entryFile}';`;
+      }
       return `/* Link to 🔌 Meteor ${capitalizeFirstLetter(side)} Entry */
 import '../../${config?.entryFile}';`;
     }
   }
+
+  const meteorHtmlImports = getMeteorHtmlImports(config);
 
   if (config?.outputFile &&
     (role === FILE_ROLE.build || config?.isProduction ||
@@ -765,7 +1002,7 @@ try {
 /* rspack-server-build-id:initial */`;
     }
 
-    const linkBanner = `/* Link to ⚡ Rspack ${capitalizeFirstLetter(side)} App */`;
+    const linkBanner = `${meteorHtmlImports}${meteorHtmlImports ? '\n\n' : ''}/* Link to ⚡ Rspack ${capitalizeFirstLetter(side)} App */`;
     const clientRuntimeBuildId =
       role === FILE_ROLE.run &&
       config?.isClient &&
@@ -802,7 +1039,7 @@ import './${config?.outputFile || ''}';${clientRuntimeBuildId}`;
   }
 
   if (role === FILE_ROLE.run && config?.isClient && !config?.isTest) {
-    return '/* No link to ⚡ Rspack Client App as served by HMR server */';
+    return `${meteorHtmlImports}${meteorHtmlImports ? '\n\n' : ''}/* No link to ⚡ Rspack Client App as served by HMR server */`;
   }
 
   if (role === FILE_ROLE.output && config?.isClient && !config?.isTest) {

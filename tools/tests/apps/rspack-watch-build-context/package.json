@@ -7,7 +7,7 @@
     "@rspack/cli": "^1.7.1",
     "@rspack/core": "^1.7.1",
     "@swc/helpers": "^0.5.17",
-    "meteor-node-stubs": "^1.2.12"
+    "meteor-node-stubs": "^1.2.33"
   },
   "meteor": {
     "autoInstallDeps": false,

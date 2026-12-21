@@ -9,4 +9,5 @@ const workspacePackageDirs = [
 
 module.exports = defineConfig(Meteor => ({
   ...Meteor.compileWithRspack(workspacePackageDirs),
+  ...(Meteor.isServer && Meteor.compileWithMeteor(['pino'])),
 }));

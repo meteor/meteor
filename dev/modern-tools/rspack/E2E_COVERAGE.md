@@ -34,6 +34,7 @@ is available; those runs do not execute `afterRunBuiltApp` assertions.
 
 | What is covered | Test |
 |-----------------|------|
+| The checkout archive and the corresponding published `meteor-node-stubs` tarball match the source lockfile and supply the URL polyfill and its bundled `qs` in both modern and legacy Meteor browser programs (#15096) | `regressions/meteor-node-stubs.test.js` |
 | Packed `@meteorjs/rspack` consumer uses the React skeleton dependency graph, applies both `npm audit fix` and `npm audit fix --force`, retains compatible Rspack versions and valid peers, excludes the old elliptic polyfill chain, reports zero critical vulnerabilities, and builds and executes a bundle through the Rspack CLI (#14310) | `rspack-audit.test.js` |
 | Fresh `meteor create --package` output completes both client and server Tinytests with the default browser driver and no browser errors, without adding a separate jQuery dependency (#14735) | `regressions/test-in-browser.test.js` |
 
@@ -79,6 +80,11 @@ Core React 19 integration with custom Meteor local directory.
 | Unplugin transform + buildDependencies tracking in production | Prod |
 | Custom rspack config (`rspack.config.cjs`) | All |
 | HMR works in dev, disabled in prod | Run, Prod |
+| `ROOT_URL=/live/` prefixes scripts, styles, images, and dynamic chunks | Run, Prod |
+| A standalone `NODE_ENV=development meteor build` served under `/live/` loads its lazy JavaScript chunk from `/live/build-chunks/` (#14744) | Build |
+| Prefixed Rspack WebSocket connects and client edits preserve browser state through HMR | Run |
+| Chunk, asset, and queried hot-update compatibility redirects preserve the prefix | Run |
+| Dynamic import chunk loads through the runtime public path | Run, Prod |
 | Rspack devserver port is released after `SIGTERM` (`regressions/port-cleanup.test.js`) | Run |
 | Rapid server edits during slow startup and shutdown preserve the dev server, apply the final edit, allow a later client refresh, and can replace an app that stops answering IPC (`regressions/rapid-server-restarts.test.js`, #14755) | Run |
 | `--port` with a host prefix derives a valid rspack devserver port (`regressions/host-prefixed-port.test.js`) | Run |
@@ -94,16 +100,23 @@ Full-featured React Router app with custom packages, Less, and advanced rspack c
 | `METEOR_PACKAGE_DIRS` custom packages dir | All (env prefix) |
 | `babel-plugin-react-compiler` configuration loads on first compilation | Init, Prod |
 | 404 page routing (renders "Page Not Found") | Run, Prod |
-| Less stylesheet support (`white-space: break-spaces`) | Run, Prod |
+| Less stylesheet support through Rspack without the Meteor `less` package (`white-space: break-spaces`) | Run, Prod |
+| Imported nested Less is Rspack-owned and absent from Meteor's merged stylesheet | Run, Prod |
 | `meteor.modules` config styles (`align-content: center`) | Run, Prod |
 | Custom HTML meta tags (`theme-color`) | Run, Prod |
 | Default + custom package loading | Run |
 | `resolve.extensions` loading (`.jsx`) | Run |
 | `rspack.config.override.js` custom plugin loading | Run, Test, Build |
 | User-level `devServer.onListening` composed with meteor-rspack default | Run |
+| Warnings identify the excluded file, importer and target bundle for both app directory rules | Init |
+| Extensionless imports keep shared `client.js` and `server.js` files beside same-named directories in both bundles without warnings | Init, Prod, Build |
+| Shared imports include nested `server/` code only in the server bundle and `client/` code only in the client bundle | Prod, Build |
+| Final modern and legacy browser programs, including lazy JavaScript, and the server program retain only the matching `Meteor.isClient` or `Meteor.isServer` block marker | Build |
 | React + TSX environment detection | Run, Prod, Test, Build |
+| Full-app tests after development exclude stale run-mode HTML and report zero client/server failures | Test once |
 | Full-app test mode (`--full-app`) | Test |
 | Static assets in bundle (png, md) | Build |
+| Native bcrypt executes after installation in the generated deployment bundle | Build |
 | HMR works in dev, disabled in prod | Run, Prod |
 
 Full-app test-once execution also checks that earlier dev/prod builds do not introduce uncaught client errors through stale generated HTML.
@@ -140,10 +153,13 @@ Blaze templating engine integration.
 |----------------|-------|
 | Blaze environment detection (`isBlazeEnabled`) | Run, Prod, Test, Build |
 | HMR disabled (incompatible with Blaze) | Run, Prod |
+| Unimported Blaze templates at one and two nested levels compile and render, including a filename with an apostrophe | Run, Prod |
+| Unimported CSS at one and two nested levels is emitted and applied | Run, Prod |
+| `.meteorignore` excludes nested HTML and CSS from eager Meteor processing | Run, Prod |
 
 ### blaze-router
 
-Focused Blaze and Galvanized Iron Router fixture that exercises the standard E2E lifecycle and reproduces the `meteor test --full-app` regression in [issue #14561](https://github.com/meteor/meteor/issues/14561). It keeps templates and styles in top-level client files; nested eager HTML/CSS coverage remains scoped to [PR #14637](https://github.com/meteor/meteor/pull/14637). FlowRouter Extra remains covered by the existing `full-blaze` fixture because the two routers are alternatives and should not share one runtime app.
+Focused Blaze and Galvanized Iron Router fixture that exercises the standard E2E lifecycle and reproduces the `meteor test --full-app` regression in [issue #14561](https://github.com/meteor/meteor/issues/14561). It keeps templates and styles in top-level client files; the basic Blaze fixture covers nested eager HTML and CSS. FlowRouter Extra remains covered by the existing `full-blaze` fixture because the two routers are alternatives and should not share one runtime app.
 
 | What is covered | Phase |
 |----------------|-------|
@@ -161,7 +177,10 @@ Focused Blaze and Galvanized Iron Router fixture that exercises the standard E2E
 | Client-side app test executes instead of reporting a false zero-test success | Test once |
 | Rspack client boot marker is packaged in the deployable browser program | Build |
 | Concurrent development and full-app test commands preserve the development `.cjs` bundle | Run, Test |
-| Normal and full-app tests use isolated `_build/test` and `_build/app-test` module directories in both startup orders | Test |
+| A concurrent regular test run preserves the rebuilt development scaffold and its lazy-package HTTP route | Run, Test once |
+| Transient test drivers leave the app's `.meteor/versions` unchanged while the development server stays responsive | Run, Test, Test once |
+| A shared source edit reruns watch-mode tests and updates the concurrent app response without rewriting `.meteor/versions` | Run, Test |
+| Normal and full-app tests use isolated `_build/test` and `_build/app-test` module directories and persistent caches in both startup orders. The full-app Blaze client renders after switching modes with warm caches. | Test |
 | Full-app tests build and execute the app client with no `testModule` or a server-only `testModule` | Test |
 
 ### full-blaze
@@ -172,8 +191,12 @@ Full Blaze app with an `imports/` structure and regular `meteor test` coverage. 
 |----------------|-------|
 | Blaze environment detection | Run, Prod, Test, Build |
 | `imports/api/` test path structure | Test |
+| Unimported nested Less is emitted by the existing Meteor `less` compiler | Run, Prod |
+| `.meteorignore` excludes nested Less from runtime output and Meteor's merged stylesheet | Run, Prod |
 | Regular test mode (`meteor test`, without `--full-app`) | Test, Test once |
 | FlowRouter Extra route renders the Blaze home template | Run, Prod |
+| FlowRouter dynamic imports defer compiled HTML download and registration until navigation, with templates ready before the controller executes (#14803); includes a default-bundler control and Rspack eager/lazy watch transitions | Run, Prod |
+| Route-lazy Blaze templates load and render in a built Rspack app | Build (boot) |
 | HMR disabled (incompatible with Blaze) | Run, Prod |
 
 ### typescript
@@ -189,6 +212,8 @@ TypeScript with SCSS, type checking, `.ts` rspack config, and `.ts` SWC config.
 | Custom asset/chunk context dirs (`assets`, `chunks`) | All |
 | Explicit `meteor types` command generates native package declarations before app startup | Init |
 | SCSS styles support (`white-space: break-spaces`) | Run, Prod |
+| Imported nested SCSS is Rspack-owned while unimported nested SCSS remains Meteor-owned | Run, Prod |
+| `.meteorignore` excludes nested SCSS from both runtime output and Meteor's merged stylesheet | Run, Prod |
 | TypeScript + TSX environment detection | Run, Prod, Test, Build |
 | Portable build (Meteor.isDevelopment/isProduction not defined) | Run, Prod, Build |
 | `Meteor.extendSwcConfig` with path aliases (`@ui/*`, `@api/*`) | All |
@@ -227,15 +252,19 @@ CoffeeScript language support.
 
 ### vue
 
-Vue.js framework with Tailwind CSS, CSS auto-delegation, and `meteor.modules` config.
+Vue.js framework with Tailwind CSS, exact CSS delegation, and `meteor.modules` config.
 
 | What is covered | Phase |
 |----------------|-------|
 | Vue single-file components | All |
 | Tailwind CSS styles (`.p-8` padding) | Run, Prod |
-| CSS auto-delegation (`client/main.css` processed by Rspack, not Meteor) | All |
-| `meteor.modules` config preserves `client/meteor.css` for Meteor processing | All |
-| Rspack CSS + Meteor CSS coexistence in same entry folder | All |
+| Deep custom client entrypoint (`client/browser/entry/main.js`) | All |
+| Nested `static-html` is loaded below the custom entrypoint | Run, Prod |
+| Exact CSS delegation keeps imported nested CSS in Rspack and unimported nested CSS in Meteor | Run, Prod |
+| Generated `merged-stylesheets.css` confirms compiler ownership without duplicate output | Run, Prod |
+| `meteor.modules` preserves an explicit CSS file for Meteor processing | Run, Prod |
+| `.meteorignore` excludes nested HTML and CSS below the custom entrypoint | Run, Prod |
+| Imported CSS updates through HMR without reloading the page | Run |
 | HMR works in dev, disabled in prod | Run, Prod |
 
 ### solid
@@ -297,6 +326,8 @@ Meteor app inside a pnpm workspace monorepo, with shared code in `workspace:*` p
 | Transitive npm dependency resolution through pnpm store (`color` tree) — client | Run, Prod |
 | Transitive npm dependency resolution through pnpm store (`color` tree) — server | Run, Prod |
 | Transitive npm dependency resolution through pnpm store (`color` tree) — tests | Test |
+| Local Meteor package imports an app npm dependency on the client and a server Rspack external loads its isolated pnpm dependencies | Run, Build |
+| The deployed server resolves the transitive dependency inside the bundle | Build |
 | Built app boots; workspace packages + `color` tree imported in production bundle | Build |
 | HMR works in dev, disabled in prod | Run, Prod |
 
@@ -428,7 +459,7 @@ These dependencies are installed only in the temporary variant used by `regressi
 |---------|--------|
 | `s3mini` | ESM-only package (no CJS fallback) |
 | `@modelcontextprotocol/sdk/client/streamableHttp.js` | ESM subpath export (deep path into ESM package) |
-| `bcrypt` | Native Node.js bindings (compiled C++ addon) |
+| `bcrypt` | Runs with the default server externals in development and with opt-in native addon detection in the installed production bundle |
 | `puppeteer` | Large ESM-compatible package with complex dependency tree (`server/browser-tests/browser.app-test.js`) |
 
 ### monorepo (`apps/monorepo/app/`)
@@ -441,10 +472,11 @@ These dependencies are installed only in the temporary variant used by `regressi
 | `@react-email/components` | `imports/emails/TestEmail.jsx` | JSX-heavy ESM package with many subpath exports |
 | `workbox-webpack-plugin` + `webpack` | `rspack.config.cjs` | GenerateSW compatibility with Rspack; declares Workbox's Webpack peer explicitly for Yarn Classic installs |
 
-### pnpm-monorepo (`apps/pnpm-monorepo/packages/domain/`)
+### pnpm-monorepo (`apps/pnpm-monorepo/`)
 
 | Package | File | Reason |
 |---------|------|--------|
+| `pino` | `apps/app/packages/pnpm-imports/client.js`, `apps/app/server/main.js` | Reproduces Meteor loading `quick-format-unescaped` in the browser and `pino-std-serializers` in the deployed server |
 | `color` | `packages/domain/src/index.js` | npm dependency of a `workspace:*` package, pulling a multi-level transitive tree (`color-convert`, `color-name`, `color-string`, `simple-swizzle`, `is-arrayish`) — pnpm does not hoist these to the app, so it validates transitive resolution through the pnpm store |
 
 ### pnpm skeleton (`tools/static-assets/skel-pnpm/packages/domain/`)
@@ -484,6 +516,10 @@ Where each feature is tested across apps and skeletons.
 | Feature | Apps | Skeletons |
 |---------|------|-----------|
 | HMR (dev) | react, react-router, babel, coffeescript, vue, solid, svelte, monorepo, pnpm-monorepo, typescript | typescript |
+| `ROOT_URL` path-prefix routing | react | |
+| HMR below a `ROOT_URL` prefix without a full-page reload | react | |
+| Dynamic chunk public path | react | |
+| Compatibility redirects with query strings | react | |
 | HMR disabled (prod) | all apps with HMR | |
 | HMR incompatible | blaze, full-blaze | |
 | Custom rspack config | react (.cjs), react-router, babel (.mjs), monorepo (.cjs), typescript (.ts) | |
@@ -495,8 +531,8 @@ Where each feature is tested across apps and skeletons.
 | Custom env vars | react (METEOR_LOCAL_DIR), react-router (METEOR_PACKAGE_DIRS), server-only regression (absolute external METEOR_LOCAL_DIR) | |
 | Path-prefixed `ROOT_URL` (`ROOT_URL_PATH_PREFIX`) | | blaze |
 | Static asset bundling | react-router, monorepo (png, md, icon, manifest) | |
-| Less styles | react-router | |
-| SCSS styles | typescript | |
+| Less styles and exact nested ownership | react-router (Rspack), full-blaze (Meteor) | |
+| SCSS styles and exact nested ownership | typescript | |
 | Tailwind CSS | vue (PostCSS) | tailwind |
 | PWA (manifest, service worker, offline app shell) | | pwa |
 | Image asset loading | react | |
@@ -534,7 +570,11 @@ Where each feature is tested across apps and skeletons.
 | Source-map paths, contents, exact breakpoint/step/exception locations, lazy code, and rebuilds | source-maps | |
 | Modern, legacy, and Cordova web source maps in built output | source-maps | |
 | `Meteor.extendSwcConfig` (path aliases) | typescript | |
-| CSS auto-delegation (entry folder filtering) | vue | |
+| Exact stylesheet delegation | react-router (Less), typescript (SCSS), vue (CSS) | |
+| Deep custom client entrypoint | vue | |
+| Nested eager static HTML | vue | |
+| Nested eager Blaze templates | blaze | |
+| Nested eager stylesheets | blaze (CSS), full-blaze (Less), typescript (SCSS), vue (CSS) | |
 | `meteor.modules` config (preserve files for Meteor) | react-router, vue | |
 | `meteor reset` cleanup | apps using the shared lifecycle tests | all skeletons |
 | Skeleton creation | | all 16 tested skeletons |
@@ -543,6 +583,7 @@ Where each feature is tested across apps and skeletons.
 | ESM-only packages | react-router, monorepo, babel | |
 | ESM subpath exports | react-router, babel | |
 | Native bindings (C++ addon) | react-router | |
+| Native detection false-positive override (`compileWithRspack`) | react-router | |
 | `node:` protocol imports | monorepo, typescript | |
 | Untranspiled npm deps (`compileWithRspack`) | monorepo | |
 | Worker resolution (`compileWithMeteor`) | monorepo | |
@@ -561,3 +602,5 @@ Where each feature is tested across apps and skeletons.
 | Boot built bundle (`node main.js`) to test assets | assets | |
 | Rspack static-file failures and bounded manifest state | assets | |
 | Production cleanup preserves source assets, symlinks and other output contexts under `build` ancestors (#14871) | assets | |
+
+The React Router fixture includes a JavaScript-only package with a `binding.gyp` native detection marker. It forces that package through `Meteor.compileWithRspack`, executes it in development and production, and verifies that its source marker is present in the generated server bundle. This proves that the helper changes bundling behavior rather than only changing detector output.

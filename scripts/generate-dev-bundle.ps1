@@ -51,7 +51,6 @@ New-Item -ItemType Directory -Force -Path $dirLib | Out-Null
 New-Item -ItemType Directory -Force -Path $dirServerLib | Out-Null
 
 $webclient = New-Object System.Net.WebClient
-$shell = New-Object -com shell.application
 
 Function Invoke-Install7ZipApplication {
   Write-Host "Downloading 7-zip..." -ForegroundColor Magenta
@@ -236,36 +235,36 @@ Function Add-Mongo {
     windows_x64 = "mongodb-win32-x86_64-windows-${MONGO_VERSION_64BIT}"
   }
 
-  $previousCwd = $PWD
-
-  cd "$DIR"
-  mkdir "$DIR\mongodb"
-  mkdir "$DIR\mongodb\bin"
+  $mongoBin = Join-Path $DIR 'mongodb\bin'
+  New-Item -ItemType Directory -Force -Path $mongoBin | Out-Null
   $mongo_name = $mongo_filenames.Item($PLATFORM)
   $mongo_zip_name = $mongo_zip_filenames.Item($PLATFORM)
   $mongo_link = "https://fastdl.mongodb.org/windows/${mongo_name}.zip"
-  $mongo_zip = "$DIR\mongodb\mongo.zip"
+  $mongo_zip = Join-Path $DIR 'mongodb\mongo.zip'
 
   Write-Host "Downloading Mongo from ${mongo_link}..." -ForegroundColor Magenta
   $webclient.DownloadFile($mongo_link, $mongo_zip)
 
-  Write-Host "Extracting Mongo ${mongo_zip}..." -ForegroundColor Magenta
-  $zip = $shell.NameSpace($mongo_zip)
-  foreach($item in $zip.items()) {
-    $shell.Namespace("$DIR\mongodb").copyhere($item, 0x14) # 0x10 - overwrite, 0x4 - no dialog
+  Write-Host "Extracting mongod.exe and mongos.exe from ${mongo_zip}..." -ForegroundColor Magenta
+  $extractArgs = @(
+    'e'
+    $mongo_zip
+    "-o$mongoBin"
+    '-y'
+    "${mongo_zip_name}/bin/mongod.exe"
+    "${mongo_zip_name}/bin/mongos.exe"
+  )
+  $exitCode = Invoke-NativeCommandLoud $system7zip $extractArgs
+  if ($exitCode -ne 0) {
+    throw "7-Zip failed to extract MongoDB binaries (exit code $exitCode)."
+  }
+  foreach ($binary in @('mongod.exe', 'mongos.exe')) {
+    if (!(Test-Path -LiteralPath (Join-Path $mongoBin $binary) -PathType Leaf)) {
+      throw "MongoDB archive did not contain the expected binary: $binary"
+    }
   }
 
-  Write-Host "Putting MongoDB mongod.exe in mongodb\bin" -ForegroundColor Magenta
-  cp "$DIR\mongodb\$mongo_zip_name\bin\mongod.exe" $DIR\mongodb\bin
-  Write-Host "Putting MongoDB mongos.exe in mongodb\bin" -ForegroundColor Magenta
-  cp "$DIR\mongodb\$mongo_zip_name\bin\mongos.exe" $DIR\mongodb\bin
-
-  Write-Host "Removing the old Mongo zip..." -ForegroundColor Magenta
-  rm -Recurse -Force $mongo_zip
-  Write-Host "Removing the old Mongo directory..." -ForegroundColor Magenta
-  rm -Recurse -Force "$DIR\mongodb\$mongo_zip_name"
-
-  cd "$previousCwd"
+  Remove-Item -LiteralPath $mongo_zip -Force
 }
 
 # Runs a native command printing its full output (stdout + stderr) to the
