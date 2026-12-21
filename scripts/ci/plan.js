@@ -8,7 +8,7 @@ const { loadPackageGraph, HARNESS_PACKAGES } = require('./package-graph');
 /** @typedef {import('./package-graph').PackageGraph} PackageGraph */
 /** @typedef {'test-packages'|'test-ddp-transport'|'test-tools'|'windows-selftest'|'e2e-tests'|'e2e-accounts'|'unit-tests'|'docs'} SuiteName */
 /** @typedef {{ files: string[], baseRef: string, headRef: string, labels: string[] }} Change */
-/** @typedef {{ run: boolean, reasons: string[], packages?: string[]|'all', reactivityOrders?: string[] }} SuiteDecision */
+/** @typedef {{ run: boolean, reasons: string[], packages?: string[]|'all', reactivityOrders?: string[], files?: string[]|'all', totalFiles?: number }} SuiteDecision */
 /** @typedef {{ full: string|null, suites: Record<SuiteName, SuiteDecision>, unclassified: string[], weakDependents: string[] }} Plan */
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
@@ -229,23 +229,87 @@ const TEST_TOOLS_FILES = [
 ];
 const TOOLS_FILES = ['tools/**', '!tools/e2e-tests/**'];
 
+const SELF_TESTS_DIR = 'tools/tests/';
+const SELF_TEST_FIXTURE = /^tools\/tests\/(?:apps|packages)\/([^/]+)\//;
+const SELF_TEST_FILE = /^tools\/tests\/([^/]+)\.js$/;
+
+// Building a test warehouse transpiles every tools/**/*.js outside tools/tests, so only unbounded files see these.
+const NOT_LOADED_BY_CLI = [
+  'tools/unit-tests/**',
+  'tools/native-tests/**',
+  'tools/modern-tests/**',
+  'tools/**/*.test.js',
+  'tools/**/*.test.ts',
+];
+
+function unionFiles(selections) {
+  if (selections.includes('all')) return 'all';
+  return [...new Set(selections.flat())].sort();
+}
+
+function toolsFileSelection(file, graph) {
+  if (graph.selfTestFiles.length === 0) return 'all';
+  if (file.startsWith(SELF_TESTS_DIR)) {
+    const own = SELF_TEST_FILE.exec(file);
+    if (own && graph.selfTestFiles.some((test) => test.file === own[1])) return [own[1]];
+    const fixture = SELF_TEST_FIXTURE.exec(file);
+    if (!fixture) return 'all';
+    return graph.selfTestFiles.filter((test) => test.unbounded || test.fixtures.includes(fixture[1])).map((test) => test.file);
+  }
+  if (matchesFilter(NOT_LOADED_BY_CLI, file)) return graph.selfTestFiles.filter((test) => test.unbounded).map((test) => test.file);
+  return 'all';
+}
+
+const isSelected = (files) => files === 'all' || files.length > 0;
+
+// Each rule returns the self-test files it selects and why; no files, no reasons.
+const TEST_TOOLS_RULES = [
+  (change, { graph }) => {
+    const hits = change.files
+      .filter((file) => matchesFilter(TOOLS_FILES, file))
+      .map((file) => ({ file, files: toolsFileSelection(file, graph) }))
+      .filter((hit) => isSelected(hit.files));
+    const reasons = hits.length > 0 ? [describeFiles(hits.map((hit) => hit.file))] : [];
+    return { files: unionFiles(hits.map((hit) => hit.files)), reasons };
+  },
+  (change, { graph, changedPackages }) => {
+    const kinds = cliPackageKinds(graph);
+    const parts = changedPackages.map((name) => {
+      const info = graph.packages.get(name);
+      const kind = kinds.get(name);
+      if (CORE_TOOLING_PACKAGES.has(name) || (graph.selfTestFiles.length === 0 && kind)) {
+        return { files: 'all', reasons: [`${info.dir} ${kind || 'is core CLI tooling'}`] };
+      }
+      const files = graph.selfTestFiles
+        .filter((test) => test.packages.has(name) || (test.unbounded && kind))
+        .map((test) => test.file);
+      if (files.length === 0) return { files, reasons: [] };
+      return { files, reasons: [kind ? `${info.dir} ${kind}` : `${info.dir} is used by ${files.length} self-test files`] };
+    });
+    return { files: unionFiles(parts.map((part) => part.files)), reasons: parts.flatMap((part) => part.reasons) };
+  },
+  (change) => {
+    const own = change.files.filter((file) => matchesFilter(TEST_TOOLS_FILES, file));
+    return own.length > 0 ? { files: 'all', reasons: [describeFiles(own)] } : { files: [], reasons: [] };
+  },
+];
+
 const TEST_TOOLS = {
   name: 'test-tools',
   ownFiles: TEST_TOOLS_FILES,
+  whenFull: { files: 'all' },
   claims: (file) => matchesFilter(TOOLS_FILES, file),
-  select(change, { graph, changedPackages }) {
-    const reasons = [];
-    const tools = change.files.filter((file) => matchesFilter(TOOLS_FILES, file));
-    if (tools.length > 0) reasons.push(describeFiles(tools));
-
-    const kinds = cliPackageKinds(graph);
-    for (const name of changedPackages) {
-      if (kinds.has(name)) reasons.push(`${graph.packages.get(name).dir} ${kinds.get(name)}`);
-    }
-
-    const own = change.files.filter((file) => matchesFilter(TEST_TOOLS_FILES, file));
-    if (own.length > 0) reasons.push(describeFiles(own));
-    return decide(reasons);
+  select(change, context) {
+    const hits = TEST_TOOLS_RULES.map((rule) => rule(change, context));
+    const total = context.graph.selfTestFiles.length;
+    const union = unionFiles(hits.map((hit) => hit.files));
+    const files = union !== 'all' && total > 0 && union.length === total ? 'all' : union;
+    return {
+      run: isSelected(files),
+      reasons: hits.flatMap((hit) => hit.reasons),
+      files,
+      totalFiles: total,
+    };
   },
 };
 
@@ -403,6 +467,10 @@ function renderSummary(plan) {
     lines.push('', '**Test packages.** all');
   } else if (packages && packages.length > 0) {
     lines.push('', `**Test packages (${packages.length}).** ${packages.map((name) => `\`${name}\``).join(', ')}`);
+  }
+  const tools = plan.suites['test-tools'];
+  if (tools.run && Array.isArray(tools.files)) {
+    lines.push('', `**Self-test files (${tools.files.length} of ${tools.totalFiles}).** ${tools.files.map((name) => `\`${name}\``).join(', ')}`);
   }
   if (reactivityOrders && reactivityOrders.length > 0) {
     lines.push('', `**Reactivity orders.** ${reactivityOrders.map((order) => `\`${order}\``).join(', ')}`);

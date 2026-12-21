@@ -33,11 +33,15 @@ function runningSuites(result) {
   return ALL_SUITES.filter((name) => result.suites[name].run);
 }
 
-function makeRepo(packages) {
+function makeRepo(packages, otherFiles = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-test-'));
   for (const [name, source] of Object.entries(packages)) {
     fs.mkdirSync(path.join(root, 'packages', name), { recursive: true });
     fs.writeFileSync(path.join(root, 'packages', name, 'package.js'), source);
+  }
+  for (const [file, source] of Object.entries(otherFiles)) {
+    fs.mkdirSync(path.join(root, path.dirname(file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), source);
   }
   return root;
 }
@@ -114,7 +118,7 @@ test('a package that nothing mongo-related depends on uses one reactivity order'
   const result = plan(['packages/browser-policy/browser-policy.js']);
   assert.deepEqual(result.suites['test-packages'].packages, ['browser-policy']);
   assert.deepEqual(result.suites['test-packages'].reactivityOrders, ['changeStreams,polling']);
-  assert.equal(result.suites['test-tools'].run, false);
+  assert.deepEqual(result.suites['test-tools'].files, ['run']);
 });
 
 test('the meteor package is an implicit dependency of every other package', () => {
@@ -344,4 +348,203 @@ test('the CLI exits with a usage error when arguments are missing', () => {
   const result = spawnSync(process.execPath, [path.join(__dirname, '..', 'plan.js'), '--base', 'devel'], { encoding: 'utf8' });
   assert.equal(result.status, 2);
   assert.match(result.stderr, /--head is required/);
+});
+
+test('a shell-server change selects the self-test files that use it, not all of them', () => {
+  const { run, files } = plan(['packages/shell-server/main.js']).suites['test-tools'];
+  assert.equal(run, true);
+  assert.ok(Array.isArray(files));
+  assert.ok(files.includes('shell-tests'));
+  assert.ok(!files.includes('ddp-heartbeat'));
+  assert.deepEqual(files, [...files].sort());
+});
+
+test('the CLI core and the constraint solver select every self-test file', () => {
+  for (const file of ['packages/constraint-solver/constraint-solver.js', 'tools/cli/commands.js', 'packages/meteor/server_environment.js']) {
+    assert.equal(plan([file]).suites['test-tools'].files, 'all', file);
+  }
+  assert.equal(plan(['scripts/ci/build-test-matrix.js']).suites['test-tools'].files, 'all');
+  assert.equal(plan(['packages/base64/base64.js'], { labels: ['ci: full'] }).suites['test-tools'].files, 'all');
+});
+
+test('a self-test file selects only itself', () => {
+  assert.deepEqual(plan(['tools/tests/shell-tests.js']).suites['test-tools'].files, ['shell-tests']);
+  assert.equal(plan(['tools/tests/old/cli-test.sh']).suites['test-tools'].files, 'all');
+});
+
+test('a self-test fixture selects the files that name it', () => {
+  const { files } = plan(['tools/tests/apps/shell/server/main.js']).suites['test-tools'];
+  const users = graph.selfTestFiles.filter((test) => test.unbounded || test.fixtures.includes('shell')).map((test) => test.file);
+  assert.ok(users.includes('shell-tests'));
+  assert.deepEqual(files, users);
+});
+
+test('accounts-password is not named by any self-test file', () => {
+  assert.deepEqual(plan(['packages/accounts-password/password_server.js']).suites['test-tools'].files, []);
+});
+
+test('every self-test file has a closure, and only some are unbounded', () => {
+  const unbounded = graph.selfTestFiles.filter((test) => test.unbounded);
+  assert.ok(unbounded.length > 0 && unbounded.length < graph.selfTestFiles.length / 2);
+  assert.ok(graph.selfTestFiles.every((test) => test.packages instanceof Set && test.packages.size > 0));
+  assert.ok(unbounded.every((test) => typeof test.unbounded === 'string'));
+  assert.ok(graph.selfTestFiles.find((test) => test.file === 'old').unbounded);
+});
+
+test('self-test files are bounded by the packages they name, fixtures use, and commands load', () => {
+  const lib = (name, uses = []) => packageJs(name, { uses });
+  const define = (body) => `selftest.define('t', async () => { ${body} });`;
+  const root = makeRepo({
+    'lib-a': lib('lib-a', ['lib-deep']),
+    'lib-deep': lib('lib-deep'),
+    'lib-b': lib('lib-b'),
+    'lib-app': lib('lib-app'),
+    'lib-local': lib('lib-local'),
+    'lib-skel': lib('lib-skel'),
+    'lib-warehouse': lib('lib-warehouse'),
+    'lib-unused': lib('lib-unused'),
+  }, {
+    'tools/tests/literal.js': define('s.run("add", "lib-a@1.0.0, lib-b");'),
+    'tools/tests/fixture.js': define('await s.createApp("app", "demo");'),
+    'tools/tests/apps/demo/.meteor/packages': 'lib-app # comment\n',
+    'tools/tests/apps/demo/packages/local/package.js': packageJs('lib-local', { uses: ['lib-local'] }),
+    'tools/tests/creates.js': define('s.run("create", "app");'),
+    'tools/static-assets/skel-x/.meteor/packages': 'lib-skel@1.0.0\n',
+    'tools/tests/warehouse.js': define('new Sandbox({ warehouse: { v1: {} } });'),
+    'tools/tests/dynamic.js': define('await s.createApp("app", "caching-" + name);'),
+    'tools/tests/helper.js': 'module.exports = {};',
+  });
+  const fixture = loadPackageGraph(root);
+  const byFile = Object.fromEntries(fixture.selfTestFiles.map((test) => [test.file, test]));
+
+  assert.deepEqual(fixture.selfTestFiles.map((test) => test.file), ['creates', 'dynamic', 'fixture', 'literal', 'warehouse']);
+  assert.deepEqual([...byFile.literal.packages].filter((name) => name.startsWith('lib')).sort(), ['lib-a', 'lib-b', 'lib-deep']);
+  assert.deepEqual(byFile.fixture.fixtures, ['demo']);
+  assert.ok(byFile.fixture.packages.has('lib-app'));
+  assert.ok(byFile.fixture.packages.has('lib-local'));
+  assert.ok(!byFile.fixture.packages.has('lib-a'));
+  assert.ok(byFile.creates.packages.has('lib-skel'));
+  assert.equal(byFile.warehouse.unbounded, 'builds a test warehouse');
+  assert.equal(byFile.dynamic.unbounded, 'picks a fixture at run time');
+  assert.equal(byFile.literal.unbounded, null);
+
+  const selected = (file) => plan([file], { graph: fixture }).suites['test-tools'];
+  assert.deepEqual(selected('packages/lib-deep/x.js').files, ['literal']);
+  assert.match(selected('packages/lib-deep/x.js').reasons.join('\n'), /packages\/lib-deep is used by 1 self-test files/);
+  assert.deepEqual(selected('packages/lib-local/x.js').files, ['fixture']);
+  assert.equal(selected('packages/lib-unused/x.js').run, false);
+  assert.deepEqual(selected('packages/lib-app/x.js').files, ['dynamic', 'fixture', 'warehouse']);
+  assert.deepEqual(selected('tools/unit-tests/x.js').files, ['dynamic', 'warehouse']);
+  assert.deepEqual(selected('tools/tests/apps/demo/x.js').files, ['dynamic', 'fixture', 'warehouse']);
+});
+
+test('the summary lists the selected self-test files', () => {
+  const total = graph.selfTestFiles.length;
+  assert.match(renderSummary(plan(['packages/shell-server/main.js'])), new RegExp(`\\*\\*Self-test files \\(\\d+ of ${total}\\)\\.\\*\\* .*\`shell-tests\``));
+  assert.doesNotMatch(renderSummary(plan(['tools/cli/commands.js'])), /Self-test files/);
+  assert.doesNotMatch(renderSummary(plan(['packages/accounts-password/a.js'])), /Self-test files/);
+});
+
+test('a package submodule that is not checked out fails the graph load', () => {
+  const gitmodules = '[submodule "packages/non-core/blaze"]\n\tpath = packages/non-core/blaze\n\turl = https://example.com/blaze.git\n'
+    + '[submodule "npm-packages/other"]\n\tpath = npm-packages/other\n\turl = https://example.com/other.git\n';
+  const root = makeRepo({ lib: packageJs('lib') }, { '.gitmodules': gitmodules });
+  fs.mkdirSync(path.join(root, 'packages', 'non-core', 'blaze'), { recursive: true });
+  assert.throws(() => loadPackageGraph(root), /git submodule update --init packages\/non-core\/blaze/);
+
+  fs.mkdirSync(path.join(root, 'packages', 'non-core', 'blaze', 'blaze-html'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'packages', 'non-core', 'blaze', 'blaze-html', 'package.js'), packageJs('blaze-html'));
+  assert.ok(loadPackageGraph(root).packages.has('blaze-html'));
+});
+
+test('files the CLI never loads select only the unbounded self-test files', () => {
+  const unbounded = graph.selfTestFiles.filter((test) => test.unbounded).map((test) => test.file).sort();
+  for (const file of ['tools/unit-tests/rspack.test.js', 'tools/native-tests/a.sh', 'tools/modern-tests/a.js', 'tools/cli/git-clone.test.js', 'tools/fs/a.test.ts']) {
+    assert.deepEqual(plan([file]).suites['test-tools'].files, unbounded, file);
+  }
+  const unit = plan(['tools/unit-tests/rspack.test.js']).suites['unit-tests'];
+  assert.equal(unit.run, true);
+});
+
+test('a skeleton change still selects every self-test file', () => {
+  assert.equal(plan(['tools/static-assets/skel-blaze/package.json']).suites['test-tools'].files, 'all');
+});
+
+test('a rule that selects no file gives no reason', () => {
+  const decision = plan(['packages/accounts-password/a.js']).suites['test-tools'];
+  assert.equal(decision.run, false);
+  assert.deepEqual(decision.reasons, []);
+  assert.match(renderSummary(plan(['packages/accounts-password/a.js'])), /\| test-tools \| skip \| no relevant changes \|/);
+});
+
+test('a self-test file selects the packages it names, with paths and flags split out', () => {
+  const run = (changed) => plan([changed]).suites['test-tools'].files;
+  assert.ok(run('packages/accounts-base/package.js').includes('package-tests'));
+  assert.ok(run('packages/browser-policy-content/x.js').includes('run'));
+  const files = run('packages/test-server-tests-in-console-once/server.js');
+  assert.ok(files.includes('constraint-solver') && files.includes('command-line'));
+});
+
+test('a self-test fixture also selects the files that pick fixtures or build warehouses', () => {
+  assert.ok(plan(['tools/tests/apps/caching-less/x.js']).suites['test-tools'].files.includes('compiler-plugins'));
+  assert.ok(plan(['tools/tests/apps/test-eagerly-load/imports/foo.test.js']).suites['test-tools'].files.includes('test-modes'));
+});
+
+test('files the CLI never loads select exactly the unbounded self-test files', () => {
+  const unbounded = graph.selfTestFiles.filter((test) => test.unbounded).map((test) => test.file).sort();
+  const { files } = plan(['tools/unit-tests/jest.config.js']).suites['test-tools'];
+  assert.deepEqual(files, unbounded);
+  assert.ok(files.includes('create') && files.includes('update-tests'));
+});
+
+test('a shell-server change keeps shell-tests and still skips ddp-heartbeat', () => {
+  const { files } = plan(['packages/shell-server/main.js']).suites['test-tools'];
+  assert.ok(files.includes('shell-tests'));
+  assert.ok(!files.includes('ddp-heartbeat'));
+});
+
+test('a package no self-test file or CLI path reaches selects nothing', () => {
+  assert.deepEqual(plan(['packages/accounts-password/password_server.js']).suites['test-tools'].files, []);
+});
+
+test('self-test parsing finds packages in flags and escapes, and spots warehouses and templates', () => {
+  const lib = (name) => packageJs(name);
+  const define = (body) => `selftest.define('t', async () => { ${body} });`;
+  const root = makeRepo({
+    'lib-flag': lib('lib-flag'),
+    'lib-dots': lib('lib-dots'),
+    'lib-line': lib('lib-line'),
+    'lib-other': lib('lib-other'),
+  }, {
+    'tools/tests/flag.js': define('s.run("test-packages", "--driver-package=lib-flag");'),
+    'tools/tests/dots.js': define('s.run("add", "lib-dots...");'),
+    'tools/tests/lines.js': define('s.read("lib-line\\nlib-other\\tdone");'),
+    'tools/tests/sandboxed.js': define('const sb = new selftest.Sandbox({ warehouse: { v1: {} } });'),
+    'tools/tests/options.js': define('const sb = new Sandbox(opts); const warehouse = 1;'),
+    'tools/tests/template.js': define('await s.createApp("app", `caching-${name}`);'),
+    'tools/tests/literal-template.js': define('await s.createApp("app", `caching-less`);'),
+  });
+  const fixture = loadPackageGraph(root);
+  const byFile = Object.fromEntries(fixture.selfTestFiles.map((test) => [test.file, test]));
+  assert.ok(byFile.flag.packages.has('lib-flag'));
+  assert.ok(byFile.dots.packages.has('lib-dots'));
+  assert.ok(byFile.lines.packages.has('lib-line') && byFile.lines.packages.has('lib-other'));
+  assert.equal(byFile.sandboxed.unbounded, 'builds a test warehouse');
+  assert.equal(byFile.options.unbounded, 'builds a test warehouse');
+  assert.equal(byFile.template.unbounded, 'picks a fixture at run time');
+  assert.equal(byFile['literal-template'].unbounded, null);
+});
+
+test('a graph with no self-test files plans every tools change as all', () => {
+  const root = makeRepo({
+    plug: `Package.describe({ name: 'plug' }); Package.registerBuildPlugin({ name: 'p' });`,
+    plain: packageJs('plain'),
+  });
+  const bare = loadPackageGraph(root);
+  assert.equal(bare.selfTestFiles.length, 0);
+  const selected = (file) => plan([file], { graph: bare }).suites['test-tools'];
+  assert.equal(selected('tools/cli/x.js').files, 'all');
+  assert.equal(selected('tools/unit-tests/x.js').files, 'all');
+  assert.equal(selected('packages/plug/x.js').files, 'all');
+  assert.equal(selected('packages/plain/x.js').run, false);
 });
