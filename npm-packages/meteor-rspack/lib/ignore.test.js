@@ -98,6 +98,21 @@ describe('requested directories', () => {
     expect(requestDirectory(root, context, path.join(server, 'keys.js'))).toBe(server);
   });
 
+  test('use the resolved file when an extensionless request also names a directory', () => {
+    const resolve = jest.fn(() => server + '.ts');
+    expect(requestDirectory(root, context, './api/server', resolve)).toBe(path.dirname(server));
+    expect(resolve).toHaveBeenCalledWith(context, './api/server');
+    expect(requestDirectory(root, context, '/imports/api/server', resolve)).toBe(path.dirname(server));
+    expect(requestDirectory(root, context, './api/server/', resolve)).toBe(server);
+    expect(resolve).toHaveBeenCalledTimes(2);
+  });
+
+  test('keep directory requests when Rspack picks the index or cannot resolve a file', () => {
+    const resolveIndex = () => path.join(server, 'index.js');
+    expect(requestDirectory(root, context, './api/server', resolveIndex)).toBe(server);
+    expect(requestDirectory(root, context, './api/server', () => false)).toBe(server);
+  });
+
   test('leave bare and aliased requests to the resolved path', () => {
     expect(requestDirectory(root, context, 'pkg/server/index')).toBe(null);
     expect(requestDirectory(root, context, '@alias/server/keys')).toBe(null);

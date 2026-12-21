@@ -37,6 +37,15 @@ class AppDirectoryPlugin {
       isExcludedAppDirectory(projectDir, path.dirname(file), target);
     const relative = file =>
       path.relative(projectDir, file).split(path.sep).join('/');
+    const resolveFile = (context, request) => {
+      const resolver = compiler.resolverFactory.get('normal', { symlinks: false });
+      try {
+        return resolver.resolveSync({}, context, request);
+      } catch {
+        // Leave unresolved requests to Rspack's normal diagnostics.
+        return false;
+      }
+    };
     // A fresh process can restore excluded modules from the persistent cache.
     let replaced = true;
 
@@ -46,7 +55,7 @@ class AppDirectoryPlugin {
       data => {
         const { createData } = data;
         if (!createData) {
-          const directory = requestDirectory(projectDir, data.context, data.request);
+          const directory = requestDirectory(projectDir, data.context, data.request, resolveFile);
           if (directory && isExcludedAppDirectory(projectDir, directory, target)) {
             const param = `${MARKER}=${encodeURIComponent(relative(directory))}`;
             data.request = withQuery(data.request, param);

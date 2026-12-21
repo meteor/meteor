@@ -45,7 +45,7 @@ function isExcludedAppDirectory(projectDir, directory, target) {
 
 // The directory of a relative or root request as the importer wrote it,
 // before Rspack follows symlinks. Other requests return null.
-function requestDirectory(projectDir, context, request) {
+function requestDirectory(projectDir, context, request, resolveFile) {
   const target = request.split('!').pop().split(/[?#]/, 1)[0];
   let file;
   if (context && /^\.\.?(?:[\\/]|$)/.test(target)) {
@@ -58,7 +58,16 @@ function requestDirectory(projectDir, context, request) {
   } else {
     return null;
   }
-  return statOf(file)?.isDirectory() ? file : path.dirname(file);
+  const parent = path.dirname(file);
+  if (!statOf(file)?.isDirectory()) return parent;
+  if (/[\\/]$/.test(target)) return file;
+
+  // An extensionless import can resolve to server.js beside server/.
+  // Let Rspack choose the extension and preserve the original directory for links.
+  const resolved = resolveFile?.(context || projectDir, target);
+  return resolved && resolved.startsWith(file + '.') && path.dirname(resolved) === parent
+    ? parent
+    : file;
 }
 
 /**

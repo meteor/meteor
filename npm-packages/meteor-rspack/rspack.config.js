@@ -107,8 +107,8 @@ function createCacheStrategy(
 
   return {
     cache: {
-      // Rebuild module graphs created before app directory filtering.
-      version: `cache-v2-${[mode, side, outputDir].filter(Boolean).join('-')}`,
+      // Rebuild graphs that treated a sibling file as an excluded directory.
+      version: `cache-v3-${[mode, side, outputDir].filter(Boolean).join('-')}`,
       type: "persistent",
       storage: {
         type: "filesystem",

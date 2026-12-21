@@ -1,3 +1,6 @@
+// These resolve to shared files beside the target-specific directories.
+import '../api/server';
+import '../api/client';
 import '../api/server/marker';
 import '../api/client/marker';
 

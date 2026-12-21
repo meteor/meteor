@@ -12,16 +12,23 @@ import path from 'path';
 const NATIVE_FALSE_POSITIVE_MARKER =
   'RSPACK_NATIVE_FALSE_POSITIVE_BUNDLED';
 const RSPACK_LESS_MARKER = '--rspack-owned-nested-less';
+const SHARED_MARKERS = [
+  'METEOR_SHARED_CLIENT_FILE_MARKER',
+  'METEOR_SHARED_SERVER_FILE_MARKER',
+];
 const CLIENT_MARKERS = [
+  ...SHARED_MARKERS,
   'METEOR_CLIENT_DIRECTORY_MARKER',
   'METEOR_CLIENT_GUARD_MARKER',
   'METEOR_CLIENT_LAZY_MARKER',
 ];
 const SERVER_MARKERS = [
+  ...SHARED_MARKERS,
   'METEOR_SERVER_DIRECTORY_MARKER',
   'METEOR_SERVER_GUARD_MARKER',
   NATIVE_FALSE_POSITIVE_MARKER,
 ];
+const ALL_MARKERS = new Set([...CLIENT_MARKERS, ...SERVER_MARKERS]);
 
 describe('R.Router App Bundling /', () => {
   describe('Meteor+Rspack Bundler /', testMeteorRspackBundler({
@@ -60,6 +67,10 @@ describe('R.Router App Bundling /', () => {
             { timeout: 10000 }
           );
         }
+        // The extensionless imports of the adjacent .js files must stay quiet.
+        expect(result.outputLines.join('\n')).not.toMatch(
+          /Meteor excluded .*imports\/api\/(?:client\/|server\/)?(?:client|server)\.js /
+        );
       },
       afterRun: async ({ result, port, tempDir }) => {
         await waitForReactEnvs(result.outputLines, { isTsxEnabled: true });
@@ -106,10 +117,14 @@ describe('R.Router App Bundling /', () => {
       },
       afterRunProduction: async ({ result, port, tempDir }) => {
         await waitForReactEnvs(result.outputLines, { isTsxEnabled: true });
-        // Both entries load @helper/alias. Each marker must ship on exactly one side.
+        // Both entries load @helper/alias. Only the directory markers are target-specific.
         const output = path.join(tempDir, '_build', 'main-prod');
         const client = await fs.readFile(path.join(output, 'client-rspack.js'), 'utf8');
         const server = await fs.readFile(path.join(output, 'server-rspack.js'), 'utf8');
+        for (const marker of SHARED_MARKERS) {
+          expect(client).toContain(marker);
+          expect(server).toContain(marker);
+        }
         expect(client).toContain('METEOR_CLIENT_DIRECTORY_MARKER');
         expect(client).not.toContain('METEOR_SERVER_DIRECTORY_MARKER');
         expect(server).toContain('METEOR_SERVER_DIRECTORY_MARKER');
@@ -255,7 +270,7 @@ async function collectProgramMarkers(directory, arch, markers = new Set()) {
       await collectProgramMarkers(entryPath, arch, markers);
     } else if (entry.isFile() && /\.[cm]?js$/.test(entry.name)) {
       const source = await fs.readFile(entryPath, 'utf8');
-      for (const marker of [...CLIENT_MARKERS, ...SERVER_MARKERS]) {
+      for (const marker of ALL_MARKERS) {
         if (source.includes(marker)) markers.add(marker);
       }
     }
