@@ -4562,3 +4562,67 @@ Tinytest.addAsync(
     }
   }
 );
+
+Tinytest.addAsync(
+  'changestream - stopping the last observer releases stream connections and observing again works',
+  async function (test) {
+    const appName = 'changestream_test_' + Random.id();
+    const mongoUrl = new URL(process.env.MONGO_URL);
+    mongoUrl.searchParams.set('appName', appName);
+    const remote = new MongoInternals.RemoteCollectionDriver(mongoUrl.toString(), { maxPoolSize: 2 });
+    const openConnections = async () => (await remote.mongo.client.db('admin').aggregate([
+      { $currentOp: { allUsers: true, idleConnections: true } },
+      { $match: { appName } },
+      { $group: { _id: '$connectionId' } },
+    ]).toArray()).length;
+    const collections = Array.from({ length: 4 }, () =>
+      new Mongo.Collection('changestream_test_' + Random.id(), { _driver: remote })
+    );
+    const added = [];
+    let handles = [];
+    try {
+      handles = await Promise.all(collections.map(c =>
+        c.find().observeChanges({ added: id => added.push(id) })
+      ));
+      test.isTrue(isChangeStreamDriver(handles[0]), 'Should be using ChangeStream driver');
+      await collections[0].insertAsync({ _id: 'before-stop' });
+      test.isTrue(await waitFor(() => added.includes('before-stop'), 5000), 'observers should receive writes');
+      const watching = await openConnections();
+
+      await Promise.all(handles.map(handle => handle.stop()));
+      handles = [];
+      test.isTrue(
+        await waitFor(async () => (await openConnections()) <= watching - 2, 5000),
+        `stream connections should close once nothing is watched (${watching} while watching)`
+      );
+
+      const counts = await Promise.all(collections.map(c => c.countDocuments()));
+      test.equal(counts, [1, 0, 0, 0], 'reads should still succeed');
+
+      handles.push(await collections[0].find().observeChanges({ added: id => added.push(id) }));
+      await collections[0].insertAsync({ _id: 'after-stop' });
+      test.isTrue(await waitFor(() => added.includes('after-stop'), 5000), 'observing again should receive new writes');
+    } finally {
+      for (const handle of handles) await handle.stop();
+      await collections[0].rawCollection().drop().catch(() => {});
+      await remote.mongo.close();
+    }
+  }
+);
+
+Tinytest.add('changestream - rejects an invalid changeStream.maxPoolSize setting', function (test) {
+  const original = Meteor.settings.packages;
+  Meteor.settings.packages = {
+    ...original,
+    mongo: { ...original?.mongo, changeStream: { ...original?.mongo?.changeStream, maxPoolSize: -1 } },
+  };
+  try {
+    test.throws(
+      () => new MongoInternals.RemoteCollectionDriver(process.env.MONGO_URL),
+      /changeStream\.maxPoolSize/
+    );
+  } finally {
+    if (original === undefined) delete Meteor.settings.packages;
+    else Meteor.settings.packages = original;
+  }
+});

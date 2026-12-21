@@ -92,13 +92,20 @@ export const MongoConnection = function (url, options) {
 
   self.client = new MongoDB.MongoClient(url, mongoOptions);
   self.db = self.client.db();
+
   // An open change stream holds a connection while it waits for events, so
-  // streams get their own unbounded pool instead of queueing queries behind them.
-  self._changeStreamClient = new MongoDB.MongoClient(url, {
-    ...mongoOptions,
-    maxPoolSize: 0,
-    minPoolSize: 0,
-  });
+  // streams get a client of their own instead of queueing queries behind them.
+  const changeStreamOptions = { ...mongoOptions };
+  const changeStreamPoolSize = Meteor.settings?.packages?.mongo?.changeStream?.maxPoolSize;
+  if (changeStreamPoolSize !== undefined) {
+    if (!Number.isInteger(changeStreamPoolSize) || changeStreamPoolSize < 0) {
+      throw new Error(`Invalid packages.mongo.changeStream.maxPoolSize setting: ${changeStreamPoolSize}`);
+    }
+    changeStreamOptions.maxPoolSize = changeStreamPoolSize;
+    changeStreamOptions.minPoolSize = Math.min(mongoOptions.minPoolSize ?? 0, changeStreamPoolSize);
+  }
+  self._newChangeStreamClient = () => new MongoDB.MongoClient(url, changeStreamOptions);
+  self._changeStreamClient = null;
 
   self.client.on('serverDescriptionChanged', Meteor.bindEnvironment(event => {
     // When the connection is no longer against the primary node, execute all
@@ -137,7 +144,7 @@ MongoConnection.prototype._close = async function() {
   // work even outside a fiber since the 'close' method is not
   // actually asynchronous.
   await self.client.close();
-  await self._changeStreamClient.close();
+  await self._changeStreamClient?.close();
 };
 
 MongoConnection.prototype.close = function () {
@@ -160,6 +167,9 @@ MongoConnection.prototype.rawCollection = function (collectionName) {
 };
 
 MongoConnection.prototype._changeStreamCollection = function (collectionName) {
+  if (!this._changeStreamClient) {
+    this._changeStreamClient = this._newChangeStreamClient();
+  }
   return this._changeStreamClient.db(this.db.databaseName).collection(collectionName);
 };
 
@@ -174,6 +184,13 @@ MongoConnection.prototype._acquireSharedChangeStream = function (collectionName)
   const sharedStream = new SharedChangeStream(self, collectionName, function () {
     if (self._sharedChangeStreams[collectionName] === sharedStream) {
       delete self._sharedChangeStreams[collectionName];
+    }
+    // The driver keeps idle connections by default, so close the client once
+    // nothing is watched; the next stream opens a new one.
+    if (Object.keys(self._sharedChangeStreams).length === 0 && self._changeStreamClient) {
+      const client = self._changeStreamClient;
+      self._changeStreamClient = null;
+      client.close().catch(() => {});
     }
   });
   self._sharedChangeStreams[collectionName] = sharedStream;
