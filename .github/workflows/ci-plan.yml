@@ -24,6 +24,9 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
+      - name: Check out the blaze submodule
+        run: git submodule update --init --depth 1 packages/non-core/blaze
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
