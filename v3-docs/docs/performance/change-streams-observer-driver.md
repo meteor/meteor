@@ -13,6 +13,7 @@ Before moving production traffic to Change Streams, validate that your MongoDB d
 - Selectors must compile with `Minimongo.Matcher`. Unsupported selectors fall back to the next configured driver.
 - Cursors with `skip` or `limit`, projections Minimongo cannot apply, or `$where`/`$near` selectors are handed to the next configured driver. Live change events are re-matched locally by Minimongo, which cannot evaluate `$where`/`$near` the way MongoDB does; oplog tailing declines those selectors for the same reason.
 - If Change Streams are unavailable, Meteor automatically moves to the next driver in your configured order.
+- Meteor opens one change stream per observed collection, and each one keeps a MongoDB connection while it waits for events. These connections come from a second client, so they never hold up queries. That client uses the same pool options as queries and closes once no collection is observed. When more collections are observed than its `maxPoolSize` (100 by default), some change events arrive up to about a second late. Raise `changeStream.maxPoolSize` (below) for those apps, and size your MongoDB connection limit to match.
 
 ## Large Change Events
 
@@ -60,7 +61,8 @@ Optional tuning is available via `Meteor.settings`:
     "mongo": {
       "changeStream": {
         "delay": { "error": 100, "close": 100 },
-        "waitUntilCaughtUpTimeoutMs": 1000
+        "waitUntilCaughtUpTimeoutMs": 1000,
+        "maxPoolSize": 100
       }
     }
   }
@@ -71,6 +73,7 @@ Optional tuning is available via `Meteor.settings`:
 - `delay.close`: Milliseconds to wait before restarting after an unexpected close (default: `100`).
 - `waitUntilCaughtUpTimeoutMs`: Upper bound for waiting until the stream catches up to the server's current operation time when coordinating with DDP fences (default: `1000`).
   - If this timeout elapses, the driver stops waiting and lets the fence continue; the change stream will catch up later, so data is not lost, but clients can temporarily miss read-your-writes (a publication may become ready before the client's own writes appear).
+- `maxPoolSize`: Most connections change streams may use, separate from the query pool (default: the query pool's `maxPoolSize`). Each observed collection needs one. `0` removes the limit.
 
 ## Performance Comparison
 
