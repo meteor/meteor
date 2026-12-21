@@ -1,29 +1,64 @@
 var fs = require('fs');
 var path = require('path');
 
-function resourcePath(resource) {
-  // Rspack escapes literal ? and # in a resource path with a null byte.
-  return resource.split(/(?<!\0)[?#]/, 1)[0].replace(/\0([?#])/g, '$1');
+function statOf(file) {
+  try {
+    return fs.statSync(file, { throwIfNoEntry: false });
+  } catch {
+    return undefined;
+  }
 }
 
-// Match the app directory rules in ImportScanner.getSourceRootAbsModuleId.
-// Dependencies own their directory layout once we reach node_modules.
-function isInAppDirectory(projectDir, resource, directory) {
-  const file = resourcePath(resource);
-  if (!path.isAbsolute(file)) return false;
+function resourcePath(resource) {
+  // Rspack escapes a literal # with a zero-width space and leaves a literal ? as is.
+  const file = resource.split(/(?<!\u200b)#/, 1)[0].replace(/\u200b#/g, '#');
+  const ends = [file.length];
+  for (let i = file.lastIndexOf('?'); i > 0; i = file.lastIndexOf('?', i - 1)) {
+    ends.push(i);
+  }
+  if (ends.length === 1) return file;
+  const end = ends.find(i => statOf(file.slice(0, i))?.isFile());
+  return file.slice(0, end ?? ends[ends.length - 1]);
+}
 
-  const relative = path.relative(projectDir, file);
-  if (relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
+// The ImportScanner.getSourceRootAbsModuleId rules that decide a bundle target.
+// Dependencies own their directory layout once we reach node_modules.
+function isExcludedAppDirectory(projectDir, directory, target) {
+  const relative = path.relative(projectDir, directory);
+  if (
+    relative === '..' ||
+    relative.startsWith('..' + path.sep) ||
+    path.isAbsolute(relative)
+  ) {
     return false;
   }
 
-  const folders = relative.split(path.sep);
-  folders.pop();
+  const folders = relative ? relative.split(path.sep) : [];
+  if (target === 'client' && folders[0] === 'private') return true;
+  const excluded = target === 'client' ? 'server' : 'client';
   for (const folder of folders) {
     if (folder === 'node_modules') return false;
-    if (folder === directory) return true;
+    if (folder === excluded) return true;
   }
   return false;
+}
+
+// The directory of a relative or root request as the importer wrote it,
+// before Rspack follows symlinks. Other requests return null.
+function requestDirectory(projectDir, context, request) {
+  const target = request.split('!').pop().split(/[?#]/, 1)[0];
+  let file;
+  if (context && /^\.\.?(?:[\\/]|$)/.test(target)) {
+    file = path.resolve(context, target);
+  } else if (path.isAbsolute(target)) {
+    const rooted = path.join(projectDir, target);
+    const fromRoot = path.relative(projectDir, target);
+    const inApp = !fromRoot.startsWith('..') && !path.isAbsolute(fromRoot);
+    file = inApp || !statOf(path.dirname(rooted)) ? target : rooted;
+  } else {
+    return null;
+  }
+  return statOf(file)?.isDirectory() ? file : path.dirname(file);
 }
 
 /**
@@ -244,7 +279,8 @@ function createIgnoreMatcherSource(entries = []) {
 
 module.exports = {
   resourcePath,
-  isInAppDirectory,
+  isExcludedAppDirectory,
+  requestDirectory,
   createIgnoreGlobConfig,
   createIgnoreMatcherSource,
   createIgnoreRegex,

@@ -7,31 +7,100 @@ const {
   createIgnoreMatcherSource,
   createIgnoreRegex,
   getMeteorIgnoreEntries,
-  isInAppDirectory,
+  isExcludedAppDirectory,
+  requestDirectory,
+  resourcePath,
 } = require('./ignore.js');
 
-describe.each(['server', 'client'])('%s app directories', directory => {
-  const root = path.resolve('workspace', directory, 'app');
-  const matches = file => isInAppDirectory(root, path.resolve(root, file), directory);
+describe.each([
+  ['client', 'server'],
+  ['server', 'client'],
+])('%s bundles', (target, excluded) => {
+  const root = path.resolve('workspace', excluded, 'app');
+  const isExcluded = file =>
+    isExcludedAppDirectory(root, path.dirname(path.resolve(root, file)), target);
 
-  test('matches exact directory names at the root and in nested app code', () => {
-    expect(matches(`${directory}/main.js`)).toBe(true);
-    expect(matches(`imports/api/${directory}/data.json?raw`)).toBe(true);
-    expect(matches(`imports/api/${directory}-shared/main.js`)).toBe(false);
-    expect(matches(`imports/api/${directory}.js`)).toBe(false);
+  test(`exclude ${excluded}/ directories at the root and in nested app code`, () => {
+    expect(isExcluded(`${excluded}/main.js`)).toBe(true);
+    expect(isExcluded(`imports/api/${excluded}/data.json`)).toBe(true);
+    expect(isExcluded(`imports/api/${excluded}-shared/main.js`)).toBe(false);
+    expect(isExcluded(`imports/api/${excluded}.js`)).toBe(false);
+    expect(isExcluded(`imports/api/${target}/main.js`)).toBe(false);
   });
 
-  test('ignores parent directories, sibling projects and dependency internals', () => {
-    expect(matches('imports/api/shared.js')).toBe(false);
-    expect(matches(`../app-other/${directory}/main.js`)).toBe(false);
-    expect(matches(`imports/node_modules/pkg/${directory}/main.js`)).toBe(false);
-    expect(matches(`${directory}/node_modules/pkg/main.js`)).toBe(true);
+  test('ignore parent directories, sibling projects and dependency internals', () => {
+    expect(isExcluded('imports/api/shared.js')).toBe(false);
+    expect(isExcluded(`../app-other/${excluded}/main.js`)).toBe(false);
+    expect(isExcluded(`imports/node_modules/pkg/${excluded}/main.js`)).toBe(false);
+    expect(isExcluded(`${excluded}/node_modules/pkg/main.js`)).toBe(true);
+  });
+});
+
+test('client bundles exclude the top-level private directory', () => {
+  const root = path.resolve('workspace', 'app');
+  const isExcluded = (file, target) =>
+    isExcludedAppDirectory(root, path.dirname(path.resolve(root, file)), target);
+
+  expect(isExcluded('private/settings.json', 'client')).toBe(true);
+  expect(isExcluded('private/node_modules/pkg/index.js', 'client')).toBe(true);
+  expect(isExcluded('imports/private/settings.json', 'client')).toBe(false);
+  expect(isExcluded('private/settings.json', 'server')).toBe(false);
+});
+
+describe('resolved resources', () => {
+  let root;
+  beforeAll(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'meteor-rspack-resource-'));
+  });
+  afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  test('drop the query and fragment', () => {
+    expect(resourcePath('/app/imports/shared.js?path=/server/index.js')).toBe(
+      '/app/imports/shared.js'
+    );
+    expect(resourcePath('/app/imports/shared.js#/server/index.js')).toBe(
+      '/app/imports/shared.js'
+    );
   });
 
-  test('only considers the path portion of a resolved resource', () => {
-    expect(matches(`imports/shared.js?path=/${directory}/index.js`)).toBe(false);
-    expect(matches(`imports/shared.js#/${directory}/index.js`)).toBe(false);
-    expect(matches(`imports/a\0#b/${directory}/index.js`)).toBe(true);
+  test('keep a literal # that Rspack escapes with a zero-width space', () => {
+    expect(resourcePath('/a\u200b#b/server/index.js?raw#top')).toBe('/a#b/server/index.js');
+  });
+
+  (process.platform === 'win32' ? test.skip : test)(
+    'keep a literal ? in a path that exists',
+    () => {
+      const file = path.join(root, 'what?/server/index.js');
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, '');
+      expect(resourcePath(`${file}?raw=1`)).toBe(file);
+    }
+  );
+});
+
+describe('requested directories', () => {
+  let root;
+  let context;
+  let server;
+  beforeAll(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'meteor-rspack-request-'));
+    context = path.join(root, 'imports');
+    server = path.join(context, 'api', 'server');
+    fs.mkdirSync(server, { recursive: true });
+  });
+  afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  test('use the path a relative or root request names, before symlinks', () => {
+    expect(requestDirectory(root, context, './api/server/keys')).toBe(server);
+    expect(requestDirectory(root, context, './api/server')).toBe(server);
+    expect(requestDirectory(root, context, '!!raw-loader!./api/server/a.txt?raw')).toBe(server);
+    expect(requestDirectory(root, context, '/imports/api/server/keys')).toBe(server);
+    expect(requestDirectory(root, context, path.join(server, 'keys.js'))).toBe(server);
+  });
+
+  test('leave bare and aliased requests to the resolved path', () => {
+    expect(requestDirectory(root, context, 'pkg/server/index')).toBe(null);
+    expect(requestDirectory(root, context, '@alias/server/keys')).toBe(null);
   });
 });
 

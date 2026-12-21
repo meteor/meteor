@@ -1,8 +1,24 @@
 const path = require('node:path');
-const { isInAppDirectory, resourcePath } = require('../lib/ignore');
+const {
+  isExcludedAppDirectory,
+  requestDirectory,
+  resourcePath,
+} = require('../lib/ignore');
 
-// An empty object is valid both as JavaScript and as JSON.
-const emptyModule = require.resolve('../lib/empty.json');
+// A data URI needs no file path, so it builds the same in any project directory.
+const STUB = 'data:text/javascript;meteor-excluded=';
+const STUB_FILE = /^data:text\/javascript;meteor-excluded=([^,]*),/;
+const MARKER = 'meteor-app-excluded';
+const MARKER_PARAM = new RegExp(`[?&]${MARKER}=([^&#]*)`);
+
+function withQuery(request, param) {
+  const start = request.lastIndexOf('!') + 1;
+  const resource = request.slice(start);
+  const hash = resource.indexOf('#');
+  const end = hash === -1 ? resource.length : hash;
+  const separator = resource.slice(0, end).includes('?') ? '&' : '?';
+  return request.slice(0, start + end) + separator + param + resource.slice(end);
+}
 
 class AppDirectoryPlugin {
   constructor({ projectDir, isClient }) {
@@ -13,24 +29,64 @@ class AppDirectoryPlugin {
 
   apply(compiler) {
     const { NormalModuleReplacementPlugin, WebpackError } = compiler.webpack;
-    const { projectDir, excluded } = this;
+    const { projectDir, target } = this;
+    const folders = target === 'client' ? 'server|private' : 'client';
+    const pattern = new RegExp(`(?:^|[\\\\/])(?:${folders})(?:[\\\\/]|$)`);
+    const isExcludedFile = file =>
+      path.isAbsolute(file) &&
+      isExcludedAppDirectory(projectDir, path.dirname(file), target);
+    const relative = file =>
+      path.relative(projectDir, file).split(path.sep).join('/');
+    // A fresh process can restore excluded modules from the persistent cache.
+    let replaced = true;
 
-    // Apply the rule to the resolved app file, including aliased imports.
+    // Check the path as imported, like Meteor, and the path Rspack resolved.
     new NormalModuleReplacementPlugin(
-      new RegExp('[\\\\/]' + excluded + '[\\\\/]'),
-      ({ createData }) => {
-        if (createData && isInAppDirectory(projectDir, createData.resource, excluded)) {
-          createData.resource = emptyModule;
+      new RegExp(`${pattern.source}|[?&]${MARKER}=`),
+      data => {
+        const { createData } = data;
+        if (!createData) {
+          const directory = requestDirectory(projectDir, data.context, data.request);
+          if (directory && isExcludedAppDirectory(projectDir, directory, target)) {
+            const param = `${MARKER}=${encodeURIComponent(relative(directory))}`;
+            data.request = withQuery(data.request, param);
+          }
+          return;
         }
+
+        const file = resourcePath(createData.resource);
+        const marked = createData.resource.match(MARKER_PARAM);
+        if (!marked && !isExcludedFile(file)) return;
+        const directory = marked
+          ? decodeURIComponent(marked[1])
+          : relative(path.dirname(file));
+        const label = path.posix.join(directory, path.basename(file));
+        createData.resource = `${STUB}${encodeURIComponent(label)},`;
+        replaced = true;
       }
     ).apply(compiler);
 
-    // Read the resolved graph so a fresh process also warns on a cached build.
+    // Keep the app's loaders and module types away from excluded files.
+    const rules = compiler.options.module.rules || [];
+    compiler.options.module.rules = [
+      {
+        oneOf: [
+          { resource: { and: [pattern, isExcludedFile] }, type: 'javascript/auto' },
+          { resourceQuery: MARKER_PARAM, type: 'javascript/auto' },
+          { rules },
+        ],
+      },
+    ];
+
     // In watch mode report a pair again only if it disappeared and came back.
     let previous = new Set();
     compiler.hooks.thisCompilation.tap('AppDirectoryPlugin', compilation => {
       compilation.hooks.finishModules.tap('AppDirectoryPlugin', modules => {
-        const current = this.getWarnings(compilation, modules);
+        const current =
+          replaced || previous.size > 0
+            ? this.getWarnings(compilation, modules)
+            : new Set();
+        replaced = false;
         for (const message of current) {
           if (!previous.has(message)) compilation.warnings.push(new WebpackError(message));
         }
@@ -40,21 +96,38 @@ class AppDirectoryPlugin {
   }
 
   getWarnings(compilation, modules) {
-    const messages = new Set();
-    // Skip the module walk in apps with no replacements.
-    if (!compilation.fileDependencies.has(emptyModule)) return messages;
-
     const { projectDir, excluded, target } = this;
-    const relative = resource =>
-      path.relative(projectDir, resourcePath(resource)).split(path.sep).join('/');
-    for (const mod of modules) {
-      if (mod.resource !== emptyModule || !mod.userRequest) continue;
-      if (!isInAppDirectory(projectDir, mod.userRequest, excluded)) continue;
+    const messages = new Set();
+    const origins = mod =>
+      compilation.moduleGraph.getIncomingConnections(mod).map(c => c.originModule);
+    // Name the file behind a require.context or a template import() context.
+    const addImporters = (importers, mod, depth = 0) => {
+      const parents = origins(mod);
+      if (parents.length === 0) importers.add('an entry point');
+      for (const parent of parents) {
+        if (!parent) {
+          importers.add('an entry point');
+        } else if (parent.resource) {
+          const file = resourcePath(parent.resource);
+          importers.add(
+            path.isAbsolute(file)
+              ? path.relative(projectDir, file).split(path.sep).join('/')
+              : file
+          );
+        } else if (depth === 0) {
+          addImporters(importers, parent, 1);
+        } else {
+          importers.add(parent.readableIdentifier());
+        }
+      }
+      return importers;
+    };
 
-      const file = relative(mod.userRequest);
-      for (const { originModule } of compilation.moduleGraph.getIncomingConnections(mod)) {
-        if (!originModule?.resource) continue;
-        const importer = relative(originModule.resource);
+    for (const mod of modules) {
+      const stub = mod.resource?.match(STUB_FILE);
+      if (!stub) continue;
+      const file = decodeURIComponent(stub[1]);
+      for (const importer of addImporters(new Set(), mod)) {
         messages.add(
           `Meteor excluded ${excluded}-only file ${file} from the ${target} bundle (imported by ${importer}).`
         );
