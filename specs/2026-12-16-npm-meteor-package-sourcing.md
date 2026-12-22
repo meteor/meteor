@@ -3,7 +3,7 @@ status: implementing
 project: meteor
 project-root: /Users/leonardo/Repositories/meteor
 created: 2026-12-16
-updated: 2026-12-17
+updated: 2026-12-22
 owner: Meteor packaging & Isobuild maintainers
 decision: ../decisions/2026-12-16-npm-package-sourcing-defaults.md
 supersedes:
@@ -205,8 +205,21 @@ Layer 0 + Layer 1 LayeredCatalog / Fetcher Flow:
   - Existing apps keep `.meteor/packages` and `.meteor/versions` untouched (`package.json` stays optional): `ConstraintSolver` resolves versions against the merged catalog, and Tropohouse fetches prebuilt isopacks from npm when a matching verified build exists or falls back to Atmosphere otherwise. Any byte mismatch against the catalog checksum fails closed and aborts installation.
   - Community maintainers who publish via `meteor publish --npm` ship self-contained `"meteor"` metadata under their own npm names; apps explicitly trusting them via `meteor.packageMap` resolve builds without waiting for an official snapshot update.
   - Rollout parity check: a dual-publish comparison suite publishes representative packages and their dependencies to both Atmosphere and npm and asserts identical `.meteor/versions` resolution and package load order from an empty package cache.
-- **Layer 2 — Full npm-native shift & Atmosphere retirement:**
+- **Layer 2 — Full npm-native shift, simplified TypeScript types & Atmosphere retirement:**
   - Apps default to `package.json` + `@meteorjs/release` consumption, `meteor-tool` distribution moves to npm (`npm-packages/meteor-installer`), and legacy [catalog-remote.js](../tools/packaging/catalog/catalog-remote.js) and Atmosphere paths in [tropohouse.js](../tools/packaging/tropohouse.js) are removed after at least one release transition cycle.
+  - **TypeScript declarations evolution (replacing `zodern:types` and copied declaration trees):**
+    ```text
+    Layer 0 (Meteor 3.6 native declarations):
+      package.js api.types() / package-types.json
+        -> meteor types copies definitions from isopack cache into .meteor/types/
+
+    Layer 2 (npm-native zero-copy resolution):
+      Direct npm import (`import ... from "@scope/pkg"`)
+        -> TypeScript resolves package.json "types" / "exports" in node_modules natively
+      Legacy import (`import ... from "meteor/<name>"`)
+        -> thin tsconfig.json paths or .meteor/types/ re-export shims -> node_modules/<npmName>
+    ```
+    In Layer 0, native `api.types()` + `meteor types` (with built-in `package-types.json` fallback in [types-generator.js](../tools/isobuild/types-generator.js)) supersedes `zodern:types` for new apps and already works on `kind: "npm"` packages without Atmosphere access. In Layer 2, packages residing in `node_modules/<npmName>` expose standard `package.json` `"types"` / `"exports"` for native zero-copy resolution, while [types-generator.js](../tools/isobuild/types-generator.js) can replace copied `.d.ts` trees with thin re-export shims or `tsconfig.json` `paths` pointing directly to `node_modules/<npmName>`.
 
 ## Design
 
@@ -279,7 +292,7 @@ Only five areas outside `tools/packaging/` require behavioral updates:
 ### Layers 1–2: Follow-up PR touchpoints (deferred)
 
 - **Layer 1:** Add an npm catalog snapshot reader implementing `Catalog` for `@meteorjs/catalog` (`catalog-snapshot.ts` or adapter in [catalog.ts](../tools/packaging/catalog/catalog.ts)), wire Tropohouse npm build download + per-build checksum verification in [tropohouse.js](../tools/packaging/tropohouse.js), add release-team snapshot publishing in `.github/workflows/`, and add dual-publish parity tests (Atmosphere vs. npm).
-- **Layer 2:** Default apps to `package.json` + `@meteorjs/release`, distribute `meteor-tool` builds via npm, and delete [catalog-remote.js](../tools/packaging/catalog/catalog-remote.js) and legacy Atmosphere fetch paths in [tropohouse.js](../tools/packaging/tropohouse.js).
+- **Layer 2:** Default apps to `package.json` + `@meteorjs/release`, distribute `meteor-tool` builds via npm, simplify [types-generator.js](../tools/isobuild/types-generator.js) to emit thin `node_modules` re-export shims for `meteor/*` imports instead of copying `.d.ts` trees, and delete [catalog-remote.js](../tools/packaging/catalog/catalog-remote.js) and legacy Atmosphere fetch paths in [tropohouse.js](../tools/packaging/tropohouse.js).
 
 ## Security and data
 
@@ -304,7 +317,7 @@ Only five areas outside `tools/packaging/` require behavioral updates:
 ### Future PRs (out of scope for PR #15106)
 
 - **Layer 1 (future PRs):** Existing apps with no `package.json` changes resolve packages from `@meteorjs/catalog` + Atmosphere, download prebuilt isopacks from npm when a verified build exists, abort immediately if a single byte fails checksum verification, fall back to Atmosphere for missing builds/versions, and produce identical `.meteor/versions` and package load order across Atmosphere-only and npm-sourced runs from an empty package cache.
-- **Layer 2 (future PRs):** New and migrated apps resolve releases and packages via `package.json` + `@meteorjs/release` by default, install `meteor-tool` from npm, and pass full CLI/E2E suites with [catalog-remote.js](../tools/packaging/catalog/catalog-remote.js) and Atmosphere code in [tropohouse.js](../tools/packaging/tropohouse.js) removed.
+- **Layer 2 (future PRs):** New and migrated apps resolve releases and packages via `package.json` + `@meteorjs/release` by default, install `meteor-tool` from npm, resolve direct npm package types natively (`package.json` `"types"`) with thin `meteor/*` shims, and pass full CLI/E2E suites with [catalog-remote.js](../tools/packaging/catalog/catalog-remote.js) and Atmosphere code in [tropohouse.js](../tools/packaging/tropohouse.js) removed.
 
 ## Risks and recovery
 
@@ -333,7 +346,7 @@ Only five areas outside `tools/packaging/` require behavioral updates:
 - [x] Phase 6: Add opt-in artifact reuse and direct output in [generate-dev-bundle.sh](../scripts/generate-dev-bundle.sh), unit-tested smoke verifier [verify-dev-bundle-smoke.js](../scripts/ci/verify-dev-bundle-smoke.js), path-filtered [dev-bundle-smoke.yml](../.github/workflows/dev-bundle-smoke.yml) workflow, and [ensure-dev-bundle.sh](../scripts/ci/ensure-dev-bundle.sh) wiring into [test-tools.yml](../.github/workflows/test-tools.yml) and [prepare-e2e/action.yml](../.github/actions/prepare-e2e/action.yml).
 - [x] Phase 7 (Layer 0): Implement `LayeredCatalog` non-local version merging, `meteor.packageMap` trust mapping, and canonical `"format": "isopack"` metadata/integrity checks.
 - [ ] Layer 1 (future PRs — deferred): Implement `@meteorjs/catalog` snapshot schema, release publishing, Tropohouse npm build fetcher with checksum verification, and Atmosphere/npm dual-publish parity checks.
-- [ ] Layer 2 (future PRs — deferred): Shift default resolution to `package.json` + `@meteorjs/release`, distribute `meteor-tool` via npm, and remove [catalog-remote.js](../tools/packaging/catalog/catalog-remote.js) and Atmosphere fetch paths in [tropohouse.js](../tools/packaging/tropohouse.js) after one transition cycle.
+- [ ] Layer 2 (future PRs — deferred): Shift default resolution to `package.json` + `@meteorjs/release`, simplify [types-generator.js](../tools/isobuild/types-generator.js) to point `meteor/*` shims at `node_modules`, distribute `meteor-tool` via npm, and remove [catalog-remote.js](../tools/packaging/catalog/catalog-remote.js) and Atmosphere fetch paths in [tropohouse.js](../tools/packaging/tropohouse.js) after one transition cycle.
 
 ## Verification results
 
