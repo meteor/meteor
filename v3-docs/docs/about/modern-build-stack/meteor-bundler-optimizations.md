@@ -11,6 +11,8 @@ The Meteor bundler is made up of key components that enhance your experience in 
 - [**Minifier**](#minifier): Meteor uses the **SWC** minifier as a faster alternative to Terser.
 - [**Web archs**](#web-arch): Meteor now skips legacy architectures in development mode.
 - [**Watcher**](#watcher): Meteor now uses [`@parcel/watcher`](https://github.com/parcel-bundler/watcher) for a faster, more stable watch experience via native recursive file watching across all OS.
+- [**Production dependency copying**](#production-dependency-copying): Avoid retaining rebuild state for a fresh server bundle.
+- [**Tool runtime cache**](#tool-runtime-cache): Skip repeated Reify checks for unchanged tool code.
 - [**.meteorignore**](#meteorignore): Exclude files and directories from the bundler to reduce build and watch overhead.
 
 ## Quick start
@@ -46,6 +48,24 @@ This optimization is enabled by default, including when `modern` is omitted or `
 ```
 
 `modern: false` disables the entire modern stack. `METEOR_MODERN` overrides the entire `modern` setting. Existing destinations and unsupported exclusive opens use the standard copy path. A failed write still fails the build.
+
+## Tool runtime cache
+
+The Meteor CLI remembers which tool and dev bundle modules Reify left unchanged. On the next command it checks their source fingerprints and skips repeat compilation for matches. It stores fingerprints in the tool's `.reify-cache` directory, not application code. A missing, unreadable or corrupt cache falls back to regular compilation. The first command populates the cache.
+
+This setting follows the same defaults as `fastDependencyCopy`. You can disable either optimization independently. For example, to keep production copying enabled and disable only the tool cache:
+
+```json
+{
+  "meteor": {
+    "modern": {
+      "toolRuntimeCache": false
+    }
+  }
+}
+```
+
+Restart the CLI after changing this setting. The existing `METEOR_TOOL_ENABLE_REIFY_RUNTIME_CACHE` environment variable takes precedence over `METEOR_MODERN` and `package.json` for this cache. Set it to `false` to disable the cache for one command. `METEOR_REIFY_CACHE_DIR` controls the separate server runtime cache.
 
 ## Requirements
 

@@ -3,7 +3,7 @@ const path = require('path');
 const { createHash } = require("crypto");
 const Module = module.constructor;
 
-module.exports = function enable ({ cachePath, createLoader = true } = {}) {
+module.exports = function enable ({ cachePath, createLoader = true, wrapCompiler } = {}) {
   let cacheEnabled = !!cachePath;
   let cacheEntries = Object.create(null);
 
@@ -81,11 +81,13 @@ module.exports = function enable ({ cachePath, createLoader = true } = {}) {
     return { content, identical };
   }
 
+  // The tool can cache unchanged inputs without replacing Node's file loader.
+  const compile = wrapCompiler ? wrapCompiler(compileContent, reifyVersion) : compileContent;
   const _compile = Mp._compile;
   Mp._compile = function (content, filename, options) {
     // When cache is enabled, the file has already been compiled
     if (!options || !options.compiledWithReify) {
-      content = compileContent(content).content;
+      content = compile(content, filename).content;
     }
 
     return _compile.call(this, content, filename);

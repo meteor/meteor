@@ -1,48 +1,12 @@
 import files from "../fs/files";
+import { resolveModernConfig } from "./modern-config";
+export { normalizeModernConfig, resolveModernConfig } from "./modern-config";
 
 /**
  * Global configuration object for Meteor.
  * @type {Object}
  */
 export let meteorConfig;
-
-/**
- * Default configuration for modern mode features.
- * @type {Object}
- * @property {boolean} transpiler - Whether to use the modern transpiler.
- * @property {boolean} minifier - Whether to use the modern minifier.
- * @property {boolean} webArchOnly - Whether to use modern features only for web architecture.
- * @property {boolean} watcher - Whether to use the modern watcher.
- * @property {boolean} cordova - Whether to use modern bundle for Cordova.
- * @property {boolean} fastDependencyCopy - Skip rebuild bookkeeping for fresh production server copies.
- */
-const DEFAULT_MODERN = {
-  transpiler: true,
-  minifier: true,
-  webArchOnly: true,
-  watcher: true,
-  cordova: true,
-  fastDependencyCopy: true,
-};
-
-/**
- * Normalizes the modern configuration by applying default values.
- * @param {boolean|Object} r - The input modern configuration. If true, uses all defaults.
- *                             If false, disables all modern features. If an object, merges with defaults.
- * @returns {Object} - The normalized modern configuration object.
- */
-export const normalizeModernConfig = (r = false) => Object.fromEntries(
-  Object.entries(DEFAULT_MODERN).map(([k, def]) => [
-    k,
-    r === true
-      ? def
-      : r === false || r?.[k] === false
-        ? false
-        : typeof r?.[k] === 'object'
-          ? { ...r[k] }
-          : def,
-  ]),
-);
 
 /**
  * Initializes the Meteor configuration based on the application directory.
@@ -52,16 +16,12 @@ export const normalizeModernConfig = (r = false) => Object.fromEntries(
  * @returns {Object} - The initialized Meteor configuration object.
  */
 export function initMeteorConfig(appDir = process.cwd()) {
-  const rawModern = process.env.METEOR_MODERN;
-  const modernForced = rawModern && rawModern !== 'undefined'
-    ? JSON.parse(rawModern)
-    : undefined;
   let packageJson;
   if (appDir) {
     const packageJsonPath = files.pathJoin(appDir, 'package.json');
     if (!files.exists(packageJsonPath)) {
       setMeteorConfig({
-        modern: normalizeModernConfig(modernForced ?? true),
+        modern: resolveModernConfig(),
       });
       return meteorConfig;
     }
@@ -71,7 +31,7 @@ export function initMeteorConfig(appDir = process.cwd()) {
   setMeteorConfig({
     ...(packageJson?.meteor || {}),
     modern: {
-      ...normalizeModernConfig(modernForced ?? packageJson?.meteor?.modern ?? true),
+      ...resolveModernConfig(packageJson?.meteor?.modern),
       ...(packageJson?.meteor?.verbose || packageJson?.meteor?.modern?.verbose) && { verbose: true },
     },
   });
