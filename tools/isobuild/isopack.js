@@ -433,11 +433,10 @@ Object.assign(Isopack.prototype, {
 
     let chosenArch = archinfo.mostSpecificMatch(
       arch, _.pluck(self.unibuilds, 'arch'));
-    if (! chosenArch && arch.match(/^os\./)) {
-      // Special-case: we're looking for a specific server platform and
-      // it's not available. (eg, we're deploying from a Mac to Linux and
-      // are processing a local package with binary npm deps).  Search
-      // again for the host version, which might find the Mac version.
+    if (! chosenArch && archinfo.matches(arch, "os")) {
+      // Local packages with binary npm dependencies may have only a host
+      // build. Try it for both generic "os" dependency lookups and specific
+      // server targets (e.g. deploying from a Mac to Linux).
       chosenArch =
         archinfo.mostSpecificMatch(archinfo.host(), _.pluck(self.unibuilds, 'arch'));
     }

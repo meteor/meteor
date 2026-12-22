@@ -14,7 +14,7 @@ export class PackageNpm {
   constructor() {
     // Files to be stripped from the installed NPM dependency tree. See
     // the Npm.strip comment below for further usage information.
-    this._discards = new NpmDiscards;
+    this._discards = null;
     this._dependencies = null;
     this._devDependencies = null;
     this._dependenciesCalled = false;
@@ -184,6 +184,7 @@ export class PackageNpm {
   // the 'connect' package directory" and (2) "remove the 'tests'
   // directory from the 'useragent' package directory."
   strip(discards) {
+    if (!this._discards) this._discards = new NpmDiscards();
     this._discards.merge(discards);
   }
 

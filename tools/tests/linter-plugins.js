@@ -158,6 +158,36 @@ selftest.define('linter plugins - running with --no-lint', async () => {
   await run.stop();
 });
 
+selftest.define('linter plugins - lint legacy sources after a modern-only run', async () => {
+  const s = new Sandbox({ fakeMongo: true });
+  await s.init();
+  await s.createApp('myapp', 'linting-app', { dontPrepareApp: true });
+  s.cd('myapp');
+  s.write('packages/my-package/package.js', `
+    Package.describe({ summary: 'Lint a legacy-only source' });
+    Package.onUse(api => {
+      api.use('jshint');
+      api.addFiles('.jshintrc');
+      api.addFiles('only-legacy.js', 'web.browser.legacy');
+    });
+  `);
+  s.write('packages/my-package/only-legacy.js', 'LegacyGlobal = {};\n');
+
+  // Populate the local Isopack cache without building the legacy target.
+  s.set('METEOR_MODERN', 'true');
+  const run = await startRun(s, '--no-lint');
+  run.waitSecs(60);
+  await run.match('App running at');
+  await run.stop();
+  const cached = JSON.parse(s.read('.meteor/local/isopacks/my-package/isopack.json'));
+  selftest.expectFalse(cached['isopack-2'].builds.some(b => b.arch === 'web.browser.legacy'));
+
+  const lint = s.run('lint');
+  lint.waitSecs(60);
+  await lint.matchErr(/only-legacy\.js:1:1: 'LegacyGlobal'/);
+  await lint.expectExit(1);
+});
+
 selftest.define('linter plugins - lint package on `meteor publish`', async () => {
   const s = new Sandbox({ fakeMongo: true });
   await s.init();

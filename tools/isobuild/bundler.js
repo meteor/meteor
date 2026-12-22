@@ -268,8 +268,8 @@ class NodeModulesDirectory {
     return new this.constructor(this);
   }
 
-  isPortable() {
-    return meteorNpm.dependenciesArePortable(this.sourcePath);
+  isPortable({ forWeb = false } = {}) {
+    return meteorNpm.dependenciesArePortable(this.sourcePath, this.npmDiscards, forWeb);
   }
 
   rebuildIfNonPortable() {

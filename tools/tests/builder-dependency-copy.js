@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import files from "../fs/files";
 import Builder from "../isobuild/builder";
+import { NodeModulesDirectory } from "../isobuild/bundler";
+import { Isopack } from "../isobuild/isopack";
 import NpmDiscards from "../isobuild/npm-discards";
 import { MeteorConfig } from "../project-context";
 import { getMeteorConfig, initMeteorConfig, setMeteorConfig } from "../tool-env/meteor-config";
 import { define } from "../tool-testing/selftest";
+import { host } from "../utils/archinfo";
 
 define("builder - fast dependency copy follows modern defaults and overrides", async () => {
   const saved = getMeteorConfig();
@@ -116,6 +119,85 @@ define("builder - fresh dependency copies preserve files and support later rebui
   await rebuild.complete();
   assert.ok(rebuild.writtenHashes["node_modules/example/data"]);
   assert.equal(files.readFile(files.pathJoin(dest, "data"), "utf8"), "changed");
+});
+
+define("builder - stripped scoped addons do not make a runtime package nonportable", async () => {
+  const sourceRoot = files.mkdtemp("runtime-dependencies-");
+  const sourcePath = files.pathJoin(sourceRoot, "node_modules");
+  const scope = files.pathJoin(sourcePath, "@example");
+  for (const name of ["compiler-native-x64", "runtime"]) {
+    const dir = files.pathJoin(scope, name);
+    files.mkdir_p(dir);
+    files.writeFile(files.pathJoin(dir, "package.json"), JSON.stringify({ name }));
+  }
+  files.writeFile(files.pathJoin(scope, "compiler-native-x64", "addon.node"), "");
+  files.writeFile(files.pathJoin(scope, "runtime", "index.js"), "exports.value = 42;");
+
+  const npmDiscards = new NpmDiscards();
+  npmDiscards.merge({ "@example": ["/compiler-native-"] });
+  const options = { packageName: "example", sourceRoot, sourcePath };
+  const full = new NodeModulesDirectory(options);
+  const runtime = new NodeModulesDirectory({ ...options, npmDiscards });
+  assert.equal(full.isPortable(), false);
+  assert.equal(runtime.isPortable(), true);
+  assert.equal(full.isPortable(), false);
+  assert.equal(full.isPortable({ forWeb: true }), false);
+  assert.equal(runtime.isPortable({ forWeb: true }), true);
+
+  const outputPath = files.pathJoin(sourceRoot, "bundle");
+  const builder = new Builder({ outputPath });
+  await builder.init();
+  await builder.copyNodeModulesDirectory({ from: sourcePath, to: "node_modules", npmDiscards });
+  await builder.complete();
+  assert.deepEqual(files.readdir(files.pathJoin(outputPath, "node_modules/@example")), ["runtime"]);
+});
+
+define("builder - keep browser polyfills with npm install scripts", async () => {
+  const sourceRoot = files.mkdtemp("browser-dependencies-");
+  const sourcePath = files.pathJoin(sourceRoot, "node_modules");
+  const pkg = files.pathJoin(sourcePath, "polyfills");
+  files.mkdir_p(pkg);
+  files.writeFile(files.pathJoin(pkg, "package.json"), JSON.stringify({
+    name: "polyfills",
+    scripts: { postinstall: "node postinstall.js" },
+  }));
+  files.writeFile(files.pathJoin(pkg, "index.js"), "exports.Map = Map;");
+  const modules = new NodeModulesDirectory({ packageName: "example", sourceRoot, sourcePath });
+
+  // A cached server rebuild decision must not hide JS polyfills on the web.
+  assert.equal(modules.isPortable(), false);
+  assert.equal(modules.isPortable({ forWeb: true }), true);
+  assert.equal(modules.isPortable(), false);
+});
+
+define("builder - browser unibuilds omit server-only npm directories", async () => {
+  const pkg = new Isopack();
+  pkg.name = "example";
+  const sourceRoot = files.mkdtemp("server-only-dependencies-");
+  const sourcePath = files.pathJoin(sourceRoot, "node_modules");
+  const server = new NodeModulesDirectory({ packageName: pkg.name, sourceRoot, sourcePath });
+  const npmDirsToCopy = Object.create(null);
+  const common = { kind: "main", uses: [], declaredExports: [], resources: [] };
+
+  // The compiler withholds nonportable npm dependencies from web targets.
+  pkg.addUnibuild({
+    ...common,
+    arch: host(),
+    nodeModulesDirectories: { [sourcePath]: server },
+  });
+  const os = await pkg.getUnibuildAtArch("os").toJSON({ npmDirsToCopy });
+  assert.equal(os.node_modules, "npm/node_modules");
+  for (const arch of ["web.browser", "web.browser.legacy"]) {
+    pkg.addUnibuild({ ...common, arch });
+    const web = await pkg.getUnibuildAtArch(arch).toJSON({ npmDirsToCopy });
+    assert.ok(!("node_modules" in web));
+  }
+  assert.deepEqual(Object.keys(npmDirsToCopy), [sourcePath]);
+
+  // An exact generic match still takes precedence over the host fallback.
+  pkg.addUnibuild({ ...common, arch: "os" });
+  assert.equal(pkg.getUnibuildAtArch("os").arch, "os");
+  assert.equal(pkg.getUnibuildAtArch(host()).arch, host());
 });
 
 define("builder - fast dependency copies keep the existing overwrite order", async () => {

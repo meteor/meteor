@@ -37,7 +37,7 @@ var compiler = exports;
 // dependencies. (At least for now, packages only used in target creation (eg
 // minifiers) don't require you to update BUILT_BY, though you will need to quit
 // and rerun "meteor run".)
-compiler.BUILT_BY = 'meteor/35';
+compiler.BUILT_BY = 'meteor/36';
 
 // This is a list of all possible architectures that a build can target. (Client
 // is expanded into 'web.browser' and 'web.cordova')
@@ -47,6 +47,13 @@ compiler.ALL_ARCHES = [
   "web.browser.legacy",
   "web.cordova"
 ];
+
+// Commands such as `meteor lint` leave the web architecture list unset.
+// The cache and all compilation passes must agree on what was requested.
+compiler.isArchIncluded = function (arch) {
+  return arch === 'os' || global.includedWebArchs == null ||
+    global.includedWebArchs.includes(arch);
+};
 
 compiler.compile = Profile(function (packageSource, options) {
   return `compiler.compile(${ packageSource.name || 'the app' })`;
@@ -165,7 +172,7 @@ compiler.compile = Profile(function (packageSource, options) {
   // Isopack#initFromPath).
   var isobuildFeatures = [];
   packageSource.architectures.forEach((sourceArch) => {
-    if (global.includedWebArchs != null && ![...global.includedWebArchs, 'os'].includes(sourceArch.arch)) return;
+    if (!compiler.isArchIncluded(sourceArch.arch)) return;
     sourceArch.uses.forEach((use) => {
       if (!use.weak && isIsobuildFeaturePackage(use.package) &&
           isobuildFeatures.indexOf(use.package) === -1) {
@@ -201,7 +208,7 @@ compiler.compile = Profile(function (packageSource, options) {
     if (architecture.arch === 'web.cordova' && ! includeCordovaUnibuild) {
       continue;
     }
-    if (global.includedWebArchs != null && ![...global.includedWebArchs, 'os'].includes(architecture.arch)) continue;
+    if (!compiler.isArchIncluded(architecture.arch)) continue;
 
     // TODO -> Maybe this withCache will bring some problems in other commands.
     await files.withCache(async () => {
@@ -248,7 +255,7 @@ compiler.lint = Profile(function (packageSource, options) {
         && architecture.arch === 'web.cordova') {
       continue;
     }
-    if (global.includedWebArchs != null && ![...global.includedWebArchs, 'os'].includes(architecture.arch)) continue;
+    if (!compiler.isArchIncluded(architecture.arch)) continue;
 
     const unibuildWarnings = await lintUnibuild({
       isopack: options.isopack,
@@ -269,7 +276,7 @@ compiler.getMinifiers = async function (packageSource, options) {
 
   var minifiers = [];
   for (const architecture of packageSource.architectures) {
-    if (global.includedWebArchs != null && ![...global.includedWebArchs, 'os'].includes(architecture.arch)) continue;
+    if (!compiler.isArchIncluded(architecture.arch)) continue;
 
     var activePluginPackages = await getActivePluginPackages(options.isopack, {
       isopackCache: options.isopackCache,
@@ -754,7 +761,8 @@ api.addAssets('${relPath}', 'client').`);
 
     if (process.env.METEOR_ALLOW_NON_PORTABLE ||
         isopk.name === "meteor-tool") {
-      isPortable = _.every(nodeModulesDirectories, nmd => nmd.isPortable());
+      const forWeb = archinfo.matches(inputSourceArch.arch, "web");
+      isPortable = _.every(nodeModulesDirectories, nmd => nmd.isPortable({ forWeb }));
     }
   }
 
