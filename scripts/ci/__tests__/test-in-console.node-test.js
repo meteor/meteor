@@ -57,10 +57,10 @@ const orphaningShutdown = `
   setTimeout(() => process.exit(0), 300);
 `;
 
-for (const [exitCode, shutdown] of [
-  [0, null],
-  [7, null],
-  [0, orphaningShutdown],
+for (const [exitCode, shutdown, packages] of [
+  [0, null, ["ddp-client"]],
+  [7, null, []],
+  [0, orphaningShutdown, ["ddp-server"]],
 ]) {
   test(
     `package runner drains output and stops ${shutdown ? "every process its launcher started" : "its launcher"} after driver exit ${exitCode}`,
@@ -102,6 +102,7 @@ for (const [exitCode, shutdown] of [
           `#!/usr/bin/env node
 if (process.argv[2] === '--version') process.exit(0);
 require('node:fs').writeFileSync('launcher.pid', String(process.pid));
+require('node:fs').writeFileSync('launcher.args', JSON.stringify(process.argv.slice(2)));
 const port = Number(process.argv[process.argv.indexOf('-p') + 1]);
 const server = require('node:http').createServer((_req, res) => res.end('ready'));
 server.listen(port, '127.0.0.1', () => {
@@ -131,7 +132,7 @@ fetch(process.env.URL).then(async response => {
 `,
         );
 
-        runner = spawn("bash", [path.join(driverDir, "run.sh"), "ddp-client"], {
+        runner = spawn("bash", [path.join(driverDir, "run.sh"), ...packages], {
           cwd: root,
           env: {
             ...process.env,
@@ -155,6 +156,8 @@ fetch(process.env.URL).then(async response => {
         });
         launcherPid = Number(await fs.readFile(path.join(root, "launcher.pid"), "utf8"));
         assert.deepEqual(result, { code: exitCode, signal: null }, output);
+        const args = JSON.parse(await fs.readFile(path.join(root, "launcher.args"), "utf8"));
+        assert.ok(args.includes("--once"), "the console runner must disable file watching");
         assert.match(output, /output after readiness/);
         if (!shutdown) assert.match(output, /launcher shutdown complete/);
         assert.doesNotMatch(output, /EPIPE/);

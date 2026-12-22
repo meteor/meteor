@@ -129,11 +129,13 @@ export METEOR_NO_DEPRECATION=true
 # started that outlive it, such as an npm install begun while it shut down.
 OUTPUT_FIFO="$(mktemp -u "${TMPDIR:-/tmp}/test-in-console.XXXXXX")"
 mkfifo "$OUTPUT_FIFO"
+# The console driver runs one suite. Watching the temporary app would let
+# its removal during shutdown trigger another build after the tests finish.
 set -m
 if [ "$#" -gt 0 ]; then
-  ./meteor test-packages --driver-package test-in-console -p "${TEST_PORT}" --exclude "${TEST_PACKAGES_EXCLUDE:-}" "$1" > "$OUTPUT_FIFO" &
+  ./meteor test-packages --once --driver-package test-in-console -p "${TEST_PORT}" --exclude "${TEST_PACKAGES_EXCLUDE:-}" "$1" > "$OUTPUT_FIFO" &
 else
-  ./meteor test-packages --driver-package test-in-console -p "${TEST_PORT}" --exclude "${TEST_PACKAGES_EXCLUDE:-}" > "$OUTPUT_FIFO" &
+  ./meteor test-packages --once --driver-package test-in-console -p "${TEST_PORT}" --exclude "${TEST_PACKAGES_EXCLUDE:-}" > "$OUTPUT_FIFO" &
 fi
 EXEC_PID=$!
 set +m
