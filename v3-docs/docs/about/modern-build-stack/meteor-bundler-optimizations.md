@@ -14,6 +14,7 @@ The Meteor bundler is made up of key components that enhance your experience in 
 - [**Watcher**](#watcher): Meteor now uses [`@parcel/watcher`](https://github.com/parcel-bundler/watcher) for a faster, more stable watch experience via native recursive file watching across all OS.
 - [**Production dependency copying**](#production-dependency-copying): Avoid retaining rebuild state for a fresh server bundle.
 - [**Tool runtime cache**](#tool-runtime-cache): Skip repeated Reify checks for unchanged tool code.
+- [**Rust Reify**](#rust-reify): Use the optional native compiler for eligible module rewrites.
 - [**.meteorignore**](#meteorignore): Exclude files and directories from the bundler to reduce build and watch overhead.
 
 ## Quick start
@@ -86,11 +87,31 @@ This setting follows the same defaults as `fastDependencyCopy`. You can disable 
 
 Restart the CLI after changing this setting. The existing `METEOR_TOOL_ENABLE_REIFY_RUNTIME_CACHE` environment variable takes precedence over `METEOR_MODERN` and `package.json` for this cache. Set it to `false` to disable the cache for one command. `METEOR_REIFY_CACHE_DIR` controls the separate server runtime cache.
 
+## Rust Reify
+
+In this experiment, modern Meteor tries Rust when Reify rewrites JavaScript after SWC. The current dev bundle still uses JavaScript in the CLI, server loader and import scanner. The biggest opportunity is a cold start with many modules to rewrite. A warm restart can skip the work entirely.
+
+Reify uses JavaScript if the optional native package is unavailable or a file needs an unsupported feature. The Babel plugin and the module runtime still use JavaScript. Rspack handles application code delegated to it.
+
+To keep the other modern optimizations enabled and use JavaScript for Reify, restart Meteor after setting:
+
+```json
+{
+  "meteor": {
+    "modern": {
+      "rustReify": false
+    }
+  }
+}
+```
+
+For a single command, `REIFY_ENGINE=js meteor run` overrides the app setting. `REIFY_ENGINE=shadow` compares successful native rewrites with JavaScript and uses the JavaScript result. A mismatch stops compilation.
+
 ## Requirements
 
 **Meteor Bundler optimizations are backward compatible**, meaning enabling modern will not introduce breaking changes to your app’s development experience.
 
-These optimizations apply modern behavior by default and **fall back** to the previous approach if any error is encountered. For example, **SWC** compiles each file in your project, but if a syntax error appears due to an SWC incompatibility like nested imports or a missing plugin, it falls back to the **legacy Babel** transpiler configuration for Meteor and your project.
+Meteor can fall back to your existing Babel configuration when SWC cannot parse a file, for example when it contains a nested static import. Compiler and plugin failures still surface as errors.
 
 To encourage a standard structure and syntax, the next section guide you on getting the most performance from the SWC transpiler and on migrating specific plugins from legacy Babel to make your project SWC compliant.
 

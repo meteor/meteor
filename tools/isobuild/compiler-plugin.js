@@ -12,7 +12,7 @@ import {readAndWatchFileWithHash, sha1, WatchSet,} from '../fs/watch';
 import LRUCache from 'lru-cache';
 import {sourceMapLength} from '../utils/utils.js';
 import {Console} from '../console/console.js';
-import ImportScanner from './import-scanner';
+import ImportScanner, { reifyCacheKey } from './import-scanner';
 import {cssToCommonJS} from "./css-modules";
 import Resolver from "./resolver";
 import {optimisticHashOrNull, optimisticStatOrNull,} from "../fs/optimistic";
@@ -1788,6 +1788,7 @@ export class PackageSourceBatch {
     }));
     const cacheKeySuffix = sha1(JSON.stringify({
       LINKER_CACHE_SALT,
+      reify: reifyCacheKey(),
       fileHashes
     }));
     const cacheKey = `${cacheKeyPrefix}_${cacheKeySuffix}`;

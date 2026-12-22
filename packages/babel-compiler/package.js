@@ -6,7 +6,10 @@ Package.describe({
 });
 
 Npm.depends({
-  '@meteorjs/babel': '7.20.1',
+  '@meteorjs/babel': '7.20.2',
+  // The post-SWC step imports the compiler directly. The published Babel
+  // wrapper still has its own JS dependency until the paired release.
+  '@meteorjs/reify': '0.26.0-beta.0',
   'json5': '2.2.3',
   "@meteorjs/swc-core": "1.16.2",
 });

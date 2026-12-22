@@ -3,7 +3,7 @@ const path = require('path');
 const { createHash } = require("crypto");
 const Module = module.constructor;
 
-module.exports = function enable ({ cachePath, createLoader = true, wrapCompiler } = {}) {
+module.exports = function enable ({ cachePath, createLoader = true, wrapCompiler, native = true } = {}) {
   let cacheEnabled = !!cachePath;
   let cacheEntries = Object.create(null);
 
@@ -46,43 +46,21 @@ module.exports = function enable ({ cachePath, createLoader = true, wrapCompiler
     return resolved.then(() => require(id));
   };
 
-  const reifyVersion = require("@meteorjs/reify/package.json").version;
-  const reifyAcornParse = require("@meteorjs/reify/lib/parsers/acorn").parse;
-  const reifyBabelParse = require("@meteorjs/reify/lib/parsers/babel").parse;
-  const reifyCompile = require("@meteorjs/reify/lib/compiler").compile;
+  const reify = createReifyCompiler();
 
-  function compileContent (content) {
-    let identical = true;
-
-    let result;
-    try {
-      result = reifyCompile(content, {
-        parse: reifyAcornParse,
-        generateLetDeclarations: false,
-        ast: false,
-      });
-      if (!result.identical) {
-        identical = false;
-        content = result.code;
-      }
-    } catch (acornError) {
-      // Fallback: Babel
-      result = reifyCompile(content, {
-        parse: reifyBabelParse,
-        generateLetDeclarations: false,
-        ast: false,
-      });
-      if (!result.identical) {
-        identical = false;
-        content = result.code;
-      }
-    }
-
-    return { content, identical };
+  function compileContent (content, useNative = native) {
+    const { code, identical } = reify.compile(content, {
+      native: useNative,
+      generateLetDeclarations: false,
+      ast: false,
+    });
+    return { content: identical ? content : code, identical };
   }
 
   // The tool can cache unchanged inputs without replacing Node's file loader.
-  const compile = wrapCompiler ? wrapCompiler(compileContent, reifyVersion) : compileContent;
+  const compile = wrapCompiler
+    ? wrapCompiler(compileContent, reify.cacheKey)
+    : content => compileContent(content);
   const _compile = Mp._compile;
   Mp._compile = function (content, filename, options) {
     // When cache is enabled, the file has already been compiled
@@ -98,7 +76,7 @@ module.exports = function enable ({ cachePath, createLoader = true, wrapCompiler
     Module._extensions['.js'] = function (module, filename) {
       let stat = fs.statSync(filename);
       let baseKey = createHash("sha1")
-        .update(`${reifyVersion}\0${filename}\0${stat.mtimeMs}\0${stat.ino}\0${stat.size}\0`)
+        .update(`${reify.cacheKey}\0${native}\0${filename}\0${stat.mtimeMs}\0${stat.ino}\0${stat.size}\0`)
         .digest('hex');
 
       // When files don't use import/export, there is no reason to store
@@ -152,3 +130,41 @@ module.exports = function enable ({ cachePath, createLoader = true, wrapCompiler
     });
   }
 }
+
+// This file also ships in server bundles. The import scanner uses the same
+// parser policy without installing any Node hooks.
+function createReifyCompiler() {
+  const { compile } = require("@meteorjs/reify/lib/compiler");
+  const acorn = require("@meteorjs/reify/lib/parsers/acorn");
+  const babel = require("@meteorjs/reify/lib/parsers/babel");
+  const { version } = require("@meteorjs/reify/package.json");
+
+  // Older releases have no syntax callback. Catch only the parser itself,
+  // never a compiler failure (which can also be a SyntaxError).
+  function parseLegacy(source) {
+    try {
+      return acorn.parse(source);
+    } catch (error) {
+      if (!(error instanceof SyntaxError) || !Number.isInteger(error.pos)) throw error;
+      return babel.parse(source);
+    }
+  }
+
+  const parse = compile.acceptsAcornFallback ? acorn.parse : parseLegacy;
+  return {
+    cacheKey: JSON.stringify([
+      "reify-2", version, acorn.version, babel.version,
+      process.env.REIFY_ENGINE, process.env.REIFY_TLA === "true",
+    ]),
+    compile(source, options) {
+      // Object spread would inject a Babel helper import before this file
+      // has installed module.link in the compiled server bootstrap.
+      return compile(source, Object.assign({}, options, {
+        parse,
+        onAcornSyntaxError: babel.parse,
+      }));
+    },
+  };
+}
+
+module.exports.createReifyCompiler = createReifyCompiler;

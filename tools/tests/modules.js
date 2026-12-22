@@ -6,6 +6,42 @@ var MONGO_LISTENING = {
   stdout: ' [initandlisten] waiting for connections on port',
 };
 
+selftest.define('modules - retry scanner input after a compiler failure', async function () {
+  const assert = require('node:assert/strict');
+  const files = require('../fs/files');
+  const { sha1 } = require('../fs/watch');
+  const ImportScanner = require('../isobuild/import-scanner').default;
+  const acorn = require('@meteorjs/reify/lib/parsers/acorn');
+  const sourceRoot = files.mkdtemp('module-retry');
+  const cacheDir = files.pathJoin(sourceRoot, 'cache');
+  const bundleArch = 'web.browser';
+  const data = Buffer.from('require("./dependency.js");');
+  const name = 'retry' + sha1(sourceRoot);
+  files.writeFile(files.pathJoin(sourceRoot, 'dependency.js'), `export const ${name} = 42;`);
+  async function scan() {
+    const scanner = new ImportScanner({ sourceRoot, cacheDir, bundleArch, extensions: ['.js'] });
+    await scanner.addInputFiles([{ type: 'js', sourcePath: 'main.js', data, hash: sha1(data) }]);
+    await scanner.scanImports();
+    return scanner.getOutputFiles().find(file => file.absModuleId === '/dependency.js');
+  }
+
+  const fault = Object.assign(new Error('scanner read failed'), { code: 'EIO' });
+  const previous = acorn.options.onToken;
+  try {
+    acorn.options.onToken = token => {
+      if (token.value === name) throw fault;
+    };
+    await assert.rejects(scan, error => error === fault);
+    assert.deepEqual(files.readdir(files.pathJoin(cacheDir, bundleArch)), []);
+  } finally {
+    if (previous === undefined) delete acorn.options.onToken;
+    else acorn.options.onToken = previous;
+  }
+  const recovered = await scan();
+  assert.ok(recovered.dataString.includes('module.export('));
+  assert.ok(recovered.dataString.includes(name));
+});
+
 selftest.define('modules - scan relative imports of an external npm dependency', async function () {
   const assert = require('node:assert/strict');
   const files = require('../fs/files');

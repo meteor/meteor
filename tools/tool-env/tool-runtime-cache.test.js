@@ -1,7 +1,7 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { shouldCache, wrapToolCompiler } = require("./tool-runtime-cache");
+const { getToolModernConfig, shouldCache, wrapToolCompiler } = require("./tool-runtime-cache");
 const { resolveModernConfig } = require("./modern-config");
 
 const nextTurn = () => new Promise(resolve => setImmediate(resolve));
@@ -35,9 +35,11 @@ test("bootstrap finds the owning app and respects independent opt-outs", () => {
     [undefined, true, true], [true, true, true], [false, false, false],
     [{ toolRuntimeCache: false }, false, true],
     [{ fastDependencyCopy: false }, true, false],
+    [{ rustReify: false }, true, true],
   ]) {
     fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ meteor: { modern } }));
     expect(shouldCache()).toBe(cache);
+    expect(getToolModernConfig().rustReify).toBe(modern !== false && modern?.rustReify !== false);
     expect(resolveModernConfig(modern)).toMatchObject({
       toolRuntimeCache: cache, fastDependencyCopy: copy,
     });

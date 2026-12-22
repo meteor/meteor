@@ -6,8 +6,14 @@ Package.describe({
 });
 
 Npm.depends({
-  "@meteorjs/reify": "0.25.4",
+  "@meteorjs/reify": "0.26.0-beta.0",
   "meteor-babel-helpers": "0.0.3",
+});
+
+// This package only enables the JavaScript runtime. The server loader
+// installs its own compiler for the deployment platform.
+Npm.strip({
+  "@meteorjs": ["/reify-native-"],
 });
 
 Package.onUse(function(api) {

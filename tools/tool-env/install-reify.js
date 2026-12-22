@@ -7,7 +7,12 @@ require("../static-assets/server/runtime.js")({
   wrapCompiler(compile, version) {
     // Load the config after Reify enables module.link. In a published tool
     // Babel can introduce helper imports even in plain CommonJS modules.
-    const { shouldCache, wrapToolCompiler } = require("./tool-runtime-cache");
-    return shouldCache() ? wrapToolCompiler(root, compile, version) : compile;
+    const { getToolModernConfig, shouldCache, wrapToolCompiler } = require("./tool-runtime-cache");
+    const modern = getToolModernConfig();
+    const native = !!modern.rustReify;
+    const compileTool = content => compile(content, native);
+    return shouldCache(modern)
+      ? wrapToolCompiler(root, compileTool, `${version}:${native}`)
+      : compileTool;
   },
 });

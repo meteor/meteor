@@ -24,9 +24,9 @@ There are three places SWC is wired into the codebase:
 
 1. **`packages/babel-compiler`**, the transpiler entry point.
    - Depends on `@meteorjs/swc-core` (see `package.js`).
-   - `babel-compiler.js` requires `@meteorjs/swc-core` and exposes `compileWithSwc(source, swcOptions, { features })`. The output is post-processed by `@meteorjs/reify` so module compilation, nested imports, top-level await, and modern/legacy targets match Babel's behavior.
+   - `babel-compiler.js` requires `@meteorjs/swc-core` and calls `compileWithSwc(source, swcOptions, { features, native })`. The output is post-processed by `@meteorjs/reify` so module compilation, nested imports, top-level await, and modern/legacy targets match Babel's behavior.
    - `initializeMeteorAppSwcrc` resolves the user's SWC config, in this order: `.swcrc`, `swc.config.js`, `swc.config.ts`. Dynamic (`.js` / `.ts`) configs are read, transpiled to CJS (using SWC itself), then evaluated. The resolved config is cached against the file's mtime plus a content hash.
-   - `BabelCompiler` exports a `SwcCompiler` variant used when modern mode is enabled (`Meteor.modern: true` or `METEOR_MODERN=`). When SWC cannot handle a file, the compiler falls back to Babel and logs `[Transpiler] Used SWC` / `Used Babel` lines under verbose mode.
+   - `BabelCompiler` exports a `SwcCompiler` variant used when modern mode is enabled (`meteor.modern: true` or `METEOR_MODERN=`). An SWC syntax diagnostic or an Acorn syntax rejection can select Babel. Installation failures, transform exceptions and native comparison failures stop compilation. Verbose mode logs `[Transpiler] Used SWC` / `Used Babel` lines.
 
 2. **`packages/standard-minifier-js`**, the minifier entry point.
    - Depends on `@meteorjs/swc-core`.
@@ -35,6 +35,33 @@ There are three places SWC is wired into the codebase:
 3. **`npm-packages/meteor-rspack`**, the bundler-side integration.
    - The bundler uses Rspack's `swc-loader`, which depends on a peer-installed `@swc/core` (see `peerDependencies` in `package.json`).
    - `lib/swc.js` reads the same `.swcrc` / `swc.config.js` / `swc.config.ts` family for the loader, and `lib/localDependenciesHelpers.js` parses the user's `rspack.config.js` with `@swc/core` to discover local plugin files that should invalidate the persistent cache.
+
+### Trying the native Reify compiler
+
+This experiment uses the published Reify prerelease for the post-SWC
+step. The tool and server loaders and import scanner also pass the native
+option, but the current dev bundle has JS-only Reify. Set
+`meteor.modern.rustReify` to `false` to disable just this request. The
+wrapper loads the optional addon matching its own version and the machine
+running the compiler.
+Unsupported inputs and unavailable addons use JavaScript. The Babel AST
+plugin, module runtime and minifier visitors still run in JavaScript.
+
+Before shipping, publish the matching `@meteorjs/babel` wrapper from
+`npm-packages/meteor-babel`. The current published wrapper still loads
+Reify 0.25.4. Align the exact Reify pin in both dev bundle manifests,
+the wrapper, `babel-compiler`, `modules` and `standard-minifier-js`. Update
+the tool and `babel-compiler` to the same wrapper together. Then
+[rebuild the dev bundle](../../../DEVELOPMENT.md)
+and the `ecmascript` and `typescript` plugin images together. Check the
+resolved `@meteorjs/reify/package.json` from each plugin and from Babel:
+an old nested copy can survive a change to the direct dependency.
+
+Restart with `REIFY_ENGINE=shadow` to compare accepted transforms with JS,
+`auto` to request Rust from any capable compiler, or `js` to force rollback.
+These process overrides take precedence over the host request. Inspect
+`@meteorjs/reify/node/engine` statistics in each compiler process and
+installation. A warm cache can skip compilation altogether.
 
 ### `@swc/core` vs `@meteorjs/swc-core`
 
