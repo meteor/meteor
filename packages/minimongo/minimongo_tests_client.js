@@ -528,6 +528,8 @@ Tinytest.add('minimongo - selector_compiler', test => {
   nomatch({a: {$gt: {x: [2, 3, 4]}}}, {a: {x: [2, 3, 4]}});
   nomatch({a: {$lt: {x: [2, 3, 4]}}}, {a: {x: [2, 3, 4]}});
   match({a: {$gte: {x: [2, 3, 4]}}}, {a: {x: [2, 3, 4]}});
+  match({v: {$gt: {z: 1}}}, {v: {a: 'x'}});
+  nomatch({v: {$gt: {a: 'x'}}}, {v: {z: 1}});
   match({a: {$lte: {x: [2, 3, 4]}}}, {a: {x: [2, 3, 4]}});
 
   nomatch({a: {$gt: [2, 3]}}, {a: [1, 2]}); // tested against mongodb
@@ -1992,7 +1994,7 @@ Tinytest.add('minimongo - ordering', test => {
     1, 2.2, 3,
     '03', '1', '11', '2', 'a', 'aaa',
     {}, {a: 2}, {a: 3}, {a: 3, b: 4}, {b: 4}, {b: 4, a: 3},
-    {b: {}}, {b: [1, 2, 3]}, {b: [1, 2, 4]},
+    {a: 'x'}, {b: {}}, {b: [1, 2, 3]}, {b: [1, 2, 4]},
     [], [1, 2], [1, 2, 3], [1, 2, 4], [1, 2, '4'], [1, 2, [4]],
     shortBinary, longBinary1, longBinary2,
     new MongoID.ObjectID('1234567890abcd1234567890'),
@@ -2030,6 +2032,9 @@ Tinytest.add('minimongo - ordering', test => {
   verify([{a: 1, b: 1}, ['a', 'b'],
     [['a', 'asc'], ['b', 'asc']]],
   [{c: 1}, {a: 1, b: 2}, {a: 1, b: 3}, {a: 2, b: 0}]);
+
+  verify({v: 1}, [{v: {z: 1}}, {v: {a: 'x'}}]);
+  verify({v: -1}, [{v: {a: 'x'}}, {v: {z: 1}}]);
 
   test.throws(() => {
     new Minimongo.Sorter('a');
@@ -2667,14 +2672,24 @@ Tinytest.addAsync('minimongo - modify', async test => {
   await modify({a: 1, b: 2}, {$min: {b: 1}}, {a: 1, b: 1});
   await modify({a: 1, b: 2}, {$min: {b: 3}}, {a: 1, b: 2});
   await modify({a: 1, b: 2}, {$min: {c: 10}}, {a: 1, b: 2, c: 10});
-  await exception({a: 1}, {$min: {a: '10'}});
-  await exception({a: 1}, {$min: {a: true}});
-  await exception({a: 1}, {$min: {a: [10]}});
-  await exception({a: '1'}, {$min: {a: 10}});
-  await exception({a: [1]}, {$min: {a: 10}});
-  await exception({a: {}}, {$min: {a: 10}});
-  await exception({a: false}, {$min: {a: 10}});
-  await exception({a: null}, {$min: {a: 10}});
+  await modify({a: 1}, {$min: {a: '10'}}, {a: 1});
+  await modify({a: 1}, {$min: {a: true}}, {a: 1});
+  await modify({a: 1}, {$min: {a: [10]}}, {a: 1});
+  await modify({a: '1'}, {$min: {a: 10}}, {a: 10});
+  await modify({a: [1]}, {$min: {a: 10}}, {a: 10});
+  await modify({a: {}}, {$min: {a: 10}}, {a: 10});
+  await modify({a: false}, {$min: {a: 10}}, {a: 10});
+  await modify({a: null}, {$min: {a: 10}}, {a: null});
+  await modify({a: new Date(2020, 0)}, {$min: {a: new Date(2019, 0)}}, {a: new Date(2019, 0)});
+  await modify({a: new Date(2020, 0)}, {$min: {a: new Date(2021, 0)}}, {a: new Date(2020, 0)});
+  await modify({}, {$min: {a: new Date(2021, 0)}}, {a: new Date(2021, 0)});
+  await modify({a: 'b'}, {$min: {a: 'a'}}, {a: 'a'});
+  await modify({a: 'b'}, {$min: {a: 'c'}}, {a: 'b'});
+  await modify({a: [1, 2]}, {$min: {a: [1, 3]}}, {a: [1, 2]});
+  await modify({a: {b: 1}}, {$min: {a: {b: 2}}}, {a: {b: 1}});
+  await modify({v: {a: 'x'}}, {$min: {v: {z: 1}}}, {v: {z: 1}});
+  await exception({a: 1}, {$min: {a: {$b: 1}}});
+  await upsert({a: 1}, {$min: {b: new Date(2021, 0)}}, {a: 1, b: new Date(2021, 0)});
   await modify({a: [1, 2]}, {$min: {'a.1': 1}}, {a: [1, 1]});
   await modify({a: [1, 2]}, {$min: {'a.1': 3}}, {a: [1, 2]});
   await modify({a: [1, 2]}, {$min: {'a.2': 10}}, {a: [1, 2, 10]});
@@ -2708,21 +2723,31 @@ Tinytest.addAsync('minimongo - modify', async test => {
   await modify({a: 1, b: 2}, {$max: {b: 1}}, {a: 1, b: 2});
   await modify({a: 1, b: 2}, {$max: {b: 3}}, {a: 1, b: 3});
   await modify({a: 1, b: 2}, {$max: {c: 10}}, {a: 1, b: 2, c: 10});
-  await exception({a: 1}, {$max: {a: '10'}});
-  await exception({a: 1}, {$max: {a: true}});
-  await exception({a: 1}, {$max: {a: [10]}});
-  await exception({a: '1'}, {$max: {a: 10}});
-  await exception({a: [1]}, {$max: {a: 10}});
-  await exception({a: {}}, {$max: {a: 10}});
-  await exception({a: false}, {$max: {a: 10}});
-  await exception({a: null}, {$max: {a: 10}});
+  await modify({a: 1}, {$max: {a: '10'}}, {a: '10'});
+  await modify({a: 1}, {$max: {a: true}}, {a: true});
+  await modify({a: 1}, {$max: {a: [10]}}, {a: [10]});
+  await modify({a: '1'}, {$max: {a: 10}}, {a: '1'});
+  await modify({a: [1]}, {$max: {a: 10}}, {a: [1]});
+  await modify({a: {}}, {$max: {a: 10}}, {a: {}});
+  await modify({a: false}, {$max: {a: 10}}, {a: false});
+  await modify({a: null}, {$max: {a: 10}}, {a: 10});
+  await modify({a: new Date(2020, 0)}, {$max: {a: new Date(2019, 0)}}, {a: new Date(2020, 0)});
+  await modify({a: new Date(2020, 0)}, {$max: {a: new Date(2021, 0)}}, {a: new Date(2021, 0)});
+  await modify({}, {$max: {a: new Date(2021, 0)}}, {a: new Date(2021, 0)});
+  await modify({a: 'b'}, {$max: {a: 'a'}}, {a: 'b'});
+  await modify({a: 'b'}, {$max: {a: 'c'}}, {a: 'c'});
+  await modify({a: [1, 2]}, {$max: {a: [1, 3]}}, {a: [1, 3]});
+  await modify({a: {b: 1}}, {$max: {a: {b: 2}}}, {a: {b: 2}});
+  await modify({v: {a: 'x'}}, {$max: {v: {z: 1}}}, {v: {a: 'x'}});
+  await exception({a: 1}, {$max: {a: {$b: 1}}});
+  await upsert({a: 1}, {$max: {b: new Date(2021, 0)}}, {a: 1, b: new Date(2021, 0)});
   await modify({a: [1, 2]}, {$max: {'a.1': 3}}, {a: [1, 3]});
   await modify({a: [1, 2]}, {$max: {'a.1': 1}}, {a: [1, 2]});
   await modify({a: [1, 2]}, {$max: {'a.2': 10}}, {a: [1, 2, 10]});
   await modify({a: [1, 2]}, {$max: {'a.3': 10}}, {a: [1, 2, null, 10]});
   await modify({a: {b: 2}}, {$max: {'a.b': 3}}, {a: {b: 3}});
   await modify({a: {b: 2}}, {$max: {'a.c': 10}}, {a: {b: 2, c: 10}});
-  await exception({}, {$max: {_id: 1}});
+  await modify({_id: 'x'}, {$max: {_id: 1}}, {_id: 'x'});
 
   // $set
   await modify({a: 1, b: 2}, {$set: {a: 10}}, {a: 10, b: 2});

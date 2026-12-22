@@ -2014,42 +2014,18 @@ const MODIFIERS = {
     }
   },
   $min(target, field, arg) {
-    if (typeof arg !== 'number') {
-      throw MinimongoError('Modifier $min allowed for numbers only', {field});
-    }
+    assertHasValidFieldNames(arg);
 
-    if (hasOwn.call(target, field)) {
-      if (typeof target[field] !== 'number') {
-        throw MinimongoError(
-          'Cannot apply $min modifier to non-number',
-          {field}
-        );
-      }
-
-      if (target[field] > arg) {
-        setOwnProperty(target, field, arg);
-      }
-    } else {
+    if (!hasOwn.call(target, field) ||
+        LocalCollection._f._cmp(arg, target[field]) < 0) {
       setOwnProperty(target, field, arg);
     }
   },
   $max(target, field, arg) {
-    if (typeof arg !== 'number') {
-      throw MinimongoError('Modifier $max allowed for numbers only', {field});
-    }
+    assertHasValidFieldNames(arg);
 
-    if (hasOwn.call(target, field)) {
-      if (typeof target[field] !== 'number') {
-        throw MinimongoError(
-          'Cannot apply $max modifier to non-number',
-          {field}
-        );
-      }
-
-      if (target[field] < arg) {
-        setOwnProperty(target, field, arg);
-      }
-    } else {
+    if (!hasOwn.call(target, field) ||
+        LocalCollection._f._cmp(arg, target[field]) > 0) {
       setOwnProperty(target, field, arg);
     }
   },
