@@ -6,6 +6,42 @@ var MONGO_LISTENING = {
   stdout: ' [initandlisten] waiting for connections on port',
 };
 
+selftest.define('modules - retry scanner input after a compiler failure', async function () {
+  const assert = require('node:assert/strict');
+  const files = require('../fs/files');
+  const { sha1 } = require('../fs/watch');
+  const ImportScanner = require('../isobuild/import-scanner').default;
+  const acorn = require('@meteorjs/reify/lib/parsers/acorn');
+  const sourceRoot = files.mkdtemp('module-retry');
+  const cacheDir = files.pathJoin(sourceRoot, 'cache');
+  const bundleArch = 'web.browser';
+  const data = Buffer.from('require("./dependency.js");');
+  const name = 'retry' + sha1(sourceRoot);
+  files.writeFile(files.pathJoin(sourceRoot, 'dependency.js'), `export const ${name} = 42;`);
+  async function scan() {
+    const scanner = new ImportScanner({ sourceRoot, cacheDir, bundleArch, extensions: ['.js'] });
+    await scanner.addInputFiles([{ type: 'js', sourcePath: 'main.js', data, hash: sha1(data) }]);
+    await scanner.scanImports();
+    return scanner.getOutputFiles().find(file => file.absModuleId === '/dependency.js');
+  }
+
+  const fault = Object.assign(new Error('scanner read failed'), { code: 'EIO' });
+  const previous = acorn.options.onToken;
+  try {
+    acorn.options.onToken = token => {
+      if (token.value === name) throw fault;
+    };
+    await assert.rejects(scan, error => error === fault);
+    assert.deepEqual(files.readdir(files.pathJoin(cacheDir, bundleArch)), []);
+  } finally {
+    if (previous === undefined) delete acorn.options.onToken;
+    else acorn.options.onToken = previous;
+  }
+  const recovered = await scan();
+  assert.ok(recovered.dataString.includes('module.export('));
+  assert.ok(recovered.dataString.includes(name));
+});
+
 selftest.define('modules - scan relative imports of an external npm dependency', async function () {
   const assert = require('node:assert/strict');
   const files = require('../fs/files');
@@ -37,6 +73,75 @@ async function startRun(sandbox) {
   await run.match('MongoDB');
   return run;
 }
+
+selftest.define('modules - keep server imports live across module.useNode', async function () {
+  const s = new Sandbox({ fakeMongo: true });
+  await s.init();
+  await s.createApp('myapp', 'package-tests', { dontPrepareApp: true });
+  s.cd('myapp');
+  s.write('.meteor/packages', 'meteor-base\nmodules\necmascript\n');
+  const pkg = JSON.parse(s.read('package.json'));
+  pkg.dependencies['live-counter'] = '1.0.0';
+  s.write('package.json', JSON.stringify(pkg));
+  s.mkdir('node_modules/live-counter');
+  // Without "type": "module", Meteor leaves this file to Node's Reify hook.
+  s.write('node_modules/live-counter/package.json', JSON.stringify({
+    name: 'live-counter', version: '1.0.0', main: 'index.js',
+  }));
+  s.write('node_modules/live-counter/index.js', `
+    global.counterLoads = (global.counterLoads || 0) + 1;
+    export let value = 7;
+    export function bump() { value++; }
+  `);
+  s.write('node_modules/live-counter/renamed.js', `
+    export { value as current, bump } from './index.js';
+  `);
+  s.write('node_modules/live-counter/all.js', `
+    export * from './renamed.js';
+  `);
+  s.write('node_modules/live-counter/plain.js', `
+    Object.defineProperty(exports, 'lazy', {
+      enumerable: true,
+      get() { throw new Error('unexpected getter read'); }
+    });
+  `);
+  s.write('node_modules/live-counter/broken.js', `
+    global.failedLoads = (global.failedLoads || 0) + 1;
+    throw global.loadError;
+  `);
+  s.mkdir('server');
+  s.write('server/main.js', `
+    import { value, bump } from 'live-counter';
+    import * as counter from 'live-counter';
+    import { current } from 'live-counter/renamed.js';
+    import * as all from 'live-counter/all.js';
+    const assert = require('assert');
+    const direct = require('live-counter');
+    const read = () => [direct.value, value, counter.value, current, all.current];
+    assert.strictEqual(direct.bump, bump);
+    assert.strictEqual(bump, all.bump);
+    assert.deepStrictEqual(read(), [7, 7, 7, 7, 7]);
+    bump();
+    assert.deepStrictEqual(read(), [8, 8, 8, 8, 8]);
+    await Promise.resolve();
+    all.bump();
+    assert.deepStrictEqual(read(), [9, 9, 9, 9, 9]);
+    assert.strictEqual(global.counterLoads, 1);
+    const plain = require('live-counter/plain.js');
+    assert.strictEqual(plain, require('live-counter/plain.js'));
+    global.loadError = new Error('failed to load counter');
+    assert.throws(() => require('live-counter/broken.js'), e => e === global.loadError);
+    assert.strictEqual(global.failedLoads, 1);
+    console.log('live counter verified');
+    process.exit(0);
+  `);
+
+  const run = s.run('--once', '--raw-logs');
+  await run.tellMongo(MONGO_LISTENING);
+  run.waitSecs(60);
+  await run.match('live counter verified');
+  await run.expectExit(0);
+});
 
 selftest.define('modules - test legacy app', async function() {
   // Enable legacy transpiler for testing as babel compiler is used.

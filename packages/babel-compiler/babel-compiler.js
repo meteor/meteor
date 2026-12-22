@@ -4,35 +4,38 @@ var JSON5 = Npm.require("json5");
 // milliseconds to load, and every build-plugin image that includes
 // babel-compiler would otherwise pay that cost at plugin initialization
 // even if it never transpiles anything (e.g. minifier plugins).
-// A failure to load one of these dependencies is an installation problem,
-// not a compilation problem, so it must not be swallowed by the
-// SWC-to-Babel fallback in processOneFileForTarget.
-function requireCompilerDependency(name) {
-  try {
-    return Npm.require(name);
-  } catch (error) {
-    error.compilerDependencyLoadFailure = true;
-    throw error;
-  }
-}
-
 let SWC = null;
 function getSWC() {
-  return SWC || (SWC = requireCompilerDependency("@meteorjs/swc-core"));
+  return SWC || (SWC = Npm.require("@meteorjs/swc-core"));
 }
 
-let reifyCompile = null;
-function getReifyCompile() {
-  return reifyCompile ||
-    (reifyCompile =
-      requireCompilerDependency("@meteorjs/reify/lib/compiler").compile);
+// Only a parser can request a retry. A transform may throw a SyntaxError
+// even after both parsers have accepted the file.
+class UnsupportedSyntax extends Error {}
+
+function onAcornSyntaxError(source, error) {
+  throw new UnsupportedSyntax(error.message);
 }
 
-let reifyAcornParse = null;
-function getReifyAcornParse() {
-  return reifyAcornParse ||
-    (reifyAcornParse =
-      requireCompilerDependency("@meteorjs/reify/lib/parsers/acorn").parse);
+let reify;
+function getReify() {
+  if (reify) return reify;
+  const { compile } = Npm.require("@meteorjs/reify/lib/compiler");
+  const acorn = Npm.require("@meteorjs/reify/lib/parsers/acorn");
+  const { version } = Npm.require("@meteorjs/reify/package.json");
+  function parseLegacy(source) {
+    try {
+      return acorn.parse(source);
+    } catch (error) {
+      if (!(error instanceof SyntaxError) || !Number.isInteger(error.pos)) throw error;
+      return onAcornSyntaxError(source, error);
+    }
+  }
+  return reify = {
+    compile,
+    parse: compile.acceptsAcornFallback ? acorn.parse : parseLegacy,
+    cacheKey: [version, acorn.version, process.env.REIFY_ENGINE, process.env.REIFY_TLA === 'true'],
+  };
 }
 var fs = Npm.require('fs');
 var path = Npm.require('path');
@@ -82,16 +85,27 @@ function compileWithBabel(source, babelOptions, cacheOptions) {
   });
 }
 
-function compileWithSwc(source, swcOptions = {}, { features }) {
+function compileWithSwc(source, swcOptions = {}, { features, native }) {
   return profile('SWC.compile', function () {
-    // Perform SWC transformation.
-    const transformed = getSWC().transformSync(source, swcOptions);
-
-    let content = transformed.code;
+    const swc = getSWC();
+    let transformed;
+    try {
+      transformed = swc.transformSync(source, swcOptions);
+    } catch (error) {
+      // SWC also uses GenericFailure for bad options and missing plugins.
+      if (error?.code === 'GenericFailure' &&
+          /\nCaused by:\s+Syntax Error\s*$/.test(error.message)) {
+        throw new UnsupportedSyntax(error.message);
+      }
+      throw error;
+    }
 
     // Preserve Meteor-specific features: reify modules, nested imports, and top-level await support.
-    const result = getReifyCompile()(content, {
-      parse: getReifyAcornParse(),
+    const { compile, parse } = getReify();
+    const result = compile(transformed.code, {
+      native,
+      parse,
+      onAcornSyntaxError,
       generateLetDeclarations: false,
       ast: false,
       // Enforce reify options for proper compatibility.
@@ -108,11 +122,14 @@ function compileWithSwc(source, swcOptions = {}, { features }) {
         generateLetDeclarations: true,
       }),
     });
-    content = result.code;
+    const map = JSON.parse(transformed.map);
+    if (!Array.isArray(map?.sources)) {
+      throw new Error(`Missing SWC source map for ${swcOptions.filename}`);
+    }
 
     return {
-      code: content,
-      map: JSON.parse(transformed.map),
+      code: result.code,
+      map,
       sourceType: 'module',
     };
   });
@@ -243,7 +260,8 @@ BCp.processOneFileForTarget = function (inputFile, source) {
   this._swcCache = this._swcCache || Object.create(null);
   this._swcIncompatible = this._swcIncompatible || Object.create(null);
 
-  if (typeof source !== "string") {
+  const generated = typeof source === "string";
+  if (!generated) {
     // Other compiler plugins can call processOneFileForTarget with a
     // source string that's different from inputFile.getContentsAsString()
     // if they've already done some processing.
@@ -459,7 +477,9 @@ BCp.processOneFileForTarget = function (inputFile, source) {
         const isAppCode = packageName == null && !isNodeModulesCode;
         const isPackageCode = packageName != null;
 
-        const transpConfig = getMeteorConfig()?.modern?.transpiler;
+        const modern = getMeteorConfig()?.modern;
+        const native = !!modern?.rustReify;
+        const transpConfig = modern?.transpiler;
         const hasModernTranspiler = transpConfig != null && transpConfig !== false;
         const shouldSkipSwc =
           !hasModernTranspiler ||
@@ -486,25 +506,17 @@ BCp.processOneFileForTarget = function (inputFile, source) {
                 transpConfig?.excludePackages || [],
               )));
 
-        // Segregate cache by target/arch: server (es2022), modern web (es2015),
-        // and legacy web (env.targets) all produce different SWC output. Without
-        // this, whichever arch compiles first poisons the cache for the others.
-        const swcTarget = isLegacyWebArch
-          ? 'legacy'
-          : (isNodeTarget ? 'es2022' : 'es2015');
-
-        const cacheKey = [
-          toBeAdded.hash,
-          lastModifiedSwcConfigTime,
-          swcTarget,
-          hasSwcHelpersAvailable,
-        ]
-          .filter(Boolean)
-          .join('-');
-        // Determine if SWC should be used based on package and file criteria.
-        const shouldUseSwc =
-          (!shouldSkipSwc || this.extraFeatures?.swc) &&
-          !this._swcIncompatible[cacheKey];
+        // Never reuse a syntax fallback or a compiled file across engines,
+        // generated inputs, source map paths or target-specific wrappers.
+        const allowSwc = !shouldSkipSwc || this.extraFeatures?.swc;
+        const cacheKey = allowSwc && crypto.createHash('sha256')
+          .update(JSON.stringify([
+            getReify().cacheKey, native, toBeAdded.hash, generated ? source : null,
+            filename, arch, lastModifiedSwcConfigTime, hasSwcHelpersAvailable,
+            !!features.modernBrowsers, !!features.topLevelAwait, !!features.compileForShell,
+          ]))
+          .digest('hex');
+        const shouldUseSwc = allowSwc && !this._swcIncompatible[cacheKey];
         let compilation;
         try {
           let usedSwc = false;
@@ -531,7 +543,7 @@ BCp.processOneFileForTarget = function (inputFile, source) {
             compilation = compileWithSwc(
               source,
               swcOptions,
-              { features },
+              { features, native },
             );
             // Save result in cache
             this.writeToSwcCache({ cacheKey, compilation });
@@ -555,13 +567,8 @@ BCp.processOneFileForTarget = function (inputFile, source) {
             });
           }
         } catch (e) {
-          if (e.compilerDependencyLoadFailure) {
-            // A broken SWC/reify installation should fail loudly rather
-            // than silently falling back to Babel for every file.
-            throw e;
-          }
+          if (!shouldUseSwc || !(e instanceof UnsupportedSyntax)) throw e;
           this._swcIncompatible[cacheKey] = true;
-          // If SWC fails, fall back to Babel
 
           babelOptions = setupBabelOptions();
           compilation = compileWithBabel(source, babelOptions, cacheOptions);

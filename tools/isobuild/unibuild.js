@@ -22,7 +22,8 @@ export class Unibuild {
     uses,
     implies,
     watchSet,
-    nodeModulesDirectories,
+    // The compiler omits nonportable npm dependencies on web targets.
+    nodeModulesDirectories = Object.create(null),
     declaredExports,
     resources,
   }) {

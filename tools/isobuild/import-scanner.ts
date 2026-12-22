@@ -13,6 +13,7 @@ import {findImportedModuleIdentifiers} from "./js-analyze.js";
 import {cssToCommonJS} from "./css-modules";
 import buildmessage from "../utils/buildmessage.js";
 import {Profile} from "../tool-env/profile";
+import {getMeteorConfig} from "../tool-env/meteor-config";
 import {
   mkdir_p,
   pathJoin,
@@ -46,9 +47,12 @@ import {
 } from "../fs/optimistic";
 
 import { wrap } from "optimism";
-const { compile: reifyCompile } = require("@meteorjs/reify/lib/compiler");
-const { parse: reifyAcornParse } = require("@meteorjs/reify/lib/parsers/acorn");
-const { parse: reifyBabelParse } = require("@meteorjs/reify/lib/parsers/babel");
+const reify = require("../static-assets/server/runtime.js").createReifyCompiler();
+const reifyCachePrefix = "reify-" + sha1(reify.cacheKey) + "-";
+
+export function reifyCacheKey() {
+  return reifyCachePrefix + (getMeteorConfig()?.modern?.rustReify ? "auto" : "js");
+}
 
 import Resolver, { Resolution } from "./resolver";
 import LRUCache from 'lru-cache';
@@ -75,11 +79,12 @@ function stripHashBang(dataString: string) {
   return dataString.replace(/^#![^\n]*/, "");
 }
 
-const reifyCompileWithCache = Profile("reifyCompileWithCache", wrap(function (
+const cachedReifyCompile = wrap(function (
   source,
   _hash,
   bundleArch,
   cacheFilePath,
+  native,
 ) {
   if (cacheFilePath) {
     try {
@@ -90,32 +95,14 @@ const reifyCompileWithCache = Profile("reifyCompileWithCache", wrap(function (
   }
 
   const isLegacy = isLegacyArch(bundleArch);
-  const reifyOptions = {
+  const result = reify.compile(stripHashBang(source), {
+    native,
     generateLetDeclarations: !isLegacy,
     avoidModernSyntax: isLegacy,
     enforceStrictMode: false,
     dynamicImport: true,
     ast: false,
-  };
-
-  let result;
-  try {
-    // First attempt: use Acorn
-    result = reifyCompile(stripHashBang(source), {
-      ...reifyOptions,
-      parse: reifyAcornParse,
-    }).code;
-  } catch (acornError) {
-    // Fallback: use Babel parser
-    // acorn may throw SyntaxError due to the lack of support for
-    // some features, but babel should still be able to parse the file
-    // For example, acorn don’t support JSX, only with acorn-jsx,
-    // but it isn’t included in Reify.
-    result = reifyCompile(stripHashBang(source), {
-      ...reifyOptions,
-      parse: reifyBabelParse,
-    }).code;
-  }
+  }).code;
 
   if (cacheFilePath) {
     Promise.resolve().then(
@@ -125,10 +112,23 @@ const reifyCompileWithCache = Profile("reifyCompileWithCache", wrap(function (
 
   return result;
 }, {
-  makeCacheKey(_source, hash, bundleArch) {
-    return JSON.stringify([hash, bundleArch]);
+  makeCacheKey(_source, hash, bundleArch, _cacheFilePath, native) {
+    return JSON.stringify([hash, bundleArch, native]);
   }
-}));
+});
+
+const reifyCompileWithCache = Profile("reifyCompileWithCache", function (
+  ...args: Parameters<typeof cachedReifyCompile>
+) {
+  try {
+    return cachedReifyCompile(...args);
+  } catch (error) {
+    // Optimism memoizes exceptions too. A transient failure must be
+    // retryable on the next build, even if the source hasn't changed.
+    cachedReifyCompile.forget(...args);
+    throw error;
+  }
+});
 
 class DefaultHandlers {
   private cacheDir?: string;
@@ -148,7 +148,7 @@ class DefaultHandlers {
   }
 
   getCacheFileName(file: RawFile) {
-    return this.cacheDir && pathJoin(this.cacheDir, "reify-" + file.hash + ".js");
+    return this.cacheDir && pathJoin(this.cacheDir, reifyCacheKey() + "-" + file.hash + ".js");
   }
 
   call(
@@ -180,7 +180,8 @@ class DefaultHandlers {
       file.dataString,
       await file.hash,
       this.bundleArch,
-      cacheFileName
+      cacheFileName,
+      !!getMeteorConfig()?.modern?.rustReify,
     )
   }
 

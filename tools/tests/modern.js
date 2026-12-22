@@ -200,6 +200,45 @@ selftest.define("modern build stack - disable webArchOnly", async function () {
   });
 });
 
+selftest.define("modern build stack - restore legacy package files on restart", async () => {
+  const { getUrl } = require("../utils/http-helpers.js");
+  const s = new Sandbox();
+  await s.init();
+  await s.createApp("myapp", "empty", { dontPrepareApp: true });
+  s.cd("myapp");
+  s.write(".meteor/packages", "meteor-base\nbrowser-probe\n");
+  s.mkdir("packages");
+  s.mkdir("packages/browser-probe");
+  s.write("packages/browser-probe/package.js", `
+    Package.onUse(api => {
+      api.addFiles("base.js", "client");
+      api.addFiles("legacy.js", "web.browser.legacy");
+    });
+  `);
+  s.write("packages/browser-probe/base.js", "window.browserProbe = [];\n");
+  s.write("packages/browser-probe/legacy.js", 'window.browserProbe.push("only-legacy");\n');
+  s.set("METEOR_DISALLOW_DELAYED_LEGACY_BUILD", "true");
+
+  // Keep the first run's cache. With lint off, a missing unibuild can
+  // silently serve the modern package to both browsers.
+  for (const webArchOnly of [true, false]) {
+    s.set("METEOR_MODERN", JSON.stringify({ webArchOnly }));
+    const run = s.run("--no-lint");
+    run.waitSecs(90);
+    await run.match("App running at");
+    const url = "http://localhost:3000";
+    const file = "/packages/browser-probe.js";
+    const modern = await getUrl(url + "/__browser" + file);
+    selftest.expectTrue(modern.includes("window.browserProbe"));
+    selftest.expectFalse(modern.includes("only-legacy"));
+    if (!webArchOnly) {
+      const legacy = await getUrl(url + "/__browser.legacy" + file);
+      selftest.expectTrue(legacy.includes("only-legacy"));
+    }
+    await run.stop();
+  }
+});
+
 selftest.define("modern build stack - transpiler boolean-like options", async function () {
   await withEnv({ METEOR_MODERN: '', METEOR_DISABLE_COLORS: 'true' }, async () => {
     const s = new Sandbox();

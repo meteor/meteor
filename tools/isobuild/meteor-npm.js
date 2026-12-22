@@ -505,7 +505,7 @@ const portableCache = Object.create(null);
 // Increment this version to trigger the full portability check again.
 const portableVersion = 2;
 
-const isPortable = Profile("meteorNpm.isPortable", dir => {
+const isPortable = Profile("meteorNpm.isPortable", (dir, npmDiscards, forWeb = false) => {
   const lstat = optimisticLStat(dir);
   if (! lstat.isDirectory()) {
     // Non-directory files are portable unless they end with .node.
@@ -534,7 +534,9 @@ const isPortable = Profile("meteorNpm.isPortable", dir => {
           allowSyntaxError: true
         });
 
-    if (typeof result === "boolean") {
+    // A server rebuild can be required by an install script alone (e.g.
+    // core-js). Web builds still need its JS, so check for actual binaries.
+    if (result === true || (!forWeb && result === false)) {
       return result;
     }
 
@@ -544,7 +546,7 @@ const isPortable = Profile("meteorNpm.isPortable", dir => {
     fs.unlink(portableFile, error => {});
   }
 
-  const pkgJson = canCache && optimisticReadJsonOrNull(pkgJsonPath, {
+  const pkgJson = !forWeb && canCache && optimisticReadJsonOrNull(pkgJsonPath, {
     // A syntactically incorrect `package.json` isn't likely to have other
     // effects since the npm itself likely won't install but the developer has
     // no control over that happening so we should allow this.
@@ -560,12 +562,23 @@ const isPortable = Profile("meteorNpm.isPortable", dir => {
 
   const result = hasBuildScript
     ? false // Build scripts may not be portable.
-    : optimisticReaddir(dir).every(
+    : optimisticReaddir(dir).every(itemName => {
       // Ignore files that start with a ".", such as .bin directories.
-      itemName => itemName.startsWith(".") ||
-        isPortable(files.pathJoin(dir, itemName)));
+      if (itemName.startsWith(".")) return true;
+      const child = files.pathJoin(dir, itemName);
+      // Discard whole packages before consulting their cached portability.
+      // Never cache a result that depends on a particular Npm.strip rule.
+      if (npmDiscards && !canCache) {
+        if (npmDiscards.shouldDiscard(child, optimisticLStat(child).isDirectory())) {
+          return true;
+        }
+        if (itemName.startsWith("@")) return isPortable(child, npmDiscards, forWeb);
+      }
+      return isPortable(child, null, forWeb);
+    });
 
-  if (canCache) {
+  // Web results must never suppress a later npm rebuild on the server.
+  if (canCache && !forWeb) {
     // Write the .meteor-portable file asynchronously, and don't worry
     // if it fails, e.g. because the file system is read-only (#6591).
     // Failing to write the file only means more work next time.
@@ -593,7 +606,7 @@ const isPortable = Profile("meteorNpm.isPortable", dir => {
 // were built just for our architecture), else
 // false. updateDependencies should first be used to bring
 // nodeModulesDir up to date.
-meteorNpm.dependenciesArePortable = function (nodeModulesDir) {
+meteorNpm.dependenciesArePortable = function (nodeModulesDir, npmDiscards, forWeb = false) {
   // We use a simple heuristic: we check to see if a package (or any
   // of its transitive dependencies) contains any *.node files. .node
   // is the extension that signals to Node that it should load a file
@@ -607,7 +620,7 @@ meteorNpm.dependenciesArePortable = function (nodeModulesDir) {
 
   // Only check/write .meteor-portable files in each of the top-level
   // package directories.
-  return isPortable(nodeModulesDir);
+  return isPortable(nodeModulesDir, npmDiscards, forWeb);
 };
 
 var makeNewPackageNpmDir = function (newPackageNpmDir) {
@@ -1430,7 +1443,7 @@ var installFromShrinkwrap = async function (dir) {
   const nodeModulesDir = files.pathJoin(dir, "node_modules");
   files.readdir(nodeModulesDir).forEach(function (name) {
     const pkgDir = files.pathJoin(nodeModulesDir, name);
-    if (! isPortable(pkgDir, true)) {
+    if (! isPortable(pkgDir)) {
       recordLastRebuildVersions(pkgDir);
     }
   });

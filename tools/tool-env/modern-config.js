@@ -10,6 +10,7 @@ const DEFAULT_MODERN = {
   fastDependencyCopy: true,
   singlePassNpmSources: true,
   toolRuntimeCache: true,
+  rustReify: true,
 };
 
 // Keep the direct API's default (false) distinct from the project default.

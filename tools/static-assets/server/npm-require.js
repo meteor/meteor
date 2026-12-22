@@ -1,6 +1,7 @@
 var assert = require("assert");
 var fs = require("fs");
 var path = require("path");
+var isProxy = require("util").types.isProxy;
 var _ = require('underscore');
 var files = require('./mini-files');
 var serverJson = require("./server-json.js");
@@ -129,8 +130,37 @@ var sortedNodeModulesPaths =
     return 0;
   });
 
-function npmRequire(id) {
-  return require(resolve(id));
+// Reify marks exports in both module.export and module.link. A module that
+// only re-exports bindings has no local getters, but still sends updates.
+// Check the marker without invoking a CommonJS getter or a proxy trap.
+const reifyMarker = Symbol.for("__esModule");
+function hasReifyExports(value) {
+  return value != null && !isProxy(value) &&
+    Object.getOwnPropertyDescriptor(value, reifyMarker)?.value === true;
+}
+
+function npmRequire(id, target) {
+  const filename = resolve(id);
+  const result = require(filename);
+
+  // Node and meteorInstall track setters under different module IDs, even
+  // when they share the very same exports object. Subscribe to the existing
+  // Node entry without requiring the producer a second time.
+  if (target && typeof target.runSetters === "function" && hasReifyExports(result)) {
+    const Entry = require("@meteorjs/reify/lib/runtime/entry");
+    const entry = Entry.getOrNull(filename);
+    if (entry && entry.module && entry.module === require.cache[filename] &&
+        entry.module.exports === result) {
+      entry.addSetters(module, {
+        "*": function () {
+          // install runs the initial setters after useNode assigns exports.
+          if (target.loaded && target.exports === result) target.runSetters();
+        }
+      }, id);
+    }
+  }
+
+  return result;
 }
 
 var resolveCache = Object.create(null);

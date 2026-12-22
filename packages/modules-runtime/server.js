@@ -60,9 +60,7 @@ Module.prototype.useNode = function () {
     );
   }
 
-  // See tools/static-assets/server/npm-require.js for the implementation
-  // of npmRequire. Note that this strategy fails when importing ESM
-  // modules (typically, a .js file in a package with "type": "module" in
-  // its package.json), as of Node 12.16.0 (Meteor 1.9.1).
-  this.exports = npmRequire(this.id);
+  // The server loader can notify this virtual module when Node's Reify
+  // runtime updates the shared exports object. Older loaders ignore it.
+  this.exports = npmRequire(this.id, this);
 };

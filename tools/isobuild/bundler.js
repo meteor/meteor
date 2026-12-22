@@ -206,13 +206,18 @@ var stripLeadingSlash = function (p) {
 
 // Contents of main.js in bundles. Exported for use by the bundler
 // tests.
-exports._mainJsContents = [
-  "",
-  "process.argv.splice(2, 0, 'program.json');",
-  "process.chdir(require('path').join(__dirname, 'programs', 'server'));",
-  'require("./programs/server/runtime.js")({ cachePath: process.env.METEOR_REIFY_CACHE_DIR });',
-  "require('./programs/server/boot.js');",
-].join("\n");
+Object.defineProperty(exports, "_mainJsContents", {
+  get() {
+    const native = !!getMeteorConfig()?.modern?.rustReify;
+    return [
+      "",
+      "process.argv.splice(2, 0, 'program.json');",
+      "process.chdir(require('path').join(__dirname, 'programs', 'server'));",
+      `require("./programs/server/runtime.js")({ cachePath: process.env.METEOR_REIFY_CACHE_DIR, native: ${native} });`,
+      "require('./programs/server/boot.js');",
+    ].join("\n");
+  },
+});
 
 ///////////////////////////////////////////////////////////////////////////////
 // NodeModulesDirectory
@@ -268,8 +273,8 @@ class NodeModulesDirectory {
     return new this.constructor(this);
   }
 
-  isPortable() {
-    return meteorNpm.dependenciesArePortable(this.sourcePath);
+  isPortable({ forWeb = false } = {}) {
+    return meteorNpm.dependenciesArePortable(this.sourcePath, this.npmDiscards, forWeb);
   }
 
   rebuildIfNonPortable() {

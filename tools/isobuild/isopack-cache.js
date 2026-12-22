@@ -47,6 +47,16 @@ export async function prefetchNpmDependencies(packageMap, updateDependencies,
   });
 }
 
+// A local package may have been compiled for only one browser. The prefix
+// match in getUnibuildAtArch would let web.browser stand in for
+// web.browser.legacy, dropping files registered only for legacy browsers.
+function hasRequestedBrowserBuilds(isopack, packageSource) {
+  return packageSource.architectures.every(({ arch }) =>
+    !arch.startsWith('web.browser') ||
+    !compiler.isArchIncluded(arch) ||
+    isopack.unibuilds.some(build => build.arch === arch));
+}
+
 export class IsopackCache {
   constructor(options) {
     var self = this;
@@ -359,7 +369,9 @@ export class IsopackCache {
     buildmessage.assertInCapture();
     await buildmessage.enterJob("building package " + name, async function () {
       var isopack;
-      if (previousIsopack && await self._checkUpToDatePreloaded(previousIsopack)) {
+      if (previousIsopack &&
+          hasRequestedBrowserBuilds(previousIsopack, packageInfo.packageSource) &&
+          await self._checkUpToDatePreloaded(previousIsopack)) {
         isopack = previousIsopack;
         // We don't need to call self._lintLocalPackage here, because
         // lintingMessages is saved on the isopack.
@@ -383,6 +395,9 @@ export class IsopackCache {
             isopackBuildInfoJson: isopackBuildInfoJson,
             pluginCacheDir: pluginCacheDir
           });
+          upToDate = hasRequestedBrowserBuilds(isopack, packageInfo.packageSource);
+        }
+        if (upToDate) {
           // _checkUpToDate already verified that
           // isopackBuildInfoJson.pluginProviderPackageMap is a subset of
           // self._packageMap, so this operation is correct. (It can't be done
