@@ -4,6 +4,7 @@
 /// to ensure we get consistent versions of npm sub-dependencies.
 
 var assert = require('assert');
+var { createHash } = require('crypto');
 var cleanup = require('../tool-env/cleanup.js');
 var fs = require('fs');
 var files = require('../fs/files');
@@ -33,7 +34,10 @@ var meteorNpm = exports;
 
 // change this will recreate the npm-shrinkwrap.json file
 // and install all dependencies from scratch
-const LOCK_FILE_VERSION = 4;
+const LOCK_FILE_VERSION = 5;
+const METEOR_NPM_DEPENDENCIES = "meteorNpmDependencies";
+// Request npm's public lock, which includes packages for other platforms.
+const NPM_LOCK_OPTIONS = ["--package-lock=true", "--lockfile-version=3"];
 
 // Expose the version of npm in use from the dev bundle.
 meteorNpm.npmVersion = "10.1.0";
@@ -384,7 +388,7 @@ Profile("meteorNpm.rebuildIfNonPortable", async function (nodeModulesDir) {
   const rebuildResult = await runNpmCommand(getRebuildArgs(), tempDir);
   if (! rebuildResult.success) {
     buildmessage.error(rebuildResult.error);
-    await files.rm_recursive_deferred(tempDir);
+    await removeRebuildTempDir(tempDir);
     return false;
   }
 
@@ -420,10 +424,24 @@ Profile("meteorNpm.rebuildIfNonPortable", async function (nodeModulesDir) {
     await files.renameDirAlmostAtomically(tempPkgDirs[pkgPath], pkgPath);
   }
 
-  await files.rm_recursive_deferred(tempDir);
+  await removeRebuildTempDir(tempDir);
 
   return true;
 });
+
+// tempDir lives inside the node_modules directory that the bundler walks as
+// soon as rebuildIfNonPortable returns, so remove it before returning; a
+// deferred removal lets that walk step into the half-deleted tree (ENOENT on
+// readlink). Async so the event loop keeps running meanwhile. A failed
+// removal (e.g. a Windows file lock) is not fatal: Builder never copies
+// .temp-* directories, so a leftover is harmless.
+async function removeRebuildTempDir(tempDir) {
+  try {
+    await files.rm_recursive_async(tempDir);
+  } catch (e) {
+    console.error(`Error removing temporary directory ${tempDir}:`, e);
+  }
+}
 
 // Copy an npm package directory to another location, but attempt to
 // symlink all of its node_modules rather than recursively copying them,
@@ -661,10 +679,14 @@ var updateExistingNpmDirectory = async function (packageName, newPackageNpmDir,
   var shrinkwrappedDependenciesTree =
     getShrinkwrappedDependenciesTree(packageNpmDir);
 
-  const npmTree = { dependencies: {} };
-  _.each(npmDependencies, (version, name) => {
-    npmTree.dependencies[name] = { version };
-  });
+  const npmTree = dependencyTreeFromDependencies(npmDependencies);
+  const cachedNpmDependencies =
+    shrinkwrappedDependenciesTree[METEOR_NPM_DEPENDENCIES];
+  const cachedNpmTree = cachedNpmDependencies &&
+    ! Array.isArray(cachedNpmDependencies) &&
+    typeof cachedNpmDependencies === "object"
+      ? dependencyTreeFromDependencies(cachedNpmDependencies)
+      : null;
 
   let minInstalledTree;
   try {
@@ -678,10 +700,24 @@ var updateExistingNpmDirectory = async function (packageName, newPackageNpmDir,
   }
   const minShrinkwrapTree =
     minimizeDependencyTree(shrinkwrappedDependenciesTree);
+  const installedVersionTree =
+    minimizeDependencyTree(installedDependenciesTree, true);
+  const shrinkwrapVersionTree =
+    minimizeDependencyTree(shrinkwrappedDependenciesTree, true);
 
-  if (isSubtreeOf(npmTree, minInstalledTree) &&
-      isSubtreeOf(minShrinkwrapTree, minInstalledTree)) {
-    return;
+  if (npmDependencyCacheIsCurrent(
+        npmTree,
+        minInstalledTree,
+        minShrinkwrapTree,
+        installedVersionTree,
+        cachedNpmTree,
+      )) {
+    // A package author can update the native lock while node_modules still
+    // contains the old pins. Compare it with the last completed installation.
+    const lock = shrinkwrappedDependenciesTree.npmLockfile;
+    if (!lock || _.isEqual(lock, getPackageLockFromPath(packageNpmDir, ".npm-shrinkwrap.json").npmLockfile)) {
+      return;
+    }
   }
 
   if (! quiet) {
@@ -696,7 +732,12 @@ var updateExistingNpmDirectory = async function (packageName, newPackageNpmDir,
     // If there are no npmDependencies, make sure nothing is installed.
     preservedShrinkwrap = { dependencies: {} };
 
-  } else if (isSubtreeOf(npmTree, minShrinkwrapTree)) {
+  } else if (canReuseNpmShrinkwrap(
+    npmTree,
+    minShrinkwrapTree,
+    shrinkwrapVersionTree,
+    cachedNpmTree,
+  )) {
     // If the top-level npm dependencies are already encompassed by the
     // npm-shrinkwrap.json file, then reuse that file.
     preservedShrinkwrap = shrinkwrappedDependenciesTree;
@@ -719,33 +760,9 @@ var updateExistingNpmDirectory = async function (packageName, newPackageNpmDir,
 
   if (! _.isEmpty(preservedShrinkwrap &&
                   preservedShrinkwrap.dependencies)) {
-    const newShrinkwrapFile = files.pathJoin(
-      newPackageNpmDir,
-      'npm-shrinkwrap.json'
-    );
-
-    // Starting from Npm 8, it's expected to have
-    // node_modules/<package> for the package name
-    const mappedDependencies = Object.entries(
-      preservedShrinkwrap.dependencies
-    ).reduce((acc, [name, info]) => {
-      return {
-        ...acc,
-        [`node_modules/${name}`]: info,
-      };
-    }, {});
-
-    // There are some unchanged packages here. Install from shrinkwrap.
     files.writeFile(
-      newShrinkwrapFile,
-      JSON.stringify(
-        {
-          ...preservedShrinkwrap,
-          dependencies: mappedDependencies,
-        },
-        null,
-        2
-      )
+      files.pathJoin(newPackageNpmDir, "package-lock.json"),
+      JSON.stringify(npmLockForInstall(preservedShrinkwrap, npmDependencies)),
     );
 
     const newPackageJsonFile = files.pathJoin(
@@ -765,13 +782,125 @@ var updateExistingNpmDirectory = async function (packageName, newPackageNpmDir,
     // `npm install`
     await installFromShrinkwrap(newPackageNpmDir);
 
-    files.unlink(newShrinkwrapFile);
     files.unlink(newPackageJsonFile);
   }
 
   await completeNpmDirectory(packageName, newPackageNpmDir, packageNpmDir,
                        npmDependencies);
 };
+
+export function declaredSpecMatchesInstalledVersion(declared, installed) {
+  if (typeof declared !== "string" || typeof installed !== "string") {
+    return false;
+  }
+
+  const parsedInstalledVersion = parse(installed);
+  if (! parsedInstalledVersion || parsedInstalledVersion.version !== installed) {
+    return false;
+  }
+
+  try {
+    const url = new URL(declared);
+    return url.protocol === "git+https:" &&
+      Boolean(url.hostname) &&
+      url.hash === `#v${installed}`;
+  } catch {
+    return false;
+  }
+}
+
+function gitRepositoryIdentity(spec) {
+  try {
+    const url = new URL(spec);
+    if (! ["git+https:", "git+ssh:"].includes(url.protocol) ||
+        ! url.hostname) {
+      return null;
+    }
+
+    let pathname = url.pathname;
+    while (pathname.endsWith("/")) {
+      pathname = pathname.slice(0, -1);
+    }
+    if (pathname.endsWith(".git")) {
+      pathname = pathname.slice(0, -4);
+    }
+    if (! pathname || pathname === "/") {
+      return null;
+    }
+
+    return `${url.hostname.toLowerCase()}:${url.port}:${pathname}${url.search}`;
+  } catch {
+    return null;
+  }
+}
+
+function declaredDependenciesMatchVersionAndSourceTrees(
+  declaredTree,
+  versionTree,
+  sourceTree,
+) {
+  if (declaredTree === sourceTree) {
+    return true;
+  }
+
+  if (_.isObject(declaredTree)) {
+    return _.isObject(versionTree) && _.isObject(sourceTree) &&
+      _.every(declaredTree, (value, key) =>
+        declaredDependenciesMatchVersionAndSourceTrees(
+          value,
+          versionTree[key],
+          sourceTree[key],
+        ));
+  }
+
+  const declaredRepository = gitRepositoryIdentity(declaredTree);
+  return declaredSpecMatchesInstalledVersion(declaredTree, versionTree) &&
+    declaredRepository !== null &&
+    declaredRepository === gitRepositoryIdentity(sourceTree);
+}
+
+export function npmDependencyCacheIsCurrent(
+  npmTree,
+  minInstalledTree,
+  minShrinkwrapTree,
+  installedVersionTree = minInstalledTree,
+  cachedNpmTree = null,
+) {
+  const declaredDependenciesAreCurrent =
+    isSubtreeOf(npmTree, minInstalledTree) ||
+    (_.isEqual(npmTree, cachedNpmTree) &&
+      declaredDependenciesMatchVersionAndSourceTrees(
+        npmTree,
+        installedVersionTree,
+        minInstalledTree,
+      ));
+
+  return declaredDependenciesAreCurrent &&
+    isSubtreeOf(minShrinkwrapTree, minInstalledTree);
+}
+
+export function canReuseNpmShrinkwrap(
+  npmTree,
+  minShrinkwrapTree,
+  shrinkwrapVersionTree = minShrinkwrapTree,
+  cachedNpmTree = null,
+) {
+  return isSubtreeOf(npmTree, minShrinkwrapTree) ||
+    (_.isEqual(npmTree, cachedNpmTree) &&
+      declaredDependenciesMatchVersionAndSourceTrees(
+        npmTree,
+        shrinkwrapVersionTree,
+        minShrinkwrapTree,
+      ));
+}
+
+function dependencyTreeFromDependencies(dependencies) {
+  const tree = { dependencies: {} };
+  _.each(dependencies, (version, name) => {
+    tree.dependencies[name] = { version };
+  });
+  return tree;
+}
 
 function isSubtreeOf(subsetTree, supersetTree, predicate) {
   if (subsetTree === supersetTree) {
@@ -819,10 +948,7 @@ async function installNpmDependencies(dependencies, dir) {
   );
 
   try {
-    for (const name of Object.keys(dependencies)) {
-      const version = dependencies[name];
-      await installNpmModule(name, version, dir);
-    }
+    await batchInstallNpmModules(dependencies, dir, NPM_LOCK_OPTIONS);
   } finally {
     if (! packageJsonExisted) {
       files.unlink(packageJsonPath);
@@ -838,7 +964,7 @@ async function completeNpmDirectory(
   npmDependencies,
 ) {
   // Create a shrinkwrap file.
-  shrinkwrap(newPackageNpmDir);
+  shrinkwrap(newPackageNpmDir, npmDependencies);
 
   // And stow a copy of npm-shrinkwrap too.
   files.copyFile(
@@ -867,6 +993,47 @@ var createReadme = function (newPackageNpmDir) {
 "creates; if you are using git, the .gitignore file tells git to ignore it.\n"
   );
 };
+
+const batchInstallNpmModules = meteorNpm.batchInstallNpmModules =
+async function batchInstallNpmModules(dependencies, dir, npmOptions = []) {
+  const entries = Object.entries(dependencies);
+  if (entries.length === 0) return;
+
+  const specs = entries.map(([name, version]) =>
+    utils.isNpmUrl(version) ? version : `${name}@${version}`);
+  const result = await runNpmCommand([...npmOptions, "install", ...specs], dir);
+
+  if (! result.success) {
+    for (const [name, version] of entries) {
+      await installNpmModule(name, version, dir, npmOptions);
+    }
+    return;
+  }
+
+  for (const [name] of entries) {
+    const pkgDir = files.pathJoin(dir, "node_modules", name);
+    if (! isPortable(pkgDir)) {
+      recordLastRebuildVersions(pkgDir);
+    }
+  }
+  checkNodeModulesForColons(dir);
+};
+
+function checkNodeModulesForColons(dir) {
+  if (process.platform === "win32") return;
+  const paths = files.findPathsWithRegex(".", new RegExp(":"), {
+    cwd: files.pathJoin(dir, "node_modules"),
+  });
+  if (! paths.length) return;
+  const firstTen = paths.slice(0, 10);
+  if (paths.length > 10) {
+    firstTen.push(`... ${paths.length - 10} paths omitted.`);
+  }
+  buildmessage.error(
+    "Some filenames in installed npm modules have colons, ':', which won't work on Windows:\n" +
+    firstTen.join("\n"));
+  throw new NpmFailure();
+}
 
 var createNodeVersion = function (newPackageNpmDir) {
   files.writeFile(
@@ -1008,6 +1175,9 @@ function getInstalledDependenciesTreeFromPackageLock({
       version: pkg.version,
       resolved: pkg.resolved,
       integrity: pkg.integrity,
+      // `requires` keeps the package.json deps ranges so a later rebuild can
+      // reconstruct the dep graph and pin transitives.
+      ...(pkg.dependencies ? { requires: { ...pkg.dependencies } } : {}),
       ...(hasDependencies ? { dependencies: deps } : {}),
     };
   });
@@ -1094,6 +1264,59 @@ function getShrinkwrappedDependenciesTree(dir) {
   return shrinkwrap;
 };
 
+function compactTreeHash(dependencies) {
+  return createHash("sha256").update(JSON.stringify(dependencies || {})).digest("hex");
+}
+
+function npmLockForInstall(shrinkwrap, npmDependencies) {
+  if (shrinkwrap.npmLockfile &&
+      shrinkwrap.meteorDependenciesHash === compactTreeHash(shrinkwrap.dependencies)) {
+    return shrinkwrap.npmLockfile;
+  }
+
+  // Old Meteor releases write only compact pins. Also honor edits to those
+  // pins in a committed shrinkwrap instead of replaying stale npm metadata.
+  const packages = { "": { dependencies: npmDependencies } };
+  flattenDepsToPackages(shrinkwrap.dependencies, packages);
+  return { lockfileVersion: 1, packages };
+}
+
+function flattenDepsToPackages(deps, packages, parentPath = "") {
+  if (!deps) return;
+  for (const [name, info] of Object.entries(deps)) {
+    if (!info) continue;
+    const entry = {};
+    // npm requests a manifest by name and version when both fields are
+    // present, even for direct tarball dependencies outside the registry.
+    if (info.resolved) {
+      entry.resolved = info.resolved;
+    } else {
+      entry.version = info.version;
+    }
+    if (info.integrity != null) entry.integrity = info.integrity;
+    // Set per-entry `dependencies` so npm walks the graph. Prefer `requires`;
+    // fall back to ranges derived from the nested subtree for legacy entries.
+    if (info.requires) {
+      entry.dependencies = { ...info.requires };
+    } else if (info.dependencies) {
+      const childDeps = {};
+      for (const [childName, childInfo] of Object.entries(info.dependencies)) {
+        if (childInfo && childInfo.version != null) {
+          childDeps[childName] = childInfo.version;
+        }
+      }
+      if (Object.keys(childDeps).length > 0) {
+        entry.dependencies = childDeps;
+      }
+    }
+    const packagePath = parentPath
+      ? `${parentPath}/node_modules/${name}`
+      : `node_modules/${name}`;
+    packages[packagePath] = entry;
+    flattenDepsToPackages(info.dependencies, packages, packagePath);
+  }
+}
+
 // Maps a "dependency object" (a thing you find in `npm ls --json` or
 // npm-shrinkwrap.json with keys like "version" and "from") to the
 // canonical version that matches what users put in the `Npm.depends`
@@ -1128,7 +1351,7 @@ var getShrinkwrappedDependencies = function (dir) {
   return treeToDependencies(getShrinkwrappedDependenciesTree(dir));
 };
 
-const installNpmModule = meteorNpm.installNpmModule = async (name, version, dir) => {
+const installNpmModule = meteorNpm.installNpmModule = async (name, version, dir, npmOptions = []) => {
   const installArg = utils.isNpmUrl(version)
     ? version
     : `${name}@${version}`;
@@ -1136,7 +1359,7 @@ const installNpmModule = meteorNpm.installNpmModule = async (name, version, dir)
   // We don't use npm.commands.install since we couldn't figure out
   // how to silence all output (specifically the installed tree which
   // is printed out with `console.log`)
-  const result = await runNpmCommand(["install", installArg], dir);
+  const result = await runNpmCommand([...npmOptions, "install", installArg], dir);
 
   if (! result.success) {
     const pkgNotFound =
@@ -1191,13 +1414,8 @@ firstTen.join("\n"));
 };
 
 var installFromShrinkwrap = async function (dir) {
-  if (! files.exists(files.pathJoin(dir, "npm-shrinkwrap.json"))) {
-    throw new Error(
-      "Can't call `npm install` without a npm-shrinkwrap.json file present");
-  }
-
-  // `npm install`, which reads npm-shrinkwrap.json.
-  var result = await runNpmCommand(["install"], dir);
+  // npm updates the public package-lock.json supplied by updateExistingNpmDirectory.
+  var result = await runNpmCommand([...NPM_LOCK_OPTIONS, "install"], dir);
 
   if (! result.success) {
     buildmessage.error(
@@ -1219,38 +1437,39 @@ var installFromShrinkwrap = async function (dir) {
 };
 
 // `npm shrinkwrap`
-function shrinkwrap(dir) {
+function shrinkwrap(dir, npmDependencies) {
   const tree = getInstalledDependenciesTree(dir);
+  tree[METEOR_NPM_DEPENDENCIES] = npmDependencies;
+  const packageLockJsonPath = files.pathJoin(dir, "package-lock.json");
+  const lock = JSON.parse(files.readFile(packageLockJsonPath, "utf8"));
+  // npm infers its root name from the random staging directory, and may save
+  // ranges for install arguments. The real root manifest is Npm.depends.
+  delete lock.name;
+  lock.packages[""].dependencies = npmDependencies;
+  tree.npmLockfile = lock;
+  // Keep the compact index readable by older Meteor releases and detect when
+  // a package author edits a pin through that representation.
+  tree.meteorDependenciesHash = compactTreeHash(tree.dependencies);
 
   files.writeFile(
     files.pathJoin(dir, "npm-shrinkwrap.json"),
     JSON.stringify(tree, null, 2) + "\n"
   );
-
-  const packageLockJsonPath =
-    files.pathJoin(dir, "package-lock.json");
-
-  // The normal `npm shrinkwrap` commands renames any package-lock.json
-  // file to npm-shrinkwrap.json, so this function should have the same
-  // side effect (i.e., removing package-lock.json if it exists).
-  if (files.exists(packageLockJsonPath)) {
-    files.unlink(packageLockJsonPath);
-  }
+  // The committed shrinkwrap now contains npm's lock.
+  files.unlink(packageLockJsonPath);
 }
 
 // Reduces a dependency tree (as read from a just-made npm-shrinkwrap.json or
 // from npm ls --json) to just the versions we want. Returns an object that does
 // not share state with its input
-function minimizeDependencyTree(tree) {
+function minimizeDependencyTree(tree, preferPackageVersion = false) {
   function minimizeModule(module) {
-    var version;
-    if (module.resolved && ! isUrlFromRegistry(module.resolved)) {
-      version = module.resolved;
-    } else if (utils.isNpmUrl(module.from)) {
-      version = module.from;
-    } else {
-      version = module.version;
-    }
+    const resolved = module.resolved &&
+      ! isUrlFromRegistry(module.resolved) && module.resolved;
+    const from = utils.isNpmUrl(module.from) && module.from;
+    var version = preferPackageVersion
+      ? module.version || resolved || from
+      : resolved || from || module.version;
     var minimized = {version: version};
 
     if (module.dependencies) {
@@ -1270,11 +1489,32 @@ function minimizeDependencyTree(tree) {
 }
 
 function isUrlFromRegistry(url) {
-  if (url.match(/^https?:\/\/registry.npmjs.org\//)) {
-    return true;
+  const configuredRegistry = process.env.NPM_CONFIG_REGISTRY;
+  if (configuredRegistry) {
+    return registryContainsUrl(configuredRegistry, url);
   }
-  const NCR = process.env.NPM_CONFIG_REGISTRY;
-  return NCR && url.startsWith(NCR);
+
+  return registryContainsUrl("https://registry.npmjs.org/", url) ||
+    registryContainsUrl("http://registry.npmjs.org/", url);
+}
+
+function registryContainsUrl(registry, url) {
+  try {
+    const registryUrl = new URL(registry);
+    const resolvedUrl = new URL(url);
+    if (! ["http:", "https:"].includes(registryUrl.protocol) ||
+        ! ["http:", "https:"].includes(resolvedUrl.protocol) ||
+        registryUrl.origin !== resolvedUrl.origin) {
+      return false;
+    }
+
+    const registryPath = registryUrl.pathname.replace(/\/+$/, "");
+    return ! registryPath ||
+      resolvedUrl.pathname === registryPath ||
+      resolvedUrl.pathname.startsWith(`${registryPath}/`);
+  } catch {
+    return false;
+  }
 }
 
 var logUpdateDependencies = function (packageName, npmDependencies) {

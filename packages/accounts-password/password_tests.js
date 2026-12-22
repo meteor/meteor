@@ -1194,6 +1194,100 @@ if (Meteor.isServer) {
 
 if (Meteor.isServer) (() => {
 
+  for (const scenario of ['same token', 'same address', 'different addresses']) {
+    Tinytest.addAsync(`passwords - verifyEmail consumes once - ${scenario}`, async test => {
+      const first = `${Random.id()}-intercept@example.com`;
+      const second = `${Random.id()}-intercept@example.com`;
+      const userId = await Accounts.createUser({email: first});
+      const connections = [];
+      const originalFind = Meteor.users.findOneAsync;
+      let timer;
+      try {
+        await Accounts.addEmailAsync(userId, second);
+        // Token index zero addresses email index one: selecting two arrays must
+        // never make Mongo's positional update verify the wrong email.
+        const token1 = (await Accounts.generateVerificationToken(userId, second)).token;
+        const token2 = scenario === 'same token' ? token1 :
+          (await Accounts.generateVerificationToken(userId,
+            scenario === 'same address' ? second : first)).token;
+        for (let i = 0; i < 2; i++) connections.push((await makeTestConnAsync(test)).clientConn);
+        let arrivals = 0;
+        let release;
+        const barrier = new Promise((resolve, reject) => {
+          release = resolve;
+          timer = setTimeout(() => reject(new Error('verification read barrier timed out')), 5000);
+        });
+        Meteor.users.findOneAsync = async function (selector, ...args) {
+          const result = await originalFind.call(this, selector, ...args);
+          if ([token1, token2].includes(selector?.['services.email.verificationTokens.token'])) {
+            if (++arrivals === 2) { clearTimeout(timer); release(); }
+            await barrier;
+          }
+          return result;
+        };
+        const outcomes = await Promise.allSettled(connections.map((connection, i) =>
+          connection.callAsync('verifyEmail', i ? token2 : token1)));
+        const expected = scenario === 'different addresses' ? 2 : 1;
+        test.equal(outcomes.filter(outcome => outcome.status === 'fulfilled').length, expected);
+        for (const outcome of outcomes.filter(outcome => outcome.status === 'rejected')) {
+          test.equal(outcome.reason.error, 403);
+          test.equal(outcome.reason.reason, 'Verify email link expired');
+        }
+        const user = await originalFind.call(Meteor.users, userId);
+        test.equal(user.services.resume.loginTokens.length, expected);
+        test.equal(user.emails[0].verified, scenario === 'different addresses');
+        test.isTrue(user.emails[1].verified);
+        test.equal(user.services.email.verificationTokens.length, 0);
+      } finally {
+        clearTimeout(timer);
+        Meteor.users.findOneAsync = originalFind;
+        connections.forEach(connection => connection.close());
+        await Meteor.users.removeAsync(userId);
+      }
+    });
+  }
+
+  // Apps can back Meteor.users with minimongo (stubbed collections in tests) or
+  // validate its writes with a schema, so the verification write must not rely
+  // on Mongo-only update syntax such as arrayFilters.
+  Tinytest.addAsync('passwords - verifyEmail write also applies on minimongo', async test => {
+    const first = `${Random.id()}-intercept@example.com`;
+    const second = `${Random.id()}-intercept@example.com`;
+    const userId = await Accounts.createUser({email: first});
+    const originalUpdate = Meteor.users.updateAsync;
+    const local = new Mongo.Collection(null);
+    const writes = [];
+    let connection;
+    try {
+      await Accounts.addEmailAsync(userId, second);
+      const {token} = await Accounts.generateVerificationToken(userId, second);
+      await Accounts.generateVerificationToken(userId, first);
+      await local.insertAsync(await Meteor.users.findOneAsync(userId));
+      Meteor.users.updateAsync = async function (selector, modifier, ...args) {
+        if (modifier?.$pull?.['services.email.verificationTokens']) {
+          writes.push([selector, modifier, ...args]);
+        }
+        return originalUpdate.call(this, selector, modifier, ...args);
+      };
+      connection = (await makeTestConnAsync(test)).clientConn;
+      await connection.callAsync('verifyEmail', token);
+      test.equal(writes.length, 1);
+      test.equal(await local.updateAsync(...writes[0]), 1);
+      const expected = await Meteor.users.findOneAsync(userId);
+      const actual = await local.findOneAsync(userId);
+      test.equal(actual.emails, expected.emails);
+      test.equal(actual.services.email.verificationTokens,
+        expected.services.email.verificationTokens);
+      test.equal(expected.emails.map(email => email.verified), [false, true]);
+      test.equal(expected.services.email.verificationTokens.length, 1);
+    } finally {
+      Meteor.users.updateAsync = originalUpdate;
+      connection?.close();
+      await Meteor.users.removeAsync(userId);
+    }
+  });
+
+
   Tinytest.add('passwords - setup more than one onCreateUserHook', test => {
     test.throws(() => Accounts.onCreateUser(() => ({})));
   });
@@ -1407,6 +1501,221 @@ if (Meteor.isServer) (() => {
     });
 
   Tinytest.addAsync(
+    'passwords - reset password keeps the login token it returns',
+    async (test) => {
+      const username = Random.id() + 'reset-password-keeps-login-token';
+      const email = `${ username }-intercept-reset@example.com`;
+
+      const userId = await Accounts.createUser({
+        username: username,
+        email: email,
+        password: hashPasswordWithSha("old-password")
+      });
+
+      let clientConn;
+      let resumeConn;
+      try {
+        await Accounts.sendResetPasswordEmail(userId, email);
+        const [resetPasswordEmailOptions] =
+          await Meteor.callAsync("getInterceptedEmails", email);
+
+        const re = new RegExp(`${Meteor.absoluteUrl()}#/reset-password/(\\S*)`);
+        const match = resetPasswordEmailOptions.text.match(re);
+        test.isTrue(match);
+        const resetPasswordToken = match[1];
+
+        // Delay the write that clears the old sessions, so a caller that does
+        // not wait for it lets the clear land after the new token is stored.
+        const originalUpdate = Meteor.users.updateAsync;
+        const hadOwnUpdate = Object.hasOwn(Meteor.users, 'updateAsync');
+        const clearWrites = [];
+        Meteor.users.updateAsync = function (selector, modifier, ...rest) {
+          const loginTokens = modifier?.$set?.['services.resume.loginTokens'];
+          if (selector === userId && Array.isArray(loginTokens) && loginTokens.length === 0) {
+            const write = new Promise(resolve => setTimeout(resolve, 100))
+              .then(() => originalUpdate.call(this, selector, modifier, ...rest));
+            clearWrites.push(write);
+            return write;
+          }
+          return originalUpdate.call(this, selector, modifier, ...rest);
+        };
+
+        let result;
+        try {
+          ({ clientConn } = await makeTestConnAsync(test));
+          result = await clientConn.callAsync(
+            "resetPassword",
+            resetPasswordToken,
+            hashPasswordWithSha("new-password")
+          );
+          await Promise.all(clearWrites);
+        } finally {
+          if (hadOwnUpdate) {
+            Meteor.users.updateAsync = originalUpdate;
+          } else {
+            delete Meteor.users.updateAsync;
+          }
+          await Promise.allSettled(clearWrites);
+        }
+
+        test.equal(clearWrites.length, 1);
+        test.equal(result.id, userId);
+        const user = await Meteor.users.findOneAsync(userId);
+        test.equal(
+          user.services.resume.loginTokens.map(({ hashedToken }) => hashedToken),
+          [Accounts._hashLoginToken(result.token)]
+        );
+
+        // The token returned by resetPassword must still log the user in.
+        ({ clientConn: resumeConn } = await makeTestConnAsync(test));
+        const resumed = await resumeConn.callAsync("login", { resume: result.token });
+        test.equal(resumed.id, userId);
+      } finally {
+        clientConn?.close();
+        resumeConn?.close();
+        await Meteor.users.removeAsync(userId);
+      }
+    });
+
+  async function expectResetTokenClearFailure(test, clientConn, userId, resetPasswordToken) {
+    const originalUpdate = Meteor.users.updateAsync;
+    const hadOwnUpdate = Object.hasOwn(Meteor.users, 'updateAsync');
+    Meteor.users.updateAsync = function (selector, modifier, ...rest) {
+      const loginTokens = modifier?.$set?.['services.resume.loginTokens'];
+      if (selector === userId && Array.isArray(loginTokens) && loginTokens.length === 0) {
+        return Promise.reject(new Meteor.Error('clear-failed', 'Failed to clear tokens'));
+      }
+      return originalUpdate.call(this, selector, modifier, ...rest);
+    };
+
+    try {
+      await test.throwsAsync(
+        () => clientConn.callAsync(
+          "resetPassword",
+          resetPasswordToken,
+          hashPasswordWithSha("new-password")
+        ),
+        /Failed to clear tokens/
+      );
+    } finally {
+      if (hadOwnUpdate) {
+        Meteor.users.updateAsync = originalUpdate;
+      } else {
+        delete Meteor.users.updateAsync;
+      }
+    }
+  }
+
+  Tinytest.addAsync(
+    'passwords - reset password keeps token observer when token clear rejects',
+    async (test) => {
+      const username = Random.id() + 'reset-password-keeps-token-observer';
+      const email = `${ username }-intercept-reset@example.com`;
+
+      const userId = await Accounts.createUser({
+        username: username,
+        email: email,
+        password: hashPasswordWithSha("old-password")
+      });
+
+      let clientConn;
+      let serverConn;
+      try {
+        const { token: resetPasswordToken } = await Accounts.generateResetToken(
+          userId, email, 'resetPassword'
+        );
+
+        ({ clientConn, serverConn } = await makeTestConnAsync(test));
+        let closed = false;
+        serverConn.onClose(() => {
+          closed = true;
+        });
+
+        await clientConn.callAsync("login", {
+          user: { username },
+          password: hashPasswordWithSha("old-password")
+        });
+        const oldHashedToken = Accounts._getLoginToken(serverConn.id);
+        test.isTrue(oldHashedToken);
+
+        await expectResetTokenClearFailure(test, clientConn, userId, resetPasswordToken);
+
+        // The already signed-in connection must keep its token and observer,
+        // so removing the user's login tokens closes the connection.
+        test.equal(Accounts._getLoginToken(serverConn.id), oldHashedToken);
+        test.isTrue(Accounts._getUserObserve(serverConn.id));
+        await Accounts._clearAllLoginTokens(userId);
+        await simplePollAsync(() => closed);
+        test.isTrue(closed);
+      } finally {
+        clientConn?.close();
+        serverConn?.close();
+        await Meteor.users.removeAsync(userId);
+      }
+    });
+
+  Tinytest.addAsync(
+    'passwords - reset password keeps caller token observer when clearing another user rejects',
+    async (test) => {
+      const callerName = Random.id() + 'reset-other-caller';
+      const targetName = Random.id() + 'reset-other-target';
+      const targetEmail = `${ targetName }-intercept-reset@example.com`;
+
+      const callerId = await Accounts.createUser({
+        username: callerName,
+        email: `${ callerName }@example.com`,
+        password: hashPasswordWithSha("caller-password")
+      });
+      let targetId;
+      let clientConn;
+      let serverConn;
+      try {
+        targetId = await Accounts.createUser({
+          username: targetName,
+          email: targetEmail,
+          password: hashPasswordWithSha("old-password")
+        });
+        const { token: resetPasswordToken } = await Accounts.generateResetToken(
+          targetId, targetEmail, 'resetPassword'
+        );
+
+        ({ clientConn, serverConn } = await makeTestConnAsync(test));
+        let closed = false;
+        serverConn.onClose(() => {
+          closed = true;
+        });
+
+        await clientConn.callAsync("login", {
+          user: { username: callerName },
+          password: hashPasswordWithSha("caller-password")
+        });
+        const oldHashedToken = Accounts._getLoginToken(serverConn.id);
+        test.isTrue(oldHashedToken);
+
+        await expectResetTokenClearFailure(test, clientConn, targetId, resetPasswordToken);
+
+        // The observer is installed in a defer. Wait until it is a real handle,
+        // or until a mismatched user id has already closed the connection.
+        await simplePollAsync(() => {
+          const observe = Accounts._getUserObserve(serverConn.id);
+          return closed || (!!observe && typeof observe !== 'number');
+        });
+        test.isFalse(closed);
+        test.equal(Accounts._getLoginToken(serverConn.id), oldHashedToken);
+
+        // Only an observer bound to the caller closes when the caller's tokens go.
+        await Accounts._clearAllLoginTokens(callerId);
+        await simplePollAsync(() => closed);
+        test.isTrue(closed);
+      } finally {
+        clientConn?.close();
+        serverConn?.close();
+        await Meteor.users.removeAsync(callerId);
+        if (targetId) await Meteor.users.removeAsync(targetId);
+      }
+    });
+
+  Tinytest.addAsync(
     'passwords - reset password should not work when token is expired',
     async test => {
       const username = Random.id();
@@ -1452,37 +1761,29 @@ if (Meteor.isServer) (() => {
         /Something went wrong. Please check your credentials./);
     });
 
-  Tinytest.addAsync('forgotPassword - different error messages returned depending' +
-    ' on whether ambiguousErrorMessages flag is passed in Account.config',
+  Tinytest.addAsync(
+    'forgotPassword - unknown emails succeed unless ambiguous errors are disabled',
     async test => {
-      const username = Random.id();
-      const email = `${ Random.id() }-intercept@example.com`;
-      const randomEmail = `${ Random.id() }-Ada_intercept@some.com`;
-      const wrongOptions = { email: randomEmail }
-      const password = 'password';
-      const options = Accounts._options
+      const options = Accounts._options;
+      const request = { email: `${Random.id()}@example.invalid` };
+      try {
+        Accounts._options = { ...options };
+        delete Accounts._options.ambiguousErrorMessages;
+        test.isUndefined(await Meteor.callAsync('forgotPassword', request));
 
-      await Accounts.createUser(
-        {
-          username: username,
-          email: email,
-          password: hashPasswordWithSha(password)
-        },
-      );
+        Accounts._options.ambiguousErrorMessages = true;
+        test.isUndefined(await Meteor.callAsync('forgotPassword', request));
 
-      Accounts._options.ambiguousErrorMessages = true;
-      await test.doesNotThrowsAsync(
-        async () => await Meteor.callAsync("forgotPassword", wrongOptions)
-      );
-
-      Accounts._options.ambiguousErrorMessages = false;
-      await test.throwsAsync(
-        async () => await Meteor.callAsync('forgotPassword', wrongOptions),
-        /User not found/
-      );
-      // return accounts as it were
-      Accounts._options = options
-    });
+        Accounts._options.ambiguousErrorMessages = false;
+        await test.throwsAsync(
+          () => Meteor.callAsync('forgotPassword', request),
+          /User not found/
+        );
+      } finally {
+        Accounts._options = options;
+      }
+    }
+  );
 
   Tinytest.addAsync(
     'passwords - reset tokens with reasons get cleaned up',
@@ -1499,7 +1800,8 @@ if (Meteor.isServer) (() => {
       const user1 = await Meteor.users.findOneAsync(userId);
       test.isTrue(!!user1.services.password.reset);
 
-      await Accounts._expirePasswordResetTokens(new Date(), userId);
+      // Expiry requires the issue time to be strictly before the cutoff.
+      await Accounts._expirePasswordResetTokens(new Date(+user1.services.password.reset.when + 1), userId);
       const user2 = await Meteor.users.findOneAsync(userId);
       test.isUndefined(user2.services.password.reset);
     });
@@ -1524,7 +1826,7 @@ if (Meteor.isServer) (() => {
       test.isTrue(!!user1.services.password.reset);
       test.isUndefined(user1.services.password.reset.reason);
 
-      await Accounts._expirePasswordResetTokens(new Date(), userId);
+      await Accounts._expirePasswordResetTokens(new Date(+user1.services.password.reset.when + 1), userId);
       const user2 = await Meteor.users.findOneAsync(userId);
       test.isUndefined(user2.services.password.reset);
     });
@@ -1609,7 +1911,7 @@ if (Meteor.isServer) (() => {
       await Accounts.sendEnrollmentEmail(userId, email);
       const user1 = await Meteor.users.findOneAsync(userId);
       test.isTrue(!!user1.services.password.enroll);
-      await Accounts._expirePasswordEnrollTokens(new Date(), userId);
+      await Accounts._expirePasswordEnrollTokens(new Date(+user1.services.password.enroll.when + 1), userId);
       const user2 = await Meteor.users.findOneAsync(userId);
       test.isUndefined(user2.services.password.enroll);
     });
@@ -1652,6 +1954,160 @@ if (Meteor.isServer) (() => {
       test.equal(resetToken, user2.services.password.reset);
     }
   )
+
+  const DAY_MS = 24 * 3600 * 1000;
+  const setVerificationTokenWhen = async (userId, token, when) =>
+    await Meteor.users.updateAsync(
+      { _id: userId, 'services.email.verificationTokens.token': token },
+      when === undefined
+        ? { $unset: { 'services.email.verificationTokens.$.when': 1 } }
+        : { $set: { 'services.email.verificationTokens.$.when': when } }
+    );
+
+  Tinytest.add(
+    'passwords - verify email token lifetime configuration',
+    test => {
+      const options = Accounts._options;
+      try {
+        Accounts._options = { ...options };
+        delete Accounts._options.emailVerificationTokenExpiration;
+        delete Accounts._options.emailVerificationTokenExpirationInDays;
+        test.equal(Accounts._getEmailVerificationTokenLifetimeMs(), 3 * DAY_MS);
+        Accounts._options.emailVerificationTokenExpirationInDays = 7;
+        test.equal(Accounts._getEmailVerificationTokenLifetimeMs(), 7 * DAY_MS);
+        Accounts._options.emailVerificationTokenExpiration = 3600 * 1000;
+        test.equal(Accounts._getEmailVerificationTokenLifetimeMs(), 3600 * 1000);
+      } finally {
+        Accounts._options = options;
+      }
+    });
+
+  for (const [description, when] of [
+    ['expired', () => new Date(Date.now() - 4 * DAY_MS)],
+    ['missing its issue date', () => undefined],
+  ]) {
+    Tinytest.addAsync(
+      `passwords - verify email should not work when token is ${ description }`,
+      async test => {
+        const email = `${ Random.id() }-intercept@example.com`;
+        const userId =
+          await Accounts.createUser({ email, password: hashPasswordWithSha('password') });
+        const { token } = await Accounts.generateVerificationToken(userId, email);
+        await setVerificationTokenWhen(userId, token, when());
+        const { clientConn } = await makeTestConnAsync(test);
+        try {
+          await test.throwsAsync(
+            async () => await clientConn.callAsync('verifyEmail', token),
+            /Verify email link expired/
+          );
+          const user = await Meteor.users.findOneAsync(userId);
+          test.isFalse(user.emails[0].verified);
+          test.isFalse(user.services.resume?.loginTokens?.length);
+        } finally {
+          clientConn.close();
+          await Meteor.users.removeAsync(userId);
+        }
+      });
+  }
+
+  Tinytest.addAsync(
+    'passwords - verify email token lifetime is configurable',
+    async test => {
+      const email = `${ Random.id() }-intercept@example.com`;
+      const userId =
+        await Accounts.createUser({ email, password: hashPasswordWithSha('password') });
+      const { token } = await Accounts.generateVerificationToken(userId, email);
+      await setVerificationTokenWhen(userId, token, new Date(Date.now() - 4 * DAY_MS));
+      const { clientConn } = await makeTestConnAsync(test);
+      const options = Accounts._options;
+      try {
+        Accounts._options = { ...options, emailVerificationTokenExpirationInDays: 7 };
+        const result = await clientConn.callAsync('verifyEmail', token);
+        test.equal(result.id, userId);
+        const user = await Meteor.users.findOneAsync(userId);
+        test.isTrue(user.emails[0].verified);
+      } finally {
+        Accounts._options = options;
+        clientConn.close();
+        await Meteor.users.removeAsync(userId);
+      }
+    });
+
+  Tinytest.addAsync(
+    'passwords - verify email tokens get cleaned up',
+    async test => {
+      const email = `${ Random.id() }-intercept@example.com`;
+      const userId =
+        await Accounts.createUser({ email, password: hashPasswordWithSha('password') });
+      const { token: oldToken } = await Accounts.generateVerificationToken(userId, email);
+      await setVerificationTokenWhen(userId, oldToken, new Date(Date.now() - 4 * DAY_MS));
+      const { token: newToken } = await Accounts.generateVerificationToken(userId, email);
+
+      await Accounts._expireEmailVerificationTokens(new Date(Date.now() - DAY_MS), userId);
+      const user = await Meteor.users.findOneAsync(userId);
+      test.equal(user.services.email.verificationTokens.map(t => t.token), [newToken]);
+      await Meteor.users.removeAsync(userId);
+    });
+
+  // Changing or resetting the password must revoke outstanding verification
+  // links, like it does for reset links, so they can't log the user in.
+  for (const route of [
+    'changePassword',
+    'setPasswordAsync',
+    'setPasswordAsync without logout',
+    'resetPassword',
+    'enroll',
+  ]) {
+    Tinytest.addAsync(
+      `passwords - verify email should not work after ${ route }`,
+      async test => {
+        const email = `${ Random.id() }-intercept@example.com`;
+        const userId =
+          await Accounts.createUser({ email, password: hashPasswordWithSha('old-password') });
+        const { token } = await Accounts.generateVerificationToken(userId, email);
+        const { clientConn } = await makeTestConnAsync(test);
+        try {
+          if (route === 'changePassword') {
+            await clientConn.callAsync('login', {
+              user: { email },
+              password: hashPasswordWithSha('old-password')
+            });
+            await clientConn.callAsync(
+              'changePassword',
+              hashPasswordWithSha('old-password'),
+              hashPasswordWithSha('new-password')
+            );
+          } else if (route === 'resetPassword' || route === 'enroll') {
+            const { token: resetToken } = await Accounts.generateResetToken(
+              userId,
+              email,
+              route === 'enroll' ? 'enrollAccount' : 'resetPassword'
+            );
+            await clientConn.callAsync(
+              'resetPassword', resetToken, hashPasswordWithSha('new-password'));
+          } else {
+            await Accounts.setPasswordAsync(
+              userId, 'new-password', { logout: route === 'setPasswordAsync' });
+          }
+          const loginTokenCount = async () =>
+            (await Meteor.users.findOneAsync(userId)).services.resume?.loginTokens?.length || 0;
+          const loginTokensBefore = await loginTokenCount();
+
+          await test.throwsAsync(
+            async () => await clientConn.callAsync('verifyEmail', token),
+            /Verify email link expired/
+          );
+          test.equal(await loginTokenCount(), loginTokensBefore);
+
+          const { token: newToken } = await Accounts.generateVerificationToken(userId, email);
+          const result = await clientConn.callAsync('verifyEmail', newToken);
+          test.equal(result.id, userId);
+        } finally {
+          clientConn.close();
+          await Meteor.users.removeAsync(userId);
+        }
+      });
+  }
 
   // We should be able to change the username
   Tinytest.addAsync("passwords - change username & findUserByUsername",

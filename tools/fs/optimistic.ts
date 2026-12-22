@@ -3,13 +3,14 @@ import { wrap, OptimisticWrapperFunction, dep } from "optimism";
 import ignore from "ignore";
 import { Profile } from "../tool-env/profile";
 import { watch, SafeWatcher } from "./safe-watcher";
-import { sha1 } from "./watch";
+import { sha1, readFile as readFileOrNull } from "./watch";
 import {
   pathSep,
   pathBasename,
   pathDirname,
   pathIsAbsolute,
   pathJoin,
+  pathResolve,
   statOrNull,
   lstat,
   readFile,
@@ -338,23 +339,34 @@ makeOptimistic("readJsonOrNull", (
   }
 });
 
-export const optimisticReadMeteorIgnore = wrap((dir: string) => {
-  const meteorIgnorePath = pathJoin(dir, ".meteorignore");
-  const meteorIgnoreStat = optimisticStatOrNull(meteorIgnorePath);
+export function optimisticReadMeteorIgnore(
+  meteorIgnorePath: string | null,
+  customMeteorIgnore?: string,
+  rootMeteorIgnore?: string
+) {
+  // Another directory can trigger a rebuild before this file's watcher fires.
+  // Read listed ignore files fresh; a null path needs no filesystem access.
+  const contents = meteorIgnorePath !== null &&
+      statOrNull(meteorIgnorePath)?.isFile()
+    ? readFileOrNull(meteorIgnorePath)?.toString("utf8") ?? null
+    : null;
 
-  let ignoreConfig = null;
-  if (meteorIgnoreStat &&
-      meteorIgnoreStat.isFile()) {
-    ignoreConfig = ignore().add(
-        optimisticReadFile(meteorIgnorePath).toString("utf8")
-    );
-  }
+  return optimisticParseMeteorIgnore(contents, customMeteorIgnore, rootMeteorIgnore);
+}
 
-  const customMeteorIgnore = process.env.METEOR_IGNORE;
-  if (customMeteorIgnore != null) {
-    ignoreConfig = ignoreConfig || ignore();
-    const allCustomMeteorIgnores = customMeteorIgnore.trim().split(/\s+/);
-    ignoreConfig = ignoreConfig.add(allCustomMeteorIgnores);
+const optimisticParseMeteorIgnore = wrap((
+  contents: string | null,
+  customMeteorIgnore?: string,
+  rootMeteorIgnore?: string
+) => {
+  let ignoreConfig = contents === null ? null : ignore().add(contents);
+
+  // Explicit arguments also keep environment changes in the cache key.
+  for (const patterns of [customMeteorIgnore, rootMeteorIgnore]) {
+    if (patterns != null) {
+      ignoreConfig = ignoreConfig || ignore();
+      ignoreConfig = ignoreConfig.add(patterns.trim().split(/\s+/));
+    }
   }
 
   return ignoreConfig;
@@ -370,7 +382,7 @@ type LookupPkgJsonType = OptimisticWrapperFunction<
 // is found, it will always be the first object in the array.
 export const optimisticLookupPackageJsonArray: LookupPkgJsonType =
 wrap((absRootDir: string, relDir: string) => {
-  const absPkgJsonPath = pathJoin(absRootDir, relDir, "package.json");
+  const absPkgJsonPath = pathResolve(absRootDir, relDir, "package.json");
   const pkgJson = optimisticReadJsonOrNull(absPkgJsonPath);
 
   // Named package.json files always terminate the search. This

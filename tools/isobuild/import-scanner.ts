@@ -17,6 +17,7 @@ import {
   mkdir_p,
   pathJoin,
   pathRelative,
+  pathResolve,
   pathNormalize,
   pathExtname,
   pathDirname,
@@ -939,7 +940,7 @@ export default class ImportScanner {
         }
       });
 
-      const absContainerPath = pathJoin(this.sourceRoot, container.sourcePath);
+      const absContainerPath = pathResolve(this.sourceRoot, container.sourcePath);
 
       // Alias every non-container file to container.absModuleId.
       files.forEach(file => {
@@ -1007,8 +1008,10 @@ export default class ImportScanner {
   ): Promise<Record<string, ImportInfo>> {
     const fileHash = file.hash instanceof Promise ? await file.hash : file.hash;
 
-    // Ignore rspack output files
-    if (rspackHelpers.isRspackOutputFile(file.sourcePath)) {
+    // Legacy Rspack output is recompiled by Meteor and can gain helper imports
+    // that were not present when Rspack generated its external imports.
+    if (rspackHelpers.isRspackOutputFile(file.sourcePath) &&
+        this.bundleArch !== "web.browser.legacy") {
       return {};
     }
 
@@ -1034,7 +1037,8 @@ export default class ImportScanner {
     id: string,
     forDynamicImport = false,
   ): Resolution | FileAlias {
-    const absPath = pathJoin(this.sourceRoot, parentFile.sourcePath);
+    // On Windows a dependency on another drive has an absolute sourcePath.
+    const absPath = pathResolve(this.sourceRoot, parentFile.sourcePath);
     const resolved = this.resolver.resolve(id, absPath);
 
     if (resolved === "missing") {
@@ -1502,7 +1506,7 @@ export default class ImportScanner {
   private getSourceRootAbsModuleId(absPath: string) {
     const relPath = pathRelative(this.sourceRoot, absPath);
 
-    if (relPath.startsWith("..")) {
+    if (relPath.startsWith("..") || relPath.startsWith("/")) {
       // absPath is not a subdirectory of this.sourceRoot.
       return;
     }
@@ -1563,7 +1567,7 @@ export default class ImportScanner {
     forDynamicImport = false,
   ): Resolution | FileAlias {
     const isApp = ! this.name;
-    const absParentPath = pathJoin(
+    const absParentPath = pathResolve(
       this.sourceRoot,
       parentFile.sourcePath,
     );
@@ -1693,7 +1697,7 @@ export default class ImportScanner {
     }
 
     const deps = pkgFile.deps || (pkgFile.deps = Object.create(null));
-    const absPkgJsonPath = pathJoin(this.sourceRoot, pkgFile.sourcePath);
+    const absPkgJsonPath = pkgFile.absPath;
 
     Object.keys(browser).forEach(sourceId => {
       deps[sourceId] = deps[sourceId] || {};
