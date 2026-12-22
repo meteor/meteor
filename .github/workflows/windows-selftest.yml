@@ -16,6 +16,7 @@ on:
       - 'packages/dynamic-import/**'
       - 'packages/meteor/**'
       - 'packages/meteor-tool/**'
+      - 'scripts/windows/**'
       - '.github/workflows/windows-selftest.yml'
 
   push:

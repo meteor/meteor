@@ -7,14 +7,14 @@ on:
 permissions:
   contents: read
 
-# Other label changes get their own group, so they cannot cancel a plan in progress.
+# Labels outside the ci: facet get their own group, so they cannot cancel a plan in progress.
 concurrency:
-  group: "${{ github.workflow }}-${{ github.ref }}-${{ github.event.label.name != 'ci: full' && github.event.label.name || 'plan' }}"
+  group: "${{ github.workflow }}-${{ github.ref }}-${{ !startsWith(github.event.label.name, 'ci: ') && github.event.label.name || 'plan' }}"
   cancel-in-progress: true
 
 jobs:
   plan:
-    if: "!github.event.label || github.event.label.name == 'ci: full'"
+    if: "!github.event.label || startsWith(github.event.label.name, 'ci: ')"
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
