@@ -596,6 +596,44 @@ if (Meteor.isServer) {
      return promise;
     }
   );
+
+  Tinytest.addAsync(
+    'observeChanges - observers sharing a driver keep their own EnvironmentVariable',
+    async function(test) {
+      const c = makeCollection();
+      const owner = new Meteor.EnvironmentVariable();
+      const id = await c.insertAsync({ n: 1 });
+
+      for (const options of [{}, { sort: { n: 1 }, limit: 5 }]) {
+        const seen = [];
+        const observe = (name, selector) => owner.withValue(name, () => {
+          const record = async event => {
+            await Meteor._sleepForMs(1);
+            seen.push([name, event, owner.get()]);
+          };
+          return c.find(selector, options).observeChanges({
+            added: () => record('added'),
+            changed: () => record('changed'),
+          });
+        });
+        const handles = [
+          await observe('first', {}),
+          await observe('same query', {}),
+          await observe('other query', { n: { $gt: 0 } }),
+        ];
+
+        try {
+          await c.updateAsync(id, { $inc: { n: 1 } });
+          await waitUntil(() => seen.length >= 6, { description: 'all observers to see both events' });
+          for (const [name, event, actual] of seen) {
+            test.equal(actual, name, `${name} ${event}`);
+          }
+        } finally {
+          for (const handle of handles) await handle.stop();
+        }
+      }
+    }
+  );
 }
 
 if (Meteor.isServer) {
