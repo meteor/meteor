@@ -2457,6 +2457,7 @@ class JsImage {
   // the image
   async write(builder, {
     buildMode,
+    format,
     // falsy or 'symlink', documented on exports.bundle
     includeNodeModules,
   } = {}) {
@@ -2544,9 +2545,16 @@ class JsImage {
       // //# sourceMappingURL comments appropriately removed/appended.
       let sourceBuffer;
 
+      // Like the legacy boot wrapper, give each server file its own bindings.
+      // Capture them during import, before core-runtime defers initialization.
+      const header = format === 'esm' ? 'const { Npm, Assets } = globalThis;\n' : '';
+
       if (item.sourceMap) {
+        const sourceMap = header
+          ? { ...item.sourceMap, mappings: ';' + item.sourceMap.mappings }
+          : item.sourceMap;
         const sourceMapBuffer =
-            Buffer.from(JSON.stringify(item.sourceMap), "utf8");
+            Buffer.from(JSON.stringify(sourceMap), "utf8");
 
         loadItem.sourceMap = await builder.writeToGeneratedFilename(
             item.targetPath + ".map",
@@ -2573,6 +2581,10 @@ class JsImage {
         // remove any existing //# sourceMappingURL comments.
         // https://github.com/meteor/meteor/issues/9894
         sourceBuffer = removeSourceMappingURLs(item.source);
+      }
+
+      if (header) {
+        sourceBuffer = Buffer.concat([Buffer.from(header), sourceBuffer]);
       }
 
       loadItem.path = await builder.writeToGeneratedFilename(
@@ -2861,6 +2873,7 @@ class ServerTarget extends JsImageTarget {
 
     var jsImage = self.toJsImage();
     const { hasNpmRebuilds } = await jsImage.write(builder, {
+      format,
       buildMode,
       includeNodeModules,
     });

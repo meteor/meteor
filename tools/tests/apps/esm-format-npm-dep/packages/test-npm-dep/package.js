@@ -6,5 +6,8 @@ Package.describe({ name: 'test:npm-dep', version: '0.0.1' });
 Npm.depends({ 'left-pad': '1.3.0' });
 
 Package.onUse(function (api) {
+  api.use('meteor', 'server');
+  api.addAssets('scope.txt', 'server');
+  api.export('readPackageScope', 'server');
   api.mainModule('server.js', 'server');
 });

@@ -26,26 +26,19 @@ import fs from 'node:fs';
 // search path.
 // ============================================================
 
-function createResolver(serverDir, programJson) {
+function createResolver(serverDir, item) {
   const require = createRequire(path.join(serverDir, '_virtual.js'));
-
-  const packageNodeModulesMap = {};
-  for (const item of programJson.load) {
-    const dirs = [];
-    if (typeof item.node_modules === 'string') {
-      dirs.push(path.join(serverDir, item.node_modules));
-    } else if (item.node_modules && typeof item.node_modules === 'object') {
-      for (const p of Object.keys(item.node_modules)) {
-        if (!item.node_modules[p].local) dirs.push(path.join(serverDir, p));
-      }
+  const dirs = [];
+  if (typeof item.node_modules === 'string') {
+    dirs.push(path.join(serverDir, item.node_modules));
+  } else if (item.node_modules && typeof item.node_modules === 'object') {
+    for (const p of Object.keys(item.node_modules)) {
+      if (!item.node_modules[p].local) dirs.push(path.join(serverDir, p));
     }
-    dirs.push(path.join(serverDir, 'node_modules'));
-    packageNodeModulesMap[item.path] = dirs;
   }
+  dirs.push(path.join(serverDir, 'node_modules'));
 
-  let currentPackagePath = null;
-
-  function resolveInDirs(name, dirs) {
+  function resolveInDirs(name) {
     for (const dir of dirs) {
       try {
         return createRequire(path.join(dir, '_v.js')).resolve(name);
@@ -54,27 +47,19 @@ function createResolver(serverDir, programJson) {
     return null;
   }
 
-  function getDirs() {
-    return currentPackagePath
-      ? (packageNodeModulesMap[currentPackagePath] || [path.join(serverDir, 'node_modules')])
-      : [path.join(serverDir, 'node_modules')];
-  }
-
   function meteorNpmRequire(name, error) {
-    const dirs = getDirs();
-
     // Virtual absolute paths: /node_modules/meteor/X/node_modules/Y
     if (name.startsWith('/node_modules/')) {
       const parts = name.split('/node_modules/');
       const lastPart = parts[parts.length - 1];
-      const resolved = resolveInDirs(lastPart, dirs);
+      const resolved = resolveInDirs(lastPart);
       if (resolved) return require(resolved);
       const diskPath = path.join(serverDir, 'npm' + name);
       if (fs.existsSync(diskPath)) return require(diskPath);
     }
 
     // Normal module names
-    const resolved = resolveInDirs(name, dirs);
+    const resolved = resolveInDirs(name);
     if (resolved) return require(resolved);
 
     // Node builtins
@@ -84,21 +69,20 @@ function createResolver(serverDir, programJson) {
   }
 
   meteorNpmRequire.resolve = function (name) {
-    const dirs = getDirs();
     if (name.startsWith('/node_modules/')) {
       const parts = name.split('/node_modules/');
       const lastPart = parts[parts.length - 1];
-      const resolved = resolveInDirs(lastPart, dirs);
+      const resolved = resolveInDirs(lastPart);
       if (resolved) return resolved;
       const diskPath = path.join(serverDir, 'npm' + name);
       if (fs.existsSync(diskPath)) return diskPath;
     }
-    const resolved = resolveInDirs(name, dirs);
+    const resolved = resolveInDirs(name);
     if (resolved) return resolved;
     return require.resolve(name);
   };
 
-  return { meteorNpmRequire, setCurrentPackage(p) { currentPackagePath = p; } };
+  return meteorNpmRequire;
 }
 
 // ============================================================
@@ -114,24 +98,6 @@ export async function boot(serverDir) {
   const buildDir = path.dirname(path.dirname(serverDir));
   const starJson = JSON.parse(fs.readFileSync(path.join(buildDir, 'star.json'), 'utf8'));
   const programsDir = path.dirname(serverDir);
-
-  const { meteorNpmRequire, setCurrentPackage } = createResolver(serverDir, programJson);
-
-  // Build per-package asset maps from program.json
-  // In the legacy boot, Assets is injected per-package via closure.
-  // Here, we use a global Assets object that switches context per-package,
-  // same pattern as the resolver's setCurrentPackage.
-  const packageAssetsMap = {};
-  for (const item of programJson.load) {
-    if (item.assets) {
-      packageAssetsMap[item.path] = item.assets;
-    }
-  }
-  let currentAssets = null;
-
-  function setCurrentAssets(packagePath) {
-    currentAssets = packageAssetsMap[packagePath] || null;
-  }
 
   // Path normalization matching boot.js behavior (via mini-files.ts)
   function normalizeAssetPath(assetPath) {
@@ -154,47 +120,46 @@ export async function boot(serverDir) {
   };
   if (!process.env.APP_ID) process.env.APP_ID = configJson.appId;
 
-  globalThis.Npm = { require: meteorNpmRequire };
+  function createAssets(currentAssets) {
+    // Assets API — reads real files from the bundle, per-package context
+    return {
+      getTextAsync(assetPath, callback) {
+        return getAsset(assetPath, 'utf8', callback);
+      },
+      getBinaryAsync(assetPath, callback) {
+        return getAsset(assetPath, undefined, callback);
+      },
+      absoluteFilePath(assetPath) {
+        assetPath = normalizeAssetPath(assetPath);
+        if (!currentAssets || !currentAssets[assetPath]) {
+          throw new Error('Unknown asset: ' + assetPath);
+        }
+        return path.join(serverDir, currentAssets[assetPath]);
+      },
+      getServerDir() { return serverDir; },
+    };
 
-  // Assets API — reads real files from the bundle, per-package context
-  globalThis.Assets = {
-    getTextAsync(assetPath, callback) {
-      return getAsset(assetPath, 'utf8', callback);
-    },
-    getBinaryAsync(assetPath, callback) {
-      return getAsset(assetPath, undefined, callback);
-    },
-    absoluteFilePath(assetPath) {
+    function getAsset(assetPath, encoding, callback) {
       assetPath = normalizeAssetPath(assetPath);
       if (!currentAssets || !currentAssets[assetPath]) {
-        throw new Error('Unknown asset: ' + assetPath);
+        const err = new Error('Unknown asset: ' + assetPath);
+        if (callback) { callback(err); return; }
+        return Promise.reject(err);
       }
-      return path.join(serverDir, currentAssets[assetPath]);
-    },
-    getServerDir() { return serverDir; },
-  };
-
-  function getAsset(assetPath, encoding, callback) {
-    assetPath = normalizeAssetPath(assetPath);
-    if (!currentAssets || !currentAssets[assetPath]) {
-      const err = new Error('Unknown asset: ' + assetPath);
-      if (callback) { callback(err); return; }
-      return Promise.reject(err);
+      const filePath = path.join(serverDir, currentAssets[assetPath]);
+      if (callback) {
+        fs.readFile(filePath, encoding, (err, result) => {
+          if (err) { callback(err); return; }
+          callback(null, encoding ? result : new Uint8Array(result));
+        });
+        return;
+      }
+      return fs.promises.readFile(filePath, encoding).then(result =>
+        encoding ? result : new Uint8Array(result)
+      );
     }
-    const filePath = path.join(serverDir, currentAssets[assetPath]);
-    if (callback) {
-      fs.readFile(filePath, encoding, (err, result) => {
-        if (err) { callback(err); return; }
-        callback(null, encoding ? result : new Uint8Array(result));
-      });
-      return;
-    }
-    return fs.promises.readFile(filePath, encoding).then(result =>
-      encoding ? result : new Uint8Array(result)
-    );
   }
 
-  globalThis.npmRequire = meteorNpmRequire;
   globalThis.Profile = function (name, fn) { return fn || function () {}; };
   globalThis.Profile.time = function (name, fn) { return fn(); };
   globalThis.Profile.run = async function (name, fn) { return fn(); };
@@ -226,60 +191,28 @@ export async function boot(serverDir) {
     }
   }
 
-  // Map core-runtime queue names to program.json load paths. Packages queue
-  // under their own name ('ddp-server'); the app queues under the string "null".
-  const queuePathByName = Object.create(null);
-  for (const item of programJson.load) {
-    const m = /^packages\/(.+)\.js$/.exec(item.path);
-    if (m) queuePathByName[m[1]] = item.path;
-    else if (item.path === 'app/app.js') queuePathByName['null'] = item.path;
-  }
-  const appPath = queuePathByName['null'] || null;
-
-  // core-runtime defers package initialization into a queue drained AFTER the
-  // import loop below, so binding npm/asset resolution around import() is not
-  // enough: by the time a package's eager modules run, the loop has moved on
-  // and Npm.require() would resolve against the last package imported.
-  // Wrap queue() so the binding happens when a package's initialization starts.
-  // processNext() is strictly sequential (guarded by isProcessing), so the
-  // binding stays correct for the whole package, async eager modules included.
-  let queueWrapped = false;
-  function wrapCoreRuntimeQueue() {
-    const coreRuntime = globalThis.Package && globalThis.Package['core-runtime'];
-    if (!coreRuntime || typeof coreRuntime.queue !== 'function') return false;
-    const originalQueue = coreRuntime.queue;
-    coreRuntime.queue = function (name, runImage) {
-      const itemPath = name == null ? null : queuePathByName[name] || null;
-      return originalQueue.call(this, name, function () {
-        if (itemPath) {
-          setCurrentPackage(itemPath);
-          setCurrentAssets(itemPath);
-        }
-        return runImage.apply(this, arguments);
-      });
-    };
-    return true;
+  function setBindings(item) {
+    const npmRequire = createResolver(serverDir, item);
+    globalThis.npmRequire = npmRequire;
+    globalThis.Npm = { require: npmRequire };
+    globalThis.Assets = createAssets(item.assets);
   }
 
-  // Import all packages in the dependency order computed by isobuild
+  // Each generated file captures these objects in its own module scope.
+  // Exported functions keep their package bindings even when another
+  // package invokes them later from a startup hook or an HTTP request.
   for (const item of programJson.load) {
-    setCurrentPackage(item.path);
-    setCurrentAssets(item.path);
+    setBindings(item);
     await import(pathToFileURL(path.join(serverDir, item.path)).href);
-    // core-runtime loads first; wrap its queue before any package registers.
-    if (!queueWrapped) queueWrapped = wrapCoreRuntimeQueue();
   }
+
+  // The app is not necessarily the last entry in program.json.
+  // Keep explicit global lookups independent of package load order.
+  setBindings(programJson.load.find(item => item.path === 'app/app.js') || {});
 
   // Wait for core-runtime async queue (deferred package initialization)
   const ready = globalThis.Package['core-runtime'].waitUntilAllLoaded();
   if (ready) await ready;
-
-  // Startup hooks and main() belong to the app, not to whichever package
-  // happened to initialize last.
-  if (appPath) {
-    setCurrentPackage(appPath);
-    setCurrentAssets(appPath);
-  }
 
   // Run startup hooks
   while (globalThis.__meteor_bootstrap__.startupHooks.length) {
