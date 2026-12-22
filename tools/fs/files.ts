@@ -9,6 +9,7 @@ import os from "os";
 import archivePath from "path";
 import { execFile } from "child_process";
 import { EventEmitter } from "events";
+import { promisify } from "util";
 import { Slot } from "@wry/context";
 import { dep } from "optimism";
 import {
@@ -1786,6 +1787,14 @@ export const readFile = wrapFsFunc("readFile", fs.readFileSync, [0], {
     return fileData;
   }
 });
+
+// For bounded batches of independent binary I/O. Profile the batch rather
+// than nesting overlapping operations on the profiler's synchronous stack.
+const readAsync = promisify(fs.readFile);
+
+export function readBufferAsync(path: string) {
+  return readAsync(convertToOSPath(path));
+}
 
 // Copies a file, which is expected to exist. Parent directories of "to" do not
 // have to exist. Treats symbolic links transparently (copies the contents, not

@@ -5,8 +5,10 @@ const DEFAULT_MODERN = {
   minifier: true,
   webArchOnly: true,
   watcher: true,
+  fastWatchPaths: true,
   cordova: true,
   fastDependencyCopy: true,
+  singlePassNpmSources: true,
   toolRuntimeCache: true,
 };
 
@@ -14,10 +16,10 @@ const DEFAULT_MODERN = {
 const normalizeModernConfig = (r = false) => Object.fromEntries(
   Object.entries(DEFAULT_MODERN).map(([k, def]) => [
     k,
-    r === true
-      ? def
-      : r === false || r?.[k] === false
-        ? false
+    r === false
+      ? false
+      : typeof r?.[k] === 'boolean'
+        ? r[k]
         : typeof r?.[k] === 'object'
           ? { ...r[k] }
           : def,

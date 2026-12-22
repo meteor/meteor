@@ -12,10 +12,13 @@ var linterPluginModule = require('./linter-plugin.js');
 var compileStepModule = require('./compiler-deprecated-compile-step.js');
 var Profile = require('../tool-env/profile').Profile;
 import { SourceProcessorSet } from './build-plugin.js';
+import { getMeteorConfig } from '../tool-env/meteor-config';
 import { NodeModulesDirectory, buildJsImage } from './bundler.js';
 
 import {
   optimisticReadFile,
+  optimisticReadFileWithHash,
+  readNpmSources,
   optimisticHashOrNull,
 } from "../fs/optimistic";
 
@@ -540,6 +543,36 @@ var compileUnibuild = Profile(function (options) {
   });
 
   // Add and compile all source files
+  const singlePassNpmSources = isApp && inputSourceArch.kind === "app" &&
+    getMeteorConfig()?.modern?.singlePassNpmSources === true;
+
+  function addSource(relPath, fileOptions, classification, { contents, hash }) {
+    resources.push(new SourceResource({
+      extension: classification.extension,
+      usesDefaultSourceProcessor: !!classification.usesDefaultSourceProcessor,
+      data: contents,
+      path: relPath,
+      hash,
+      fileOptions
+    }));
+  }
+
+  // Some npm packages ship tens of thousands of declarations. Overlap
+  // reads, but keep every input (including those owned by custom plugins)
+  // and publish resources and watch hashes in their original order.
+  const declarationBatchSize = 16;
+  const pending = [];
+  async function flushDeclarations() {
+    const inputs = await readNpmSources(pending.map(source => source.absPath));
+    for (const [i, file] of inputs.entries()) {
+      const { absPath, relPath, fileOptions, classification } = pending[i];
+      watchSet.addPotentiallyUnusedFile(absPath, file.hash);
+      addSource(relPath, fileOptions, classification, file);
+    }
+    pending.length = 0;
+    await Console.yield();
+  }
+
   for (const source of sources) {
     const relPath = source.relPath;
     const fileOptions = _.clone(source.fileOptions) || {};
@@ -547,9 +580,18 @@ var compileUnibuild = Profile(function (options) {
     const filename = files.pathBasename(relPath);
 
     // Find the handler for source files with this extension
-    let classification = null;
-    classification = sourceProcessorSet.classifyFilename(
+    const classification = sourceProcessorSet.classifyFilename(
         filename, inputSourceArch.arch);
+
+    const isNonLegacySource = classification.isNonLegacySource();
+    const npmSource = singlePassNpmSources && isNonLegacySource &&
+      relPath.startsWith("node_modules/");
+    if (npmSource && filename.endsWith(".d.ts")) {
+      pending.push({ absPath, relPath, fileOptions, classification });
+      if (pending.length === declarationBatchSize) await flushDeclarations();
+      continue;
+    }
+    if (pending.length) await flushDeclarations();
 
     if (classification.type === 'wrong-arch') {
       // This file is for a compiler plugin but not for this arch. Skip it,
@@ -607,13 +649,14 @@ api.addAssets('${relPath}', 'client').`);
       continue;
     }
 
-    const contents = optimisticReadFile(absPath);
-    const hash = optimisticHashOrNull(absPath);
-    const file = { contents, hash };
+    const file = npmSource
+      ? optimisticReadFileWithHash(absPath)
+      : { contents: optimisticReadFile(absPath), hash: optimisticHashOrNull(absPath) };
+    const { contents, hash } = file;
 
     // When files are handled by a new-style compiler plugin, the SourceResource
     // class tracks if each file is actually used.
-    if (classification.isNonLegacySource()) {
+    if (isNonLegacySource) {
       watchSet.addPotentiallyUnusedFile(absPath, hash);
     } else {
       watchSet.addFile(absPath, hash);
@@ -646,17 +689,10 @@ api.addAssets('${relPath}', 'client').`);
       continue;
     }
 
-    if (classification.isNonLegacySource()) {
+    if (isNonLegacySource) {
       // This is source used by a new-style compiler plugin; it will be fully
       // processed later in the bundler.
-      resources.push(new SourceResource({
-        extension: classification.extension,
-        usesDefaultSourceProcessor: !!classification.usesDefaultSourceProcessor,
-        data: contents,
-        path: relPath,
-        hash,
-        fileOptions
-      }));
+      addSource(relPath, fileOptions, classification, file);
       continue;
     }
 
@@ -685,6 +721,8 @@ api.addAssets('${relPath}', 'client').`);
       // handler might already have emitted resources)
     }
   }
+
+  if (pending.length) await flushDeclarations();
 
   // *** Determine captured variables
   var declaredExports = _.map(inputSourceArch.declaredExports, function (symbol) {

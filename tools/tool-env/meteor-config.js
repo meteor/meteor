@@ -3,8 +3,13 @@ import { resolveModernConfig } from "./modern-config";
 export { normalizeModernConfig, resolveModernConfig } from "./modern-config";
 
 /**
+ * @typedef {Object} MeteorConfig
+ * @property {ReturnType<typeof resolveModernConfig>} [modern]
+ */
+
+/**
  * Global configuration object for Meteor.
- * @type {Object}
+ * @type {MeteorConfig | undefined}
  */
 export let meteorConfig;
 
@@ -13,7 +18,7 @@ export let meteorConfig;
  * Reads configuration from package.json if available, and applies environment variables.
  * 
  * @param {string|null} appDir - The application directory path. If null, only environment variables are used.
- * @returns {Object} - The initialized Meteor configuration object.
+ * @returns {MeteorConfig} - The initialized Meteor configuration object.
  */
 export function initMeteorConfig(appDir = process.cwd()) {
   let packageJson;
@@ -40,7 +45,7 @@ export function initMeteorConfig(appDir = process.cwd()) {
 
 /**
  * Gets the current Meteor configuration.
- * @returns {Object} - The current Meteor configuration object.
+ * @returns {MeteorConfig | undefined} - The current Meteor configuration object.
  */
 export function getMeteorConfig() {
   return meteorConfig;
@@ -48,7 +53,7 @@ export function getMeteorConfig() {
 
 /**
  * Sets the Meteor configuration to a new value.
- * @param {Object} config - The new configuration object to set.
+ * @param {MeteorConfig | undefined} config - The new configuration object to set.
  */
 export function setMeteorConfig(config) {
   meteorConfig = config;
