@@ -3,23 +3,25 @@
 var tokenRegExp = new RegExp([
   "/\\*[\\s\\S]*?\\*/",
   "[\\w-]url\\(", // Another function, such as my-url().
-  "(url\\(\\s*)(" + [
+  "(url\\([ \\t\\r\\n\\f]*)(" + [
     '"[^"\\\\]*(?:\\\\[\\s\\S][^"\\\\]*)*"',
     "'[^'\\\\]*(?:\\\\[\\s\\S][^'\\\\]*)*'",
-    "[^\\s\"'()\\\\]*(?:\\\\[\\s\\S][^\\s\"'()\\\\]*)*"
-  ].join("|") + ")(?=\\s*\\))",
+    // Without quotes, only the space that ends a hex escape is part of the URL.
+    "[^ \\t\\r\\n\\f\"'()\\\\]*(?:\\\\(?:[0-9a-f]{1,6}[ \\t\\r\\n\\f]|[\\s\\S])[^ \\t\\r\\n\\f\"'()\\\\]*)*"
+  ].join("|") + ")(?=[ \\t\\r\\n\\f]*\\))",
   '"[^"\\\\]*(?:\\\\[\\s\\S][^"\\\\]*)*"',
   "'[^'\\\\]*(?:\\\\[\\s\\S][^'\\\\]*)*'"
 ].join("|"), "gi");
 
 // URLs that do not depend on where the stylesheet is: absolute URLs (including
 // data: URIs), absolute paths, fragments, and empty URLs.
-var absoluteRegExp = /^\s*(?:[a-z][a-z0-9+.-]*:|\/|#|$)/i;
+var absoluteRegExp = /^[ \t\r\n\f]*(?:[a-z][a-z0-9+.-]*:|\/|#|$)/i;
 
 // CSS can write any character as an escape: "\23 icon" is "#icon".
 function unescapeCss(value) {
-  return value.replace(/\\(?:([0-9a-f]{1,6})\s?|([\s\S]))/gi, function (_, hex, char) {
-    return hex ? String.fromCharCode(parseInt(hex, 16)) : char;
+  return value.replace(/\\(?:([0-9a-f]{1,6})[ \t\r\n\f]?|([\s\S]))/gi, function (_, hex, char) {
+    // Anything above 0xFFFF is not ASCII, so it can't make a URL absolute.
+    return hex ? String.fromCharCode(Math.min(parseInt(hex, 16), 0xFFFF)) : char;
   });
 }
 

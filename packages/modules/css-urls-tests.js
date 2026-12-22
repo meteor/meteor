@@ -11,6 +11,12 @@ Tinytest.add("modules - css urls - relative URLs are resolved from the root", fu
     resolveUrlsFromRoot(css, "/myapp"),
     "a { background: url(/myapp/a.png), url( '/myapp/b.png' ), URL(\"/myapp/c d.svg#icon\") }"
   );
+
+  // Neither a no-break space nor an escape above 0xFFFF is special in CSS.
+  test.equal(
+    resolveUrlsFromRoot("a { background: url(\u00a0a.png), url(\\10023 b.png) }"),
+    "a { background: url(/\u00a0a.png), url(/\\10023 b.png) }"
+  );
 });
 
 Tinytest.add("modules - css urls - other URLs are left alone", function (test) {
