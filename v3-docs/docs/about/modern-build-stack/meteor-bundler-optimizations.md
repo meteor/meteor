@@ -27,7 +27,25 @@ Add this to your app’s `package.json`:
 }
 ```
 
-This enables all Meteor bundler optimizations, with SWC adoption as the main highlight.
+This enables the default Meteor bundler optimizations, including SWC.
+
+## Production dependency copying
+
+For a production `meteor build`, Meteor copies regular files into a fresh server bundle without retaining their contents and hashes for a later rebuild. This works with or without Rspack. It does not change dependency selection, compilation, development rebuilds or `meteor build --debug`.
+
+This optimization is enabled by default, including when `modern` is omitted or `true`. To use the standard copy path, set `fastDependencyCopy` to `false` alongside any existing options in `package.json`:
+
+```json
+{
+  "meteor": {
+    "modern": {
+      "fastDependencyCopy": false
+    }
+  }
+}
+```
+
+`modern: false` disables the entire modern stack. `METEOR_MODERN` overrides the entire `modern` setting. Existing destinations and unsupported exclusive opens use the standard copy path. A failed write still fails the build.
 
 ## Requirements
 
@@ -466,7 +484,7 @@ For existing apps, enable this by adding to `package.json`:
 
 This works like using `--exclude-archs web.browser.legacy,web.cordova` with `meteor run`.
 
-By default, `"modern": true` enables all build stack upgrades. To opt out of web arch-only compilation, set `"webArchOnly": false` in your `package.json`.
+By default, `"modern": true` enables web arch-only compilation. To opt out, set `"webArchOnly": false` in your `package.json`.
 
 ```json
 "meteor": {

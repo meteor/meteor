@@ -14,6 +14,7 @@ export let meteorConfig;
  * @property {boolean} webArchOnly - Whether to use modern features only for web architecture.
  * @property {boolean} watcher - Whether to use the modern watcher.
  * @property {boolean} cordova - Whether to use modern bundle for Cordova.
+ * @property {boolean} fastDependencyCopy - Skip rebuild bookkeeping for fresh production server copies.
  */
 const DEFAULT_MODERN = {
   transpiler: true,
@@ -21,6 +22,7 @@ const DEFAULT_MODERN = {
   webArchOnly: true,
   watcher: true,
   cordova: true,
+  fastDependencyCopy: true,
 };
 
 /**
