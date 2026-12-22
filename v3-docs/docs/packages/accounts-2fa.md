@@ -96,6 +96,171 @@ To disable 2FA for a user use this method:
 
 To call this function the user must be already logged in.
 
+### Validating 2FA changes {#validating-2fa-changes}
+
+`Accounts.validate2faChange(fn)` runs before a secret is issued, before 2FA is turned on, and before it is turned off. The registration returns `{ stop() }`, which removes the callback.
+
+`fn` receives `{ type, stage, user, connection }`:
+
+- `type` is `activation` or `deactivation`.
+- `stage` is `setup` when a secret is about to be issued (`generate2faActivationQrCode`), and `confirm` when 2FA is about to be turned on (`enableUser2fa`). `enableUser2fa` also runs when 2FA is already on, and the hook sees that case as `stage: 'confirm'` too. A deactivation has no `stage`.
+- `user` has the same shape as `Meteor.user()`, so it respects `defaultFieldSelector`.
+- `connection` is the DDP connection of the method call.
+
+Throw a `Meteor.Error` to refuse the change and report the reason to the user. Any other exception reaches the client as a 500 (`Internal server error`).
+
+```js
+Accounts.validate2faChange(({ type }) => {
+  if (type === 'activation') {
+    throw new Meteor.Error('2fa-change-refused', 'Authenticator enrollment is not available');
+  }
+});
+```
+
+## Several second factors {#methods}
+
+The package supports two second factors: `otp` (an authenticator app) and `email` (a one-time code sent by email). Until an app enables the email factor, the package behaves as before: only users who turned on an authenticator are asked for a code.
+
+### Enabling the email factor {#enabling-email}
+
+Call `Accounts.configure2fa` once on the server, at startup:
+
+```js
+Accounts.configure2fa({
+  email: {
+    enabled: true,
+    hashSecret: Meteor.settings.private?.twoFactor?.hashSecret,
+  },
+});
+```
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `email.enabled` | `false` | Turns the email factor on. |
+| `email.hashSecret` | none | Server secret used to store codes as an HMAC-SHA256. Read it from the private part of `Meteor.settings`, never `public`. Without it, codes are stored as a plain SHA-256 and a warning is logged. |
+| `email.requireVerified` | `true` | Send the code only to a verified address. Set it to `false` to use the first address, verified or not. |
+| `email.offerToOtpUsers` | `false` | Let users who set up an authenticator choose email as well. |
+| `email.expirationMs` | `600000` (10 minutes) | How long a code stays valid. |
+| `email.maxAttempts` | `5` | Wrong codes accepted before the code is discarded. |
+| `email.resendCooldownMs` | `60000` (60 seconds) | Minimum delay between two emails. |
+
+Once the email factor is enabled, every user who has a usable second factor must present one. A user with no authenticator and no usable address can still sign in. To change who must present a second factor, see [the policy](#policy).
+
+### Login flow on the client {#email-login-flow}
+
+1. The client calls `Meteor.loginWithPassword`. The password is accepted, but the login fails with `error.error === 'no-2fa-code'`.
+2. `error.details.methods` lists the factors the user can use:
+   - `['email']`: the user has no authenticator. The code is emailed right away.
+   - `['otp']`: the user has an authenticator. Nothing is emailed.
+   - `['otp', 'email']`: the user has an authenticator and `email.offerToOtpUsers` is `true`. Nothing is emailed until the user asks for it with `Accounts.request2faEmailCode`.
+
+   `error.details.emailSent` tells whether a message went out (`false` while the resend cooldown runs), and `error.details.retryAfterMs` how long to wait before asking again.
+3. The client sends the code with `Meteor.loginWithPasswordAnd2faCode`.
+
+```js
+// Only needed when the user picks email while an authenticator is also offered.
+Accounts.request2faEmailCode(email, password, error => {
+  // error.error === 'no-2fa-code' when the message was sent or is still on cooldown
+});
+
+Meteor.loginWithPasswordAnd2faCode(email, password, code, 'email', callback);
+// The method argument ('otp' or 'email') is optional. Without it, the server tries
+// the authenticator code, then a pending email code. Existing clients keep working.
+```
+
+### Email code rules {#email-code-rules}
+
+- The code has 6 digits and can be used once.
+- It expires after `email.expirationMs` and is discarded after `email.maxAttempts` wrong attempts.
+- A new email is not sent before `email.resendCooldownMs` has elapsed since the last one, even if the previous code was used, expired, or ran out of attempts.
+- Only a hash of the code is stored (see `email.hashSecret`).
+- The code is sent to the first verified entry of `user.emails`, in array order, or to the first entry when `email.requireVerified` is `false`.
+
+### Hooks and templates {#email-hooks}
+
+`Accounts.validate2faChallenge(({ user, connection, method }) => {})` runs before an email code is sent. Throw a `Meteor.Error` to skip the send, for example when the account is locked. The login then fails with that error instead of `no-2fa-code`, and no message is sent. Any other exception fails the login with `2fa-challenge-refused`. The `user` passed to the hook only has the fields loaded for the login: read lockout fields from the database if you need them.
+
+Customize the message with `Accounts.emailTemplates.twoFactorCode` (`subject`, and `text` or `html`). The code is available as `extra.code`. Without `MAIL_URL`, the `email` package prints the message on the server.
+
+### Limits {#email-limits}
+
+- `Meteor.passwordlessLoginWithToken` cannot be completed with an email code. An email login plus an email code is still one factor, so only an authenticator code is accepted there.
+- Email codes are not an AAL2 authenticator in NIST SP 800-63B. Use the authenticator factor when you need that level.
+
+## Who has to pass a second factor {#policy}
+
+Set the policy on the server with `Accounts.config({ require2fa })`:
+
+| `require2fa` | Who must present a second factor | User with no second factor |
+| --- | --- | --- |
+| omitted (default) | Users who turned on an authenticator. Once `email.enabled` is set, also users with a usable email. | Signs in without a code. |
+| `true` | Every user. | Login fails with `2fa-method-unavailable`. |
+| `false` | Only users who turned on an authenticator. | Signs in without a code. |
+| `(userId, context) => boolean` | Users for whom the function returns `true` (or a promise of `true`). If it throws, a second factor is required. | Login fails with `2fa-method-unavailable` when the function returns `true`. |
+
+The function receives `context` as `{ loginMethod, connection, clientContext, availableMethods }`:
+
+- `loginMethod` is `password`, `passwordless`, `resetPassword`, `enrollAccount`, or `verifyEmail`.
+- `connection` is the DDP connection of the login.
+- `clientContext` is what the client supplied with `Accounts.set2faContextProvider` (see [trusted browsers](#trusted-browsers)).
+- `availableMethods` lists the factors this user can use for this login (`otp`, `email`).
+
+Returning `false` from the function is the only way to skip a user who turned on an authenticator. `Accounts.config({ require2fa: false })` does not skip them.
+
+### Requiring a second factor for some roles {#policy-roles}
+
+Use the [`roles`](./roles.md) package (`meteor add roles`) to require a second factor for some roles only:
+
+```js
+import { Roles } from 'meteor/roles';
+
+Accounts.config({
+  require2fa: (userId) => Roles.userIsInRoleAsync(userId, ['admin']),
+});
+```
+
+With this function, a user outside these roles is not asked for a code, even if they turned on an authenticator. To keep asking those users, check `availableMethods`:
+
+```js
+Accounts.config({
+  require2fa: async (userId, { availableMethods }) =>
+    availableMethods.includes('otp') ||
+    (await Roles.userIsInRoleAsync(userId, ['admin'])),
+});
+```
+
+### Trusted browsers {#trusted-browsers}
+
+To skip the second factor on a browser the user already verified, the app issues a token after a successful second factor and checks it in `require2fa`. This package does not store the token.
+
+1. Issue the token in `Accounts.on2faVerified(({ user, connection, method }) => {})`. The hook runs from `Accounts.onLogin`, after every `validateLoginAttempt` hook has allowed the login, and only for the connection that presented the accepted code. A login that a validator rejects never reaches it. Generate a random token, store it as a hash with an expiry, and hand it to the client from your own method.
+2. The DDP connection does not carry cookies, so the client sends the token with each login:
+
+   ```js
+   Accounts.set2faContextProvider(() => ({
+     trustedDeviceToken: localStorage.getItem('trustedDevice') || '',
+   }));
+   ```
+
+3. Check it in `require2fa`. `isTrustedDevice` stands for your own server-side check:
+
+   ```js
+   import { Roles } from 'meteor/roles';
+
+   Accounts.config({
+     async require2fa(userId, context) {
+       if (await isTrustedDevice(userId, context.clientContext?.trustedDeviceToken)) {
+         return false; // explicit: this also skips users who turned on an authenticator
+       }
+       return Roles.userIsInRoleAsync(userId, ['admin']);
+     },
+   });
+   ```
+
+### Password reset and email verification {#policy-reset}
+
+`Accounts.resetPassword` and `Accounts.verifyEmail` still change the account, but they do not open a session when the policy requires a second factor (`2fa-enabled`). The user signs in afterwards.
+
 ## Log in with 2FA {#log-in-with-2fa}
 
 Now that you have a way to allow your users to enable 2FA on their accounts, you can create a login flow based on that.
