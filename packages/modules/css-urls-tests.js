@@ -21,6 +21,8 @@ Tinytest.add("modules - css urls - other URLs are left alone", function (test) {
     "url(data:image/png;base64,iVBORw0K=)",
     "url(\"data:image/svg+xml,<svg fill='url(#a)' style='mask:url(b)'/>\")",
     "url(#filter)",
+    "url('\\23 filter')", // An escaped #.
+    "url(\\/a.png)",
     "url()",
     "url('')"
   ].forEach(function (url) {

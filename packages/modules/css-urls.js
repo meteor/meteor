@@ -14,7 +14,14 @@ var tokenRegExp = new RegExp([
 
 // URLs that do not depend on where the stylesheet is: absolute URLs (including
 // data: URIs), absolute paths, fragments, and empty URLs.
-var absoluteRegExp = /^(?:[a-z][a-z0-9+.-]*:|\/|#|$)/i;
+var absoluteRegExp = /^\s*(?:[a-z][a-z0-9+.-]*:|\/|#|$)/i;
+
+// CSS can write any character as an escape: "\23 icon" is "#icon".
+function unescapeCss(value) {
+  return value.replace(/\\(?:([0-9a-f]{1,6})\s?|([\s\S]))/gi, function (_, hex, char) {
+    return hex ? String.fromCharCode(parseInt(hex, 16)) : char;
+  });
+}
 
 // The CSS minifier makes the URLs in a stylesheet relative to the root of the
 // app, because the path prefix of ROOT_URL is not known at build time. That is
@@ -31,7 +38,7 @@ exports.resolveUrlsFromRoot = function (css, pathPrefix) {
     }
     var quote = /^["']/.test(value) ? value.charAt(0) : "";
     var url = value.slice(quote.length);
-    return absoluteRegExp.test(quote ? url.slice(0, -1) : url)
+    return absoluteRegExp.test(unescapeCss(quote ? url.slice(0, -1) : url))
       ? token
       : start + quote + root + url;
   });
