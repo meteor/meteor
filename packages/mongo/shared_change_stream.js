@@ -123,13 +123,13 @@ export class SharedChangeStream {
     this._resyncFloorOperationTime = null;
     if (!this._resumeToken && !startAtOperationTime) {
       try {
-        const pingRes = await this._mongoHandle.db.command({ ping: 1 });
-        startAtOperationTime = pingRes?.operationTime;
+        const hello = await this._mongoHandle.db.command({ hello: 1 });
+        startAtOperationTime = hello?.operationTime;
       } catch (e) {
         // Best-effort; falls back to mongo's default of "now".
       }
       // Reopening after a non-resumable error: the resync (see _restart) reads
-      // the collection after this ping, so it covers every event at or before
+      // the collection after this hello, so it covers every event at or before
       // it. Start strictly after it — startAtOperationTime is inclusive, and the
       // failing event (e.g. an oversized one, #14763) is often the latest op, so
       // an inclusive start would hit it again until another write lands.
@@ -269,7 +269,7 @@ export class SharedChangeStream {
       // replay from the original start time.
       this._resumeToken = changeStream.resumeToken ?? this._resumeToken;
       if (!this._resumeToken && !this._startAtOperationTime) {
-        // The initial ping also failed. Reconcile the observers on reopen.
+        // The initial hello also failed. Reconcile the observers on reopen.
         this._historyLost = true;
       }
     }
