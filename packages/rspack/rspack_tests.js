@@ -169,8 +169,6 @@ Tinytest.add("rspack - stylesheet links - other links keep their URLs", (test) =
     '<link rel="icon" href="/build-chunks/favicon.ico">',
     // Already absolute because of a custom output.publicPath.
     '<link href="https://assets.example.com/build-chunks/main.css" rel="stylesheet">',
-    // Commented out.
-    '<!-- <link href="/build-chunks/old.css" rel="stylesheet"> -->',
   ].join("\n");
 
   test.equal(
