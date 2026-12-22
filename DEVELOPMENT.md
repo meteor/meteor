@@ -297,7 +297,9 @@ for example, `slow` self-tests require `--slow`.
 [Windows Selftest](.github/workflows/windows-selftest.yml) uses a separate
 [PowerShell runner](scripts/windows/ci/test.ps1) with explicit test-name
 patterns. A new self-test receives Windows CI coverage only when the workflow
-triggers and those patterns select it.
+triggers and those patterns select it. On a pull request, the workflow runs
+only when the pull request is labeled `platform: windows` or merges a release
+branch into devel.
 
 The [package workflow](.github/workflows/test-packages.yml) runs a reactivity
 configuration matrix controlled by `METEOR_REACTIVITY_ORDER`. The separate

@@ -52,7 +52,7 @@ One or more per item. Pull requests get them automatically from the paths they c
 | `area: types` | TypeScript declarations and type tests |
 | `area: webapp` | webapp, boilerplate, browser policy, autoupdate, server rendering |
 
-`platform: windows` marks items specific to Windows. It combines with any area.
+`platform: windows` marks items specific to Windows. It combines with any area. On a pull request it also runs [Windows Selftest](.github/workflows/windows-selftest.yml), which otherwise runs on pull requests only when a release branch merges into devel.
 
 ### `status:` where the item stands
 

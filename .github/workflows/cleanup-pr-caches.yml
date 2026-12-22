@@ -1,0 +1,37 @@
+name: Clean up pull request caches
+
+# Caches saved by a pull request's runs serve only that pull request. Once it
+# closes they only count against the repository's cache quota, where they push
+# out the base branch caches that other runs restore.
+on:
+  pull_request:
+    types:
+      - closed
+
+permissions:
+  actions: write
+
+jobs:
+  cleanup:
+    # A pull request from another repository gets a read-only token.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: >-
+      ${{ github.repository == 'meteor/meteor' && 'ubuntu-latest'
+          || fromJSON(format('["self-hosted","linux",{0}]', toJSON(vars.METEOR_CI_LINUX_RUNNER || 'oss-vm'))) }}
+    timeout-minutes: 5
+    steps:
+      - name: Delete the pull request's caches
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const ref = `refs/pull/${context.issue.number}/merge`
+            const caches = await github.paginate(github.rest.actions.getActionsCacheList, {
+              ...context.repo,
+              ref,
+              per_page: 100,
+            })
+            for (const { id, key, size_in_bytes } of caches) {
+              await github.rest.actions.deleteActionsCacheById({ ...context.repo, cache_id: id })
+              core.info(`Deleted ${key} (${Math.round(size_in_bytes / 2 ** 20)} MiB)`)
+            }
+            core.info(`Deleted ${caches.length} caches from ${ref}`)
