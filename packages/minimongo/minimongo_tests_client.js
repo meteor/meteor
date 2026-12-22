@@ -528,6 +528,8 @@ Tinytest.add('minimongo - selector_compiler', test => {
   nomatch({a: {$gt: {x: [2, 3, 4]}}}, {a: {x: [2, 3, 4]}});
   nomatch({a: {$lt: {x: [2, 3, 4]}}}, {a: {x: [2, 3, 4]}});
   match({a: {$gte: {x: [2, 3, 4]}}}, {a: {x: [2, 3, 4]}});
+  match({v: {$gt: {z: 1}}}, {v: {a: 'x'}});
+  nomatch({v: {$gt: {a: 'x'}}}, {v: {z: 1}});
   match({a: {$lte: {x: [2, 3, 4]}}}, {a: {x: [2, 3, 4]}});
 
   nomatch({a: {$gt: [2, 3]}}, {a: [1, 2]}); // tested against mongodb
@@ -1992,7 +1994,7 @@ Tinytest.add('minimongo - ordering', test => {
     1, 2.2, 3,
     '03', '1', '11', '2', 'a', 'aaa',
     {}, {a: 2}, {a: 3}, {a: 3, b: 4}, {b: 4}, {b: 4, a: 3},
-    {b: {}}, {b: [1, 2, 3]}, {b: [1, 2, 4]},
+    {a: 'x'}, {b: {}}, {b: [1, 2, 3]}, {b: [1, 2, 4]},
     [], [1, 2], [1, 2, 3], [1, 2, 4], [1, 2, '4'], [1, 2, [4]],
     shortBinary, longBinary1, longBinary2,
     new MongoID.ObjectID('1234567890abcd1234567890'),
@@ -2030,6 +2032,9 @@ Tinytest.add('minimongo - ordering', test => {
   verify([{a: 1, b: 1}, ['a', 'b'],
     [['a', 'asc'], ['b', 'asc']]],
   [{c: 1}, {a: 1, b: 2}, {a: 1, b: 3}, {a: 2, b: 0}]);
+
+  verify({v: 1}, [{v: {z: 1}}, {v: {a: 'x'}}]);
+  verify({v: -1}, [{v: {a: 'x'}}, {v: {z: 1}}]);
 
   test.throws(() => {
     new Minimongo.Sorter('a');

@@ -303,8 +303,11 @@ LocalCollection._f = {
       const toArray = object => {
         const result = [];
 
+        // MongoDB compares each field's type, then its name, then its value
         Object.keys(object).forEach(key => {
-          result.push(key, object[key]);
+          const value = object[key];
+          const type = value === undefined ? 0 : LocalCollection._f._type(value);
+          result.push(LocalCollection._f._typeorder(type), key, value);
         });
 
         return result;
