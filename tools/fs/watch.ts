@@ -473,30 +473,12 @@ export class Watcher {
       throw new Error("Checking unknown file " + absPath);
     }
 
-    const newHash = optimisticHashOrNull(absPath);
-    if (newHash === null) {
-      // File does not exist (or is a directory).
-      // Is this what we expected?
-      if (oldHash === null) {
-        return false;
-      }
-      // Nope, not what we expected.
-      this.fire();
-      return true;
-    }
-
-    // File exists! Is that what we expected?
-    if (oldHash === null) {
-      this.fire();
-      return true;
-    }
-
-    // Unchanged?
-    if (newHash === oldHash) {
+    // Both hashes can be null when the file is expected to be absent.
+    if (optimisticHashOrNull(absPath) === oldHash) {
       return false;
     }
 
-    this.fire();
+    this.fire(absPath);
     return true;
   }
 
@@ -554,7 +536,7 @@ export class Watcher {
 
     if (files.statOrNull(absPath)) {
       if (this.mustNotExist(absPath)) {
-        this.fire();
+        this.fire(absPath);
         return;
       }
 
@@ -571,7 +553,7 @@ export class Watcher {
 
     } else {
       if (this.mustBeAFile(absPath)) {
-        this.fire();
+        this.fire(absPath);
         return;
       }
 
@@ -686,17 +668,17 @@ export class Watcher {
       // has conflicting expectations.
       if (stat.isFile()) {
         if (mustNotExist) {
-          this.fire();
+          this.fire(absPath);
         }
       } else if (stat.isDirectory()) {
         if (mustNotExist || mustBeAFile) {
-          this.fire();
+          this.fire(absPath);
         }
       } else {
         // Neither a file nor a directory, so treat as non-existent.
         stat = null;
         if (mustBeAFile) {
-          this.fire();
+          this.fire(absPath);
         }
       }
 
@@ -707,19 +689,19 @@ export class Watcher {
     } else if (stat && stat.isFile()) {
       entry.lastStat = stat;
       if (! lastStat || ! lastStat.isFile()) {
-        this.fire();
+        this.fire(absPath);
       }
 
     } else if (stat && stat.isDirectory()) {
       entry.lastStat = stat;
       if (! lastStat || ! lastStat.isDirectory()) {
-        this.fire();
+        this.fire(absPath);
       }
 
     } else {
       entry.lastStat = stat = null;
       if (lastStat) {
-        this.fire();
+        this.fire(absPath);
       }
     }
 
@@ -785,9 +767,15 @@ export class Watcher {
     });
   }
 
-  private fire() {
+  private fire(changedPath?: string) {
     if (this.stopped) return;
     this.stop();
+    if (changedPath !== undefined) {
+      // The initial check can see a change before any watch event arrives.
+      // Invalidate the compiler's cached input as well as the independent
+      // watch hash before the callback can start another build.
+      files.dependOnPath.dirty(changedPath);
+    }
     this.onChange();
   }
 

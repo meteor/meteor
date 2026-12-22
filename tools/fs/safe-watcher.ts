@@ -6,6 +6,7 @@ import { Profile } from "../tool-env/profile";
 import {
   statOrNull,
   lstat,
+  realpathOrNull,
   toPosixPath,
   convertToOSPath,
   pathRelative,
@@ -176,9 +177,6 @@ function getPackageWarehouseRoots(): string[] {
 }
 
 function shouldIgnorePath(absPath: string): boolean {
-  const posixPath = toPosixPath(absPath);
-  const parts = posixPath.split('/');
-
   const cwd = toPosixPath(process.cwd());
   const isWithinCwd = absPath.startsWith(cwd);
 
@@ -193,20 +191,32 @@ function shouldIgnorePath(absPath: string): boolean {
     return true;
   }
 
-  // Downloaded package versions are installed atomically and immutable. Watching
-  // their contents creates hundreds of native subscriptions without enabling a
-  // development workflow; package selection changes are watched in the app.
-  for (const packageWarehouseRoot of getPackageWarehouseRoots()) {
-    const relativeToWarehouse = pathRelative(packageWarehouseRoot, posixPath);
-    if (relativeToWarehouse === "" ||
-        (!relativeToWarehouse.startsWith("..") && !relativeToWarehouse.startsWith("/"))) {
-      return true;
+  // Optimism repeatedly subscribes to this exact directory. Its children
+  // still need the linked package checks below.
+  const fastPaths = getMeteorConfig()?.modern?.fastWatchPaths;
+  if (fastPaths && absPath === `${cwd}/node_modules`) {
+    return true;
+  }
+
+  // watchModern already converted absPath to a POSIX path. Both default
+  // warehouses contain a .meteor segment. Keep the full comparisons for
+  // custom locations, relative paths and Windows drive/case handling.
+  const parts = absPath.split('/');
+  const meteorIndex = parts.indexOf(".meteor");
+  if (!fastPaths || meteorIndex !== -1 || process.platform === "win32" ||
+      !absPath.startsWith("/") || process.env.METEOR_WAREHOUSE_DIR) {
+    // Downloaded package versions are immutable. Changes to package
+    // selection are watched in the app instead.
+    for (const root of getPackageWarehouseRoots()) {
+      const relative = pathRelative(root, absPath);
+      if (relative === "" || (!relative.startsWith("..") && !relative.startsWith("/"))) {
+        return true;
+      }
     }
   }
 
   // Check for .meteor: allow the .meteor directory itself,
   // but ignore its "local" subdirectory (or any immediate child folder that indicates cache).
-  const meteorIndex = parts.indexOf(".meteor");
   if (meteorIndex !== -1) {
     const nextPart = parts[meteorIndex + 1];
     if (nextPart && nextPart === "local") {
@@ -224,10 +234,9 @@ function shouldIgnorePath(absPath: string): boolean {
       const relPath = absPath.substring(cwd.length + 1); // +1 for the slash
       const relParts = relPath.split('/');
       if (relParts.length >= 2 && relParts[0] === 'node_modules') {
-        // If it's a direct node_modules/<package>, check if it's a symlink
-        // We'll return false here (don't ignore) so that the code can later decide to use polling
-        // based on isSymbolicLink check in the watch function
-        if (relParts.length === 2 && isSymbolicLink(absPath)) {
+        // A scoped workspace link is one level below the scope directory.
+        const scopedPackage = relParts.length === 3 && relParts[1].startsWith("@");
+        if ((relParts.length === 2 || scopedPackage) && isSymbolicLink(absPath, scopedPackage)) {
           return false;
         }
         // Check if it's within a symlink root to not ignore
@@ -267,18 +276,19 @@ function shouldIgnorePath(absPath: string): boolean {
  * 
  * If a path is a symbolic link, its root is added to the symlinkRoots set.
  */
-function isSymbolicLink(absPath: string, addToRoots = true): boolean {
+function isSymbolicLink(absPath: string, scopedPackage = false): boolean {
   try {
     const osPath = convertToOSPath(absPath);
     const stat = lstat(osPath);
     if (stat?.isSymbolicLink()) {
-      if (addToRoots) {
-        // Add the directory containing the symlink to the symlinkRoots set
-        const symlinkRoot = toPosixPath(absPath);
-        symlinkRoots.add(symlinkRoot);
-        // Rewatch using polling any existing watchers under this symlink root
-        rewatchPolling(symlinkRoot);
+      // Keep installed scoped packages (e.g. pnpm's virtual store) ignored.
+      // Polling every file under those links can add thousands of timers.
+      if (scopedPackage && realpathOrNull(absPath)?.includes("/node_modules/")) {
+        return false;
       }
+      const symlinkRoot = toPosixPath(absPath);
+      symlinkRoots.add(symlinkRoot);
+      rewatchPolling(symlinkRoot);
       return true;
     }
     return false;
@@ -448,7 +458,6 @@ function startNewEntry(absPath: string): Entry {
  * ensures that a Parcel watcher is subscribed to a covering directory.
  */
 export function watch (absPath: string, callback: ChangeCallback): SafeWatcher {
-  // @ts-ignore
   if (!getMeteorConfig()?.modern?.watcher) {
     // @ts-ignore
     return watchLegacy(absPath, callback);
@@ -512,7 +521,6 @@ const watchModern =
  * If the provided path is a file, its parent directory is used.
  */
 export function addWatchRoot(absPath: string) {
-  // @ts-ignore
   if (!getMeteorConfig()?.modern?.watcher) {
     // @ts-ignore
     return addWatchRootLegacy(absPath);
@@ -545,7 +553,6 @@ async function safeUnsubscribeSub(root: string) {
 }
 
 export async function closeAllWatchers() {
-  // @ts-ignore
   if (!getMeteorConfig()?.modern?.watcher) {
     // @ts-ignore
     return closeAllWatchersLegacy();

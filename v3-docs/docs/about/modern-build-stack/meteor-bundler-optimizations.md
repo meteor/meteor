@@ -10,7 +10,10 @@ The Meteor bundler is made up of key components that enhance your experience in 
 - [**Transpiler**](#transpiler-swc): Meteor is adopting **SWC** as a faster alternative to Babel.
 - [**Minifier**](#minifier): Meteor uses the **SWC** minifier as a faster alternative to Terser.
 - [**Web archs**](#web-arch): Meteor now skips legacy architectures in development mode.
+- [**Reading npm sources**](#reading-npm-sources): Reuse the bytes read for compilation to calculate watch hashes.
 - [**Watcher**](#watcher): Meteor now uses [`@parcel/watcher`](https://github.com/parcel-bundler/watcher) for a faster, more stable watch experience via native recursive file watching across all OS.
+- [**Production dependency copying**](#production-dependency-copying): Avoid retaining rebuild state for a fresh server bundle.
+- [**Tool runtime cache**](#tool-runtime-cache): Skip repeated Reify checks for unchanged tool code.
 - [**.meteorignore**](#meteorignore): Exclude files and directories from the bundler to reduce build and watch overhead.
 
 ## Quick start
@@ -27,7 +30,61 @@ Add this to your app’s `package.json`:
 }
 ```
 
-This enables all Meteor bundler optimizations, with SWC adoption as the main highlight.
+This enables the default Meteor bundler optimizations, including SWC.
+
+## Reading npm sources
+
+When Meteor compiles an app's `node_modules` files with a modern compiler plugin, it uses the same bytes for compilation and for the watch hash. It can read up to 16 consecutive TypeScript declaration files (`.d.ts`) concurrently. Plugins still receive every input in the original order. Files compiled directly by Rspack don't go through this reader.
+
+Single-pass reads are enabled when `meteor.modern` is omitted, `true` or an object. To compare with the original reader, set `singlePassNpmSources` to `false` alongside any existing options and restart Meteor:
+
+```json
+{
+  "meteor": {
+    "modern": {
+      "singlePassNpmSources": false
+    }
+  }
+}
+```
+
+`modern: false` uses the original reader. Leave `METEOR_MODERN` unset when testing project settings because it replaces the entire `meteor.modern` value.
+
+## Production dependency copying
+
+For a production `meteor build`, Meteor copies regular files into a fresh server bundle without retaining their contents and hashes for a later rebuild. This works with or without Rspack. It does not change dependency selection, compilation, development rebuilds or `meteor build --debug`.
+
+This optimization is enabled by default, including when `modern` is omitted or `true`. To use the standard copy path, set `fastDependencyCopy` to `false` alongside any existing options in `package.json`:
+
+```json
+{
+  "meteor": {
+    "modern": {
+      "fastDependencyCopy": false
+    }
+  }
+}
+```
+
+`modern: false` disables the entire modern stack. `METEOR_MODERN` overrides the entire `modern` setting. Existing destinations and unsupported exclusive opens use the standard copy path. A failed write still fails the build.
+
+## Tool runtime cache
+
+The Meteor CLI remembers which tool and dev bundle modules Reify left unchanged. On the next command it checks their source fingerprints and skips repeat compilation for matches. It stores fingerprints in the tool's `.reify-cache` directory, not application code. A missing, unreadable or corrupt cache falls back to regular compilation. The first command populates the cache.
+
+This setting follows the same defaults as `fastDependencyCopy`. You can disable either optimization independently. For example, to keep production copying enabled and disable only the tool cache:
+
+```json
+{
+  "meteor": {
+    "modern": {
+      "toolRuntimeCache": false
+    }
+  }
+}
+```
+
+Restart the CLI after changing this setting. The existing `METEOR_TOOL_ENABLE_REIFY_RUNTIME_CACHE` environment variable takes precedence over `METEOR_MODERN` and `package.json` for this cache. Set it to `false` to disable the cache for one command. `METEOR_REIFY_CACHE_DIR` controls the separate server runtime cache.
 
 ## Requirements
 
@@ -466,7 +523,7 @@ For existing apps, enable this by adding to `package.json`:
 
 This works like using `--exclude-archs web.browser.legacy,web.cordova` with `meteor run`.
 
-By default, `"modern": true` enables all build stack upgrades. To opt out of web arch-only compilation, set `"webArchOnly": false` in your `package.json`.
+By default, `"modern": true` enables web arch-only compilation. To opt out, set `"webArchOnly": false` in your `package.json`.
 
 ```json
 "meteor": {
@@ -491,6 +548,8 @@ modern
 > The watcher listens for changes in your app’s code files and triggers quick recompilations.
 
 New apps use a modern, **cross-platform watcher: [`@parcel/watcher`](https://github.com/parcel-bundler/watcher)**. It responds quickly to file changes using native file watching. Symbolic link changes and all traversed files are supported via polling.
+
+The modern watcher skips redundant path checks by default. To compare with the original checks, set `fastWatchPaths` to `false` under `meteor.modern` and restart Meteor. You can switch these checks and [single-pass npm reads](#reading-npm-sources) independently.
 
 For existing apps, enable this by adding to `package.json`:
 
