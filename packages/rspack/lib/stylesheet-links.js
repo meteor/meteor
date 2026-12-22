@@ -2,12 +2,14 @@ const escapeAttribute = (value) =>
   value
     .replace(/&/g, "&amp;")
     .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
 
 const unescapeAttribute = (value) =>
   value
     .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&amp;/g, "&");
@@ -34,7 +36,7 @@ export function rewriteRspackStylesheetLinks(head, chunksContext, rewriteUrl) {
     return tag.replace(/(\shref=)(["'])(.*?)\2/i, (attribute, name, quote, href) => {
       const url = unescapeAttribute(href);
       return url.startsWith(`/${chunksContext}/`)
-        ? `${name}"${escapeAttribute(rewriteUrl(url))}"`
+        ? `${name}${quote}${escapeAttribute(rewriteUrl(url))}${quote}`
         : attribute;
     });
   });
