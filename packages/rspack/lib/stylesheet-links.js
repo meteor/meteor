@@ -27,9 +27,8 @@ const unescapeAttribute = (value) =>
  * @returns {string} The head with the stylesheet URLs rewritten
  */
 export function rewriteRspackStylesheetLinks(head, chunksContext, rewriteUrl) {
-  // Match comments too, so that links inside them are skipped.
-  return head.replace(/<!--[\s\S]*?-->|<link\b[^>]*>/gi, (tag) => {
-    if (tag.startsWith("<!--") || !/\srel=(["'])stylesheet\1/i.test(tag)) {
+  return head.replace(/<link\b[^>]*>/gi, (tag) => {
+    if (!/\srel=(["'])stylesheet\1/i.test(tag)) {
       return tag;
     }
     return tag.replace(/(\shref=)(["'])(.*?)\2/i, (attribute, name, quote, href) => {
