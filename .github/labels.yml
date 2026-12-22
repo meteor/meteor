@@ -151,6 +151,9 @@
 - name: "ci: full"
   color: "0e8a16"
   description: "Plan every CI suite, not only the ones the changes affect"
+- name: "ci: windows"
+  color: "0e8a16"
+  description: "Plan Windows Selftest along with the suites the changes affect"
 
 # Standalone labels, outside the facets
 - name: "experimental"

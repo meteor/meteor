@@ -188,11 +188,20 @@ test('an isopackets file without the ISOPACKETS list fails to load', () => {
   assert.throws(() => loadPackageGraph(root), /no ISOPACKETS list/);
 });
 
-test('windows runs only on full plans and changes to its own workflow', () => {
+test('windows runs only on full plans, its own files and the ci: windows label', () => {
   assert.equal(plan(['packages/meteor/server_environment.js']).suites['windows-selftest'].run, false);
   assert.equal(plan(['tools/isobuild/bundler.js']).suites['windows-selftest'].run, false);
   assert.equal(plan(['.github/workflows/windows-selftest.yml']).suites['windows-selftest'].run, true);
+  assert.equal(plan(['scripts/windows/ci/test.ps1']).suites['windows-selftest'].run, true);
   assert.equal(plan(['meteor.bat']).suites['windows-selftest'].run, true);
+});
+
+test('the ci: windows label adds windows to a selective plan', () => {
+  const result = plan(['tools/isobuild/bundler.js'], { labels: ['ci: windows'] });
+  assert.equal(result.full, null);
+  assert.deepEqual(result.suites['windows-selftest'], { run: true, reasons: ['label ci: windows'] });
+  assert.equal(result.suites['test-tools'].run, true);
+  assert.equal(result.suites['test-packages'].run, false);
 });
 
 test('e2e and unit suites follow their workflow path filters', () => {

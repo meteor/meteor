@@ -17,6 +17,7 @@ const CANARY_TEST_PACKAGE = 'base64';
 const DEFAULT_REACTIVITY_ORDER = 'changeStreams,polling';
 const MONGO_REACTIVITY_ORDERS = [DEFAULT_REACTIVITY_ORDER, 'oplog,polling'];
 const FULL_RUN_LABEL = 'ci: full';
+const WINDOWS_LABEL = 'ci: windows';
 const RELEASE_BRANCH = /^release-\d+\.\d+(?:\.\d+)?$/;
 const CORE_TOOLING_PACKAGES = new Set([
   'meteor',
@@ -249,9 +250,20 @@ const TEST_TOOLS = {
   },
 };
 
-const WINDOWS_SELFTEST = filterSuite('windows-selftest', '.github/workflows/windows-selftest.yml', [
-  '.github/workflows/windows-selftest.yml',
-]);
+const WINDOWS_FILES = ['.github/workflows/windows-selftest.yml', 'scripts/windows/**'];
+
+const WINDOWS_SELFTEST = {
+  name: 'windows-selftest',
+  ownFiles: ['.github/workflows/windows-selftest.yml'],
+  claims: (file) => matchesFilter(WINDOWS_FILES, file),
+  select(change) {
+    const hits = change.files.filter((file) => matchesFilter(WINDOWS_FILES, file));
+    return decide([
+      ...(hits.length > 0 ? [describeFiles(hits)] : []),
+      ...(change.labels.includes(WINDOWS_LABEL) ? [`label ${WINDOWS_LABEL}`] : []),
+    ]);
+  },
+};
 
 const E2E_TESTS = filterSuite('e2e-tests', '.github/workflows/e2e-tests.yml', [
   'meteor',

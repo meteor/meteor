@@ -98,6 +98,7 @@ Set by the Meteor Software team, since it reflects their planning.
 ### `ci:` how much CI runs
 
 - `ci: full`: plans every CI suite on a pull request, with all test packages and both reactivity orders, instead of only what the changes affect ([CI Plan](.github/workflows/ci-plan.yml)). Add it when a change can break code the package graph does not see, such as a weak dependency or an environment variable another package reads. Adding or removing it plans again without a push. A pull request from a `release-X.Y` or `release-X.Y.Z` branch into `devel` plans a full run without it. Other `release-*` branches, such as `release-bump-deps`, need the label.
+- `ci: windows`: adds Windows Selftest to the plan. Without it, a pull request plans Windows only for a full run or a change to `scripts/windows/` or its workflow. Add it when a change can behave differently on Windows, such as path handling, symlinks, shell commands or child processes. Adding or removing it plans again without a push.
 
 ### Standalone labels
 
