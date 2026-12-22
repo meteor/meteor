@@ -7,6 +7,8 @@ var assert = require('assert');
 var { createHash } = require('crypto');
 var cleanup = require('../tool-env/cleanup.js');
 var fs = require('fs');
+var path = require('path');
+var { fileURLToPath } = require('url');
 var files = require('../fs/files');
 var _ = require('underscore');
 var buildmessage = require('../utils/buildmessage.js');
@@ -706,11 +708,11 @@ var updateExistingNpmDirectory = async function (packageName, newPackageNpmDir,
     minimizeDependencyTree(shrinkwrappedDependenciesTree, true);
 
   if (npmDependencyCacheIsCurrent(
-        npmTree,
-        minInstalledTree,
-        minShrinkwrapTree,
+        resolveFileSpecs(npmTree, packageNpmDir),
+        resolveFileSpecs(minInstalledTree, packageNpmDir),
+        resolveFileSpecs(minShrinkwrapTree, packageNpmDir),
         installedVersionTree,
-        cachedNpmTree,
+        cachedNpmTree && resolveFileSpecs(cachedNpmTree, packageNpmDir),
       )) {
     // A package author can update the native lock while node_modules still
     // contains the old pins. Compare it with the last completed installation.
@@ -900,6 +902,30 @@ function dependencyTreeFromDependencies(dependencies) {
     tree.dependencies[name] = { version };
   });
   return tree;
+}
+
+// npm records a file: dependency relative to the directory it installed into,
+// while Npm.depends may name the same file by absolute path or file URL.
+function resolveFileSpecs(tree, packageNpmDir) {
+  const baseDir = files.convertToOSPath(packageNpmDir);
+  function resolveModule(module) {
+    const resolved = { ...module };
+    if (typeof module.version === "string" && module.version.startsWith("file:")) {
+      const spec = module.version.slice("file:".length);
+      try {
+        resolved.version = "file:" + (spec.startsWith("//")
+          ? fileURLToPath(module.version)
+          : path.resolve(baseDir, spec));
+      } catch {
+        // Leave a file URL that names no local path, such as a remote host, as written.
+      }
+    }
+    if (module.dependencies) {
+      resolved.dependencies = _.mapObject(module.dependencies, resolveModule);
+    }
+    return resolved;
+  }
+  return { ...tree, dependencies: _.mapObject(tree.dependencies, resolveModule) };
 }
 
 function isSubtreeOf(subsetTree, supersetTree, predicate) {
