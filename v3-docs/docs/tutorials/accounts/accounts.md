@@ -483,7 +483,7 @@ Accounts.config({
 });
 ```
 
-`require2fa` accepts `true`, `false`, or a function `(userId, context) => boolean`. The function is how an app skips the second factor for a trusted browser or limits it to some roles. See the [`accounts-2fa` policy section](../../packages/accounts-2fa.md#policy).
+`require2fa` accepts `true`, `false`, or a function `(userId, context) => boolean`. The function is how an app skips the second factor for a trusted browser, or limits it to some roles with [`meteor/roles`](../../packages/roles.md) (`Roles.userIsInRoleAsync`). See the [`accounts-2fa` policy section](../../packages/accounts-2fa.md#policy) and [its roles example](../../packages/accounts-2fa.md#policy-roles).
 
 ## OAuth login
 
