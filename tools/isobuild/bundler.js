@@ -3211,7 +3211,6 @@ root on most systems.
 
 Known limitations vs legacy format:
 - METEOR_INSPECT_BRK is not supported (use --inspect-brk flag directly)
-- METEOR_PARENT_PID monitoring is not implemented
 - Source maps are enabled via Node's native --enable-source-maps flag
   (automatically enabled on Node 20+ via process.setSourceMapsEnabled)
 

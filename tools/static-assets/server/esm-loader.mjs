@@ -633,6 +633,27 @@ export async function bootPackages(serverDir) {
   return { serverDir, programJson, configJson };
 }
 
+function startCheckForLiveParent(parentPid) {
+  if (!parentPid) return;
+  const pid = Number(parentPid);
+  if (!Number.isInteger(pid) || pid <= 0) {
+    console.error('METEOR_PARENT_PID must be a valid process ID.');
+    process.exit(1);
+  }
+  const timer = setInterval(() => {
+    try {
+      process.kill(pid, 0);
+    } catch (err) {
+      if (err && err.code === 'EPERM') return;
+      console.error('Parent process is dead! Exiting.');
+      process.exit(1);
+    }
+  }, 3000);
+  if (typeof timer.unref === 'function') {
+    timer.unref();
+  }
+}
+
 /**
  * Run startup hooks and main(). Call after bootPackages().
  */
@@ -661,6 +682,10 @@ export async function runMain() {
   } else {
     console.error(`Expected a single main() function, found ${mains.length}.`);
     process.exit(1);
+  }
+
+  if (process.env.METEOR_PARENT_PID) {
+    startCheckForLiveParent(process.env.METEOR_PARENT_PID);
   }
 }
 
