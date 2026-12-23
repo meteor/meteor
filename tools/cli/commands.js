@@ -2415,6 +2415,8 @@ testCommandOptions = {
 
     // Same as TINYTEST_FILTER
     filter: { type: String, short: 'f' },
+
+    runtime: { type: String },
   }
 };
 
@@ -2437,6 +2439,14 @@ main.registerCommand(Object.assign(
 async function doTestCommand(options) {
   if (options.filter) {
     process.env.TINYTEST_FILTER = options.filter;
+  }
+  if (options.runtime && options.runtime !== 'node' && options.runtime !== 'bun') {
+    Console.error("--runtime must be 'node' or 'bun'.");
+    throw new main.ExitWithCode(1);
+  }
+  if (options.runtime === 'bun' && options.deploy) {
+    Console.error("--runtime=bun is not supported with --deploy.");
+    throw new main.ExitWithCode(1);
   }
   // This "metadata" is accessed in a few places. Using a global
   // variable here was more expedient than navigating the many layers
@@ -2761,7 +2771,8 @@ var getTestPackageNames = async function (projectContext, packageNames) {
 
 var runTestAppForPackages = async function (projectContext, options) {
   var buildOptions = {
-    minifyMode: options.production ? 'production' : 'development'
+    minifyMode: options.production ? 'production' : 'development',
+    format: options.runtime === 'bun' ? 'esm' : undefined,
   };
   buildOptions.buildMode = "test";
   let webArchs = projectContext.platformList.getWebArchs();
@@ -2797,6 +2808,7 @@ var runTestAppForPackages = async function (projectContext, options) {
       ...normalizeInspectOptions(options),
       disableOplog: options['disable-oplog'],
       settingsFile: options.settings,
+      runtime: options.runtime || 'node',
       testMetadata: global.testCommandMetadata,
       banner: options['show-test-app-path'] ? null : "Tests",
       buildOptions: buildOptions,

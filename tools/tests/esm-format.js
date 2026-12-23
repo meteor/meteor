@@ -144,3 +144,39 @@ selftest.define("build --format=esm README mentions index.mjs", async function (
   selftest.expectTrue(readmeContent.includes('index.mjs'));
   selftest.expectTrue(readmeContent.includes('ESM'));
 });
+
+selftest.define("test --runtime=invalid fails with error", async function () {
+  const s = new Sandbox();
+  await s.init();
+
+  await s.createApp("myapp", "esm-format-test");
+  s.cd("myapp");
+
+  const run = s.run("test", "--driver-package", "meteortesting:mocha", "--runtime=invalid");
+  run.waitSecs(30);
+  await run.matchErr("--runtime must be 'node' or 'bun'.");
+  await run.expectExit(1);
+});
+
+selftest.define("test --runtime=bun --deploy fails with error", async function () {
+  const s = new Sandbox();
+  await s.init();
+
+  await s.createApp("myapp", "esm-format-test");
+  s.cd("myapp");
+
+  const run = s.run("test", "--driver-package", "meteortesting:mocha", "--runtime=bun", "--deploy", "example.com");
+  run.waitSecs(30);
+  await run.matchErr("--runtime=bun is not supported with --deploy.");
+  await run.expectExit(1);
+});
+
+selftest.define("test-packages --runtime=invalid fails with error", async function () {
+  const s = new Sandbox();
+  await s.init();
+
+  const run = s.run("test-packages", "--runtime=invalid");
+  run.waitSecs(30);
+  await run.matchErr("--runtime must be 'node' or 'bun'.");
+  await run.expectExit(1);
+});
