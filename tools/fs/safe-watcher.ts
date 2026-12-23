@@ -31,6 +31,12 @@ function isENOSPCorEINTR(err: any): boolean {
       err.code === "EINTR" || err.errno === constants.EINTR;
 }
 
+// On Windows, unsubscribing frees memory that a pending directory read still
+// uses, which can crash the process with exit code 0xC0000005. Keep Windows
+// subscriptions open until the process exits.
+// See https://github.com/parcel-bundler/watcher/issues/262
+const canUnsubscribe = process.platform !== "win32";
+
 // Register process exit handlers to ensure subscriptions are properly cleaned up
 const registerExitHandlers = () => {
 
@@ -53,6 +59,7 @@ const registerExitHandlers = () => {
 
   // Handle 'exit' event
   process.on('exit', () => {
+    if (!canUnsubscribe) return;
     try {
       for (const root of Array.from(watchRoots)) {
         const sub = dirSubscriptions.get(root);
@@ -321,8 +328,9 @@ async function ensureWatchRoot(dirPath: string): Promise<void> {
     }
   }
 
-  // Remove any existing roots that are now encompassed by the new one.
-  for (const root of Array.from(watchRoots)) {
+  // Remove any existing roots that are now encompassed by the new one. If they
+  // have to stay, a change under them only fires its callbacks more than once.
+  for (const root of canUnsubscribe ? Array.from(watchRoots) : []) {
     const rel = pathRelative(dirPath, root);
     if (root !== dirPath && !rel.startsWith("..") && !rel.startsWith("/")) {
       const sub = dirSubscriptions.get(root);
@@ -550,6 +558,7 @@ export async function closeAllWatchers() {
     // @ts-ignore
     return closeAllWatchersLegacy();
   }
+  if (!canUnsubscribe) return;
   for (const root of Array.from(watchRoots)) {
     await safeUnsubscribeSub(root);
   }

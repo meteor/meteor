@@ -131,3 +131,43 @@ test("honors METEOR_WAREHOUSE_DIR and watches local packages", async () => {
   expect(mockSubscribe.mock.calls[0][0]).toBe("/app/packages/local-package/client");
   expect(mockWatchFile).not.toHaveBeenCalled();
 });
+
+describe.each(["win32", "linux"])("a parent of a watched directory on %s", (platform) => {
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+  const isWindows = platform === "win32";
+  let watcher;
+
+  beforeEach(() => {
+    Object.defineProperty(process, "platform", { ...originalPlatform, value: platform });
+    jest.isolateModules(() => {
+      watcher = require("./safe-watcher.ts");
+    });
+  });
+
+  afterEach(() => {
+    Object.defineProperty(process, "platform", originalPlatform);
+  });
+
+  // On Windows, @parcel/watcher can crash the process when it unsubscribes.
+  test(`${isWindows ? "keeps" : "replaces"} the native watcher it covers`, async () => {
+    const callback = jest.fn();
+    watcher.watch("/app/packages/one/main.js", callback);
+    await flushPromises();
+    watcher.addWatchRoot("/app/packages");
+    await flushPromises();
+
+    expect(mockSubscribe.mock.calls.map(([dir]) => dir)).toEqual([
+      "/app/packages/one",
+      "/app/packages",
+    ]);
+    expect(mockUnsubscribe).toHaveBeenCalledTimes(isWindows ? 0 : 1);
+
+    const [, parentCallback] = mockSubscribe.mock.calls[1];
+    parentCallback(null, [{ path: "/app/packages/one/main.js", type: "update" }]);
+    expect(callback).toHaveBeenCalledWith("change");
+
+    mockUnsubscribe.mockClear();
+    await watcher.closeAllWatchers();
+    expect(mockUnsubscribe).toHaveBeenCalledTimes(isWindows ? 0 : 1);
+  });
+});
