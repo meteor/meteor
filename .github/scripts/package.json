@@ -1,0 +1,7 @@
+{
+  "name": "meteor-label-scripts",
+  "private": true,
+  "dependencies": {
+    "@lezer/markdown": "1.8.3"
+  }
+}

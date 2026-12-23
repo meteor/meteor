@@ -126,14 +126,19 @@ OAuth._isCordovaFromQuery = query => {
 // behavior to allow apps from external domains to login using the
 // redirect OAuth flow.
 OAuth._checkRedirectUrlOrigin = redirectUrl => {
-  const appHost = Meteor.absoluteUrl();
-  const appHostReplacedLocalhost = Meteor.absoluteUrl(undefined, {
-    replaceLocalhost: true
+  const target = typeof redirectUrl === 'string' && URL.parse(redirectUrl);
+  if (!target || target.username || target.password) {
+    return true;
+  }
+  const roots = [
+    Meteor.absoluteUrl(),
+    Meteor.absoluteUrl(undefined, { replaceLocalhost: true }),
+  ];
+  return !roots.some(root => {
+    const base = new URL(root);
+    return target.protocol === base.protocol && target.origin === base.origin &&
+      target.pathname.startsWith(base.pathname);
   });
-  return (
-    redirectUrl.substr(0, appHost.length) !== appHost &&
-    redirectUrl.substr(0, appHostReplacedLocalhost.length) !== appHostReplacedLocalhost
-  );
 };
 
 const middleware = async (req, res, next) => {

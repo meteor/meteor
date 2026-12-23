@@ -3,11 +3,15 @@ import { URL } from 'meteor/url';
 import { Meteor } from 'meteor/meteor';
 import { Accounts } from 'meteor/accounts-base';
 import { Random } from 'meteor/random';
+import { waitForCollectionIndexes } from './accounts_collection_test_helpers.js';
 
 Meteor.methods({
   getCurrentLoginToken: async function () {
     return Accounts._getLoginToken(this.connection.id);
-  }
+  },
+  getCurrentUserId: function () {
+    return this.userId;
+  },
 });
 
 Tinytest.addAsync('accounts - config - token lifetime', async test => {
@@ -269,7 +273,15 @@ Tinytest.addAsync(
         // close callback in accounts.
         serverConn.onClose(() => {
           test.isFalse(Accounts._getAccountData(serverConn.id, 'connection'));
-          onComplete();
+          try {
+            // A method finishing after onClose must not recreate its observer.
+            Accounts._setLoginToken(Random.id(), serverConn, Random.id());
+            test.isUndefined(Accounts._getUserObserve(serverConn.id));
+          } finally {
+            Accounts._removeTokenFromConnection(serverConn.id);
+            clientConn.close();
+            onComplete();
+          }
         });
 
         test.isTrue(Accounts._getAccountData(serverConn.id, 'connection'));
@@ -343,6 +355,281 @@ Tinytest.addAsync('accounts - remove other tokens', async (test) => {
         throw new Error("accounts - remove other tokens timed out");
       }
     );
+  }
+);
+
+// Delays the write that clears every login token of a user, so tests can
+// assert that callers wait for it instead of racing with it.
+const delayLoginTokensClear = (users, userId, delayMs = 100) => {
+  const hadOwnUpdate = Object.hasOwn(users, 'updateAsync');
+  const originalUpdate = users.updateAsync;
+  const writes = [];
+  users.updateAsync = function (selector, modifier, ...rest) {
+    const loginTokens = modifier?.$set?.['services.resume.loginTokens'];
+    if (selector === userId && Array.isArray(loginTokens) && loginTokens.length === 0) {
+      const write = new Promise(resolve => setTimeout(resolve, delayMs))
+        .then(() => originalUpdate.call(this, selector, modifier, ...rest));
+      writes.push(write);
+      return write;
+    }
+    return originalUpdate.call(this, selector, modifier, ...rest);
+  };
+  return {
+    writes,
+    async restore() {
+      if (hadOwnUpdate) {
+        users.updateAsync = originalUpdate;
+      } else {
+        delete users.updateAsync;
+      }
+      await Promise.allSettled(writes);
+    },
+  };
+};
+
+Tinytest.addAsync(
+  'accounts - _clearAllLoginTokens resolves after the tokens are cleared',
+  async test => {
+    const userId = await Accounts.insertUserDoc({}, { username: Random.id() });
+    let delayed;
+    try {
+      await Accounts._insertLoginToken(userId, Accounts._generateStampedLoginToken());
+      delayed = delayLoginTokensClear(Accounts.users, userId);
+      await Accounts._clearAllLoginTokens(userId);
+      test.equal(delayed.writes.length, 1);
+      const user = await Accounts.users.findOneAsync(userId);
+      test.equal(user.services.resume.loginTokens, []);
+    } finally {
+      await delayed?.restore();
+      await Accounts.users.removeAsync(userId);
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'accounts - logoutAllClients clears tokens before returning',
+  async test => {
+    const userId = await Accounts.insertUserDoc({}, { username: Random.id() });
+    const stampedTokens = [
+      Accounts._generateStampedLoginToken(),
+      Accounts._generateStampedLoginToken(),
+    ];
+    const conn = DDP.connect(Meteor.absoluteUrl());
+    let delayed;
+    try {
+      for (const stampedToken of stampedTokens) {
+        await Accounts._insertLoginToken(userId, stampedToken);
+      }
+      await conn.callAsync('login', { resume: stampedTokens[0].token });
+      delayed = delayLoginTokensClear(Accounts.users, userId);
+      await conn.callAsync('logoutAllClients');
+      test.equal(delayed.writes.length, 1);
+      const user = await Accounts.users.findOneAsync(userId);
+      test.equal(user.services.resume.loginTokens, []);
+    } finally {
+      await delayed?.restore();
+      conn.close();
+      await Accounts.users.removeAsync(userId);
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'accounts - logoutAllClients completes local logout when token clear rejects',
+  async test => {
+    const userId = await Accounts.insertUserDoc({}, { username: Random.id() });
+    const stampedToken = Accounts._generateStampedLoginToken();
+    const conn = DDP.connect(Meteor.absoluteUrl());
+    const hadOwnUpdate = Object.hasOwn(Accounts.users, 'updateAsync');
+    const originalUpdate = Accounts.users.updateAsync;
+    let loggedOutUserId = null;
+    const onLogoutStopper = Accounts.onLogout(({ user }) => {
+      if (user?._id === userId) {
+        loggedOutUserId = user._id;
+      }
+    });
+    try {
+      await Accounts._insertLoginToken(userId, stampedToken);
+      await conn.callAsync('login', { resume: stampedToken.token });
+      test.equal(await conn.callAsync('getCurrentUserId'), userId);
+
+      Accounts.users.updateAsync = function (selector, modifier, ...rest) {
+        const loginTokens = modifier?.$set?.['services.resume.loginTokens'];
+        if (selector === userId && Array.isArray(loginTokens) && loginTokens.length === 0) {
+          return Promise.reject(new Meteor.Error('clear-failed', 'Failed to clear tokens'));
+        }
+        return originalUpdate.call(this, selector, modifier, ...rest);
+      };
+
+      await test.throwsAsync(
+        async () => await conn.callAsync('logoutAllClients'),
+        error => error.error === 'logout-all-clients-failed'
+      );
+
+      test.equal(await conn.callAsync('getCurrentUserId'), null);
+      test.equal(await conn.callAsync('getCurrentLoginToken'), null);
+      test.equal(loggedOutUserId, userId);
+    } finally {
+      if (hadOwnUpdate) {
+        Accounts.users.updateAsync = originalUpdate;
+      } else {
+        delete Accounts.users.updateAsync;
+      }
+      onLogoutStopper.stop();
+      conn.close();
+      await Accounts.users.removeAsync(userId);
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'accounts - resume validation - revoke only the idle session',
+  async test => {
+    const username = Random.id();
+    const password = Random.secret();
+    const userId = await Accounts.createUserAsync({ username, password });
+    const active = DDP.connect(Meteor.absoluteUrl());
+    const idle = DDP.connect(Meteor.absoluteUrl());
+    const reconnecting = DDP.connect(Meteor.absoluteUrl());
+    let idleConnectionClosed = false;
+    const observeIdle = Accounts.onLogin(attempt => {
+      if (attempt.user?._id === userId && attempt.type === 'resume') {
+        attempt.connection.onClose(() => { idleConnectionClosed = true; });
+      }
+    });
+    let policy;
+    try {
+      const credentials = { user: { username }, password };
+      const activeLogin = await active.callAsync('login', credentials);
+      const idleLogin = await reconnecting.callAsync('login', credentials);
+      await idle.callAsync('login', { resume: idleLogin.token });
+      observeIdle.stop();
+
+      policy = Accounts.validateLoginAttempt(async attempt => {
+        if (attempt.type === 'resume' && attempt.user?._id === userId) {
+          return attempt.rejectAndRevokeResumeToken();
+        }
+        return true;
+      });
+      // The requesting connection already has a different session. Revocation
+      // must target the token presented for resume, even on this connection.
+      await test.throwsAsync(
+        () => active.callAsync('login', { resume: idleLogin.token }), 'Login forbidden');
+      policy.stop();
+
+      const user = await Accounts.users.findOneAsync(userId);
+      test.equal(user.services.resume.loginTokens.map(entry => entry.hashedToken),
+        [Accounts._hashLoginToken(activeLogin.token)]);
+      await waitUntil(() => idleConnectionClosed, { description: 'idle session closed' });
+      test.equal(await active.callAsync('getConnectionUserId'), userId);
+      await test.throwsAsync(
+        () => active.callAsync('login', { resume: idleLogin.token }), 'logged out by the server');
+      const freshLogin = await reconnecting.callAsync('login', credentials);
+      test.equal(freshLogin.id, userId);
+      test.notEqual(freshLogin.token, idleLogin.token);
+    } finally {
+      policy?.stop();
+      observeIdle.stop();
+      active.disconnect();
+      idle.disconnect();
+      reconnecting.disconnect();
+      await Accounts.users.removeAsync(userId);
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'accounts - resume validation - ordinary denials preserve the session',
+  async test => {
+    const userId = await Accounts.insertUserDoc({}, { username: Random.id() });
+    const session = Accounts._generateStampedLoginToken();
+    await Accounts._insertLoginToken(userId, session);
+    const connection = DDP.connect(Meteor.absoluteUrl());
+    let temporaryFailure = false;
+    const policy = Accounts.validateLoginAttempt(attempt => {
+      if (attempt.user?._id !== userId) return true;
+      if (temporaryFailure) throw new Meteor.Error(503, 'Validator unavailable');
+      return false;
+    });
+    const resume = () => connection.callAsync('login', { resume: session.token });
+    try {
+      await test.throwsAsync(resume, 'Login forbidden');
+      temporaryFailure = true;
+      await test.throwsAsync(resume, 'Validator unavailable');
+      policy.stop();
+      test.equal((await resume()).id, userId);
+    } finally {
+      policy.stop();
+      connection.disconnect();
+      await Accounts.users.removeAsync(userId);
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'accounts - resume validation - rejection without a verified token',
+  async test => {
+    const username = Random.id();
+    const credentials = { user: { username }, password: Random.secret() };
+    const userId = await Accounts.createUserAsync({ username, password: credentials.password });
+    const connection = DDP.connect(Meteor.absoluteUrl());
+    let policy;
+    try {
+      const current = await connection.callAsync('login', credentials);
+      const expired = { token: Random.secret(), when: new Date(0) };
+      await Accounts._insertLoginToken(userId, expired);
+      policy = Accounts.validateLoginAttempt(attempt => {
+        if (attempt.user?._id === userId) return attempt.rejectAndRevokeResumeToken();
+        return true;
+      });
+
+      await test.throwsAsync(() => connection.callAsync('login', credentials), 'Login forbidden');
+      await test.throwsAsync(
+        () => connection.callAsync('login', { resume: expired.token }), 'session has expired');
+      test.equal(await connection.callAsync('getCurrentLoginToken'), Accounts._hashLoginToken(current.token));
+      const user = await Accounts.users.findOneAsync(userId);
+      test.equal(user.services.resume.loginTokens.map(entry => entry.hashedToken),
+        [Accounts._hashLoginToken(current.token), Accounts._hashLoginToken(expired.token)]);
+    } finally {
+      policy?.stop();
+      connection.disconnect();
+      await Accounts.users.removeAsync(userId);
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'accounts - resume validation - reports a revocation write failure',
+  async test => {
+    const userId = await Accounts.insertUserDoc({}, { username: Random.id() });
+    const session = Accounts._generateStampedLoginToken();
+    await Accounts._insertLoginToken(userId, session);
+    const connection = DDP.connect(Meteor.absoluteUrl());
+    const policy = Accounts.validateLoginAttempt(attempt =>
+      attempt.user?._id === userId ? attempt.rejectAndRevokeResumeToken() : true);
+    let failureReason;
+    const failureHook = Accounts.onLoginFailure(attempt => {
+      if (attempt.user?._id === userId) failureReason = attempt.error.reason;
+    });
+    const destroyToken = Accounts.destroyToken;
+    Accounts.destroyToken = async function (id, token) {
+      if (id === userId) throw new Meteor.Error(503, 'Session store unavailable');
+      return destroyToken.call(this, id, token);
+    };
+    try {
+      await test.throwsAsync(
+        () => connection.callAsync('login', { resume: session.token }), 'Session store unavailable');
+      test.equal(failureReason, 'Session store unavailable');
+      test.isNull(await connection.callAsync('getConnectionUserId'));
+      const user = await Accounts.users.findOneAsync(userId);
+      test.equal(user.services.resume.loginTokens.length, 1);
+    } finally {
+      delete Accounts.destroyToken;
+      failureHook.stop();
+      policy.stop();
+      connection.disconnect();
+      await Accounts.users.removeAsync(userId);
+    }
   }
 );
 
@@ -457,6 +744,40 @@ Tinytest.addAsync(
     onLoginStopper.stop();
     onLogoutStopper.stop();
     onLoginFailureStopper.stop();
+  }
+);
+
+Tinytest.addAsync(
+  'accounts - _reportLoginFailure resolves attempt.user before failure callbacks',
+  async test => {
+    const username = Random.id();
+    const userId = await Accounts.insertUserDoc({}, { username });
+
+    let seenUser;
+    const onLoginFailureStopper =
+      Accounts.onLoginFailure(attempt => { seenUser = attempt.user; });
+
+    try {
+      // _reportLoginFailure passes the looked-up user to onLoginFailure. It must
+      // be the resolved document, not an unresolved Promise (a Promise reaches
+      // the callbacks as an empty object, so every user property reads as
+      // undefined).
+      await Accounts._reportLoginFailure(
+        { connection: {} },
+        'test-report-login-failure',
+        [{}],
+        { type: 'test', error: new Meteor.Error(403, 'nope'), userId }
+      );
+
+      test.equal(
+        seenUser && seenUser._id,
+        userId,
+        'attempt.user is the resolved user document, not an unresolved Promise'
+      );
+    } finally {
+      onLoginFailureStopper.stop();
+      await Meteor.users.removeAsync(userId);
+    }
   }
 );
 
@@ -775,6 +1096,66 @@ if (Meteor.isServer) {
     });
   });
 
+  // Tests for #12610: Accounts.config({ collection }) should update
+  // Meteor.users and recreate indexes on the new collection.
+
+  Tinytest.addAsync('accounts - config - collection - custom name updates Meteor.users', async test => {
+    const origCollection = Accounts.users;
+
+    Accounts.config({ collection: `custom_users_${Random.id()}` });
+
+    test.equal(Meteor.users, Accounts.users,
+      'Meteor.users should match Accounts.users after config()');
+
+    Accounts.config({ collection: origCollection });
+  });
+
+  Tinytest.addAsync('accounts - config - collection - different instance replaces collection', async test => {
+    const origCollection = Accounts.users;
+    const remoteUsers = new Mongo.Collection(`users_remote_${Random.id()}`);
+
+    Accounts.config({ collection: remoteUsers });
+
+    test.equal(Accounts.users, remoteUsers,
+      'Accounts.users should be the custom collection');
+    test.equal(Meteor.users, remoteUsers,
+      'Meteor.users should be updated to custom collection');
+
+    Accounts.config({ collection: origCollection });
+  });
+
+  Tinytest.addAsync('accounts - config - collection - indexes created on custom collection', async test => {
+    const origCollection = Accounts.users;
+    const previousOption = Accounts._options.collection;
+    const customCollection = new Mongo.Collection(`custom_idx_${Random.id()}`);
+    const expectedIndexKeys = [
+      'username',
+      'emails.address',
+      'services.password.reset.token',
+      'services.email.verificationTokens.token',
+    ];
+
+    try {
+      Accounts.config({ collection: customCollection });
+      const indexKeys = await waitForCollectionIndexes(customCollection, expectedIndexKeys);
+
+      // accounts-base indexes
+      test.isTrue(indexKeys.includes('username'),
+        'Custom collection should have username index');
+      test.isTrue(indexKeys.includes('emails.address'),
+        'Custom collection should have emails.address index');
+
+      // accounts-password indexes (via onUsersCollectionChanged)
+      test.isTrue(indexKeys.includes('services.password.reset.token'),
+        'Custom collection should have password reset token index');
+      test.isTrue(indexKeys.includes('services.email.verificationTokens.token'),
+        'Custom collection should have email verification token index');
+    } finally {
+      Accounts.config({ collection: origCollection });
+      Accounts._options.collection = previousOption;
+    }
+  });
+
   Tinytest.addAsync(
     'accounts - urls work with sync resolution',
     async test => {
@@ -957,3 +1338,177 @@ Tinytest.addAsync('accounts - updateOrCreateUserFromExternalService - Twitter', 
   // cleanup
   await Meteor.users.removeAsync(u1.id);
 });
+
+Tinytest.add('accounts - default rate limit covers passwordless token requests', test => {
+  const hadDefaultRateLimit = !!Accounts.defaultRateLimiterRuleId;
+  Accounts.addDefaultRateLimit();
+  try {
+    const rule = DDPRateLimiter.printRules()[Accounts.defaultRateLimiterRuleId];
+    test.isTrue(!!rule, 'default rate limit rule is registered');
+    const matchesName = rule._matchers.name;
+    test.isTrue(matchesName('requestLoginTokenForUser'), 'requestLoginTokenForUser is rate limited');
+    test.isTrue(matchesName('login'), 'login is still rate limited');
+    test.isFalse(matchesName('someUnrelatedMethod'), 'unrelated methods are not matched');
+  } finally {
+    if (!hadDefaultRateLimit) Accounts.removeDefaultRateLimit();
+  }
+});
+
+
+// Any valid email in the list is enough to pass validation
+Tinytest.addAsync(
+  'accounts - restrictCreationByEmailDomain - services - valid email not last',
+  async (test) => {
+    const { restrictCreationByEmailDomain } = Accounts._options;
+    Accounts._options.restrictCreationByEmailDomain = 'example.com';
+
+    try {
+      // Valid service appears BEFORE a service with no email.
+      const userId = await Accounts.insertUserDoc(
+        {},
+        {
+          services: {
+            google: { id: 'g1', email: 'user@example.com' },
+            github: { id: 'gh1' },
+          },
+        }
+      );
+
+      test.isTrue(userId, 'user should have been created');
+      await Meteor.users.removeAsync(userId);
+    } finally {
+      Accounts._options.restrictCreationByEmailDomain = restrictCreationByEmailDomain;
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'accounts - restrictCreationByEmailDomain - services - valid email last',
+  async (test) => {
+    const { restrictCreationByEmailDomain } = Accounts._options;
+    Accounts._options.restrictCreationByEmailDomain = 'example.com';
+
+    try {
+      // Valid service appears AFTER a service with no email — should
+      // also pass (sanity check that ordering doesn't matter either way).
+      const userId = await Accounts.insertUserDoc(
+        {},
+        {
+          services: {
+            github: { id: 'gh2' },
+            google: { id: 'g2', email: 'user@example.com' },
+          },
+        }
+      );
+
+      test.isTrue(userId, 'user should have been created');
+      await Meteor.users.removeAsync(userId);
+    } finally {
+      Accounts._options.restrictCreationByEmailDomain = restrictCreationByEmailDomain;
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'accounts - restrictCreationByEmailDomain - services - all invalid rejects',
+  async (test) => {
+    const { restrictCreationByEmailDomain } = Accounts._options;
+    Accounts._options.restrictCreationByEmailDomain = 'example.com';
+
+    try {
+      await test.throwsAsync(async () => {
+        await Accounts.insertUserDoc(
+          {},
+          {
+            services: {
+              google: { id: 'g3', email: 'user@other.com' },
+              github: { id: 'gh3', email: 'user@nope.org' },
+            },
+          }
+        );
+      }, '@example.com email required');
+    } finally {
+      Accounts._options.restrictCreationByEmailDomain = restrictCreationByEmailDomain;
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'accounts - restrictCreationByEmailDomain - emails - valid email not last',
+  async (test) => {
+    const { restrictCreationByEmailDomain } = Accounts._options;
+    Accounts._options.restrictCreationByEmailDomain = 'example.com';
+
+    try {
+      // Valid email is first, invalid email is last.
+      const userId = await Accounts.insertUserDoc(
+        {},
+        {
+          username: Random.id(),
+          emails: [
+            { address: 'good@example.com', verified: true },
+            { address: 'bad@other.com', verified: false },
+          ],
+        }
+      );
+
+      test.isTrue(userId, 'user should have been created');
+      await Meteor.users.removeAsync(userId);
+    } finally {
+      Accounts._options.restrictCreationByEmailDomain = restrictCreationByEmailDomain;
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'accounts - restrictCreationByEmailDomain - function - services accumulator',
+  async (test) => {
+    const { restrictCreationByEmailDomain } = Accounts._options;
+    Accounts._options.restrictCreationByEmailDomain = (email) =>
+      email.endsWith('@allowed.io');
+
+    try {
+      const userId = await Accounts.insertUserDoc(
+        {},
+        {
+          services: {
+            google: { id: 'g4', email: 'yes@allowed.io' },
+            github: { id: 'gh4' },
+          },
+        }
+      );
+
+      test.isTrue(userId, 'user should have been created');
+      await Meteor.users.removeAsync(userId);
+    } finally {
+      Accounts._options.restrictCreationByEmailDomain = restrictCreationByEmailDomain;
+    }
+  }
+);
+
+// When user.emails is present it is authoritative: a valid service email does
+// not rescue a user whose emails array contains only non-matching addresses.
+Tinytest.addAsync(
+  'accounts - restrictCreationByEmailDomain - emails take precedence over services',
+  async (test) => {
+    const { restrictCreationByEmailDomain } = Accounts._options;
+    Accounts._options.restrictCreationByEmailDomain = 'example.com';
+
+    try {
+      await test.throwsAsync(async () => {
+        await Accounts.insertUserDoc(
+          {},
+          {
+            username: Random.id(),
+            emails: [{ address: 'bad@other.com', verified: false }],
+            services: {
+              google: { id: 'g5', email: 'user@example.com' },
+            },
+          }
+        );
+      }, '@example.com email required');
+    } finally {
+      Accounts._options.restrictCreationByEmailDomain = restrictCreationByEmailDomain;
+    }
+  }
+);

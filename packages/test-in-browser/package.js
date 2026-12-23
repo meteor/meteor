@@ -1,12 +1,12 @@
 Package.describe({
   summary: "Run tests interactively in the browser",
-  version: '1.6.0',
+  version: '1.6.3',
   documentation: null
 });
 
 Npm.depends({
   'bootstrap': '4.3.1',
-  'diff': '8.0.2'
+  'diff': '8.0.4'
 });
 
 Package.onUse(function (api) {
@@ -20,9 +20,10 @@ Package.onUse(function (api) {
 
   api.use([
     'webapp',
-    'blaze',
-    'templating',
-    'spacebars',
+    'blaze@3.0.3',
+    'templating@1.4.5',
+    'spacebars@2.0.1',
+    'jquery@3.0.0',
     'ddp',
     'tracker',
   ], 'client');
