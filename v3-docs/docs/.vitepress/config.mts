@@ -576,6 +576,10 @@ export default defineConfig({
                 text: "dupontbertrand:mail-preview",
                 link: "/community-packages/mail-preview",
               },
+              {
+                text: "wildhart:dynamic-import-auth",
+                link: "/community-packages/dynamic-import-auth",
+              },
             ],
             collapsed: true,
           },
