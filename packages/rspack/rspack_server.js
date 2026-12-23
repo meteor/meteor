@@ -6,6 +6,7 @@ import {
   getRspackAssetsContext,
   RSPACK_HOT_UPDATE_REGEX,
 } from "./lib/constants";
+import { rewriteRspackStylesheetLinks } from "./lib/stylesheet-links";
 
 // The chunk/asset contexts are mode-scoped (see getRspackChunksContext) so a
 // dev server and a `meteor test` instance running on the same app directory
@@ -32,6 +33,29 @@ const RSPACK_CHUNKS_REGEX = new RegExp(
  */
 const RSPACK_ASSETS_REGEX = new RegExp(
   `^/${rspackAssetsContext}/(.+)$`,
+);
+
+// Send the stylesheets that Rspack linked in the static head through the same
+// hook as Meteor's own bundles (WebAppInternals.setBundledJsCssPrefix and
+// setBundledJsCssUrlRewriteHook). Cordova loads its assets from the device, so
+// its boilerplate does not use the hook either.
+WebAppInternals.registerBoilerplateDataCallback(
+  'meteor/rspack/stylesheet-links',
+  (_request, data, arch) => {
+    if (arch.startsWith('web.cordova') || !data.head) {
+      return false;
+    }
+    const head = rewriteRspackStylesheetLinks(
+      data.head,
+      rspackChunksContext,
+      data.bundledJsCssUrlRewriteHook,
+    );
+    if (head === data.head) {
+      return false;
+    }
+    data.head = head;
+    return true;
+  },
 );
 
 const shouldEnableDevHMRProxy =

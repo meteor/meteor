@@ -4,6 +4,7 @@ import {
   RSPACK_EXTENSIONS_TO_IGNORE,
   getRspackFileExtensionsToIgnore,
 } from "./lib/file-extensions";
+import { rewriteRspackStylesheetLinks } from "./lib/stylesheet-links";
 
 Tinytest.add("rspack - file extensions - default ownership is bounded and complete", (test) => {
   test.equal(RSPACK_EXTENSIONS_TO_IGNORE, [
@@ -143,3 +144,53 @@ Tinytest.add(
     );
   },
 );
+
+Tinytest.add("rspack - stylesheet links - emitted stylesheets use the bundled URL hook", (test) => {
+  const cdn = (url) => `https://cdn.example.com${url}`;
+  const head = [
+    '<meta charset="utf-8">',
+    '<link href="/build-chunks/main.e0c7b70c.css" rel="stylesheet">',
+    '<link rel="stylesheet" href="/build-chunks/web.browser.legacy/main.1a2b.css">',
+  ].join("\n");
+
+  test.equal(rewriteRspackStylesheetLinks(head, "build-chunks", cdn), [
+    '<meta charset="utf-8">',
+    '<link href="https://cdn.example.com/build-chunks/main.e0c7b70c.css" rel="stylesheet">',
+    '<link rel="stylesheet" href="https://cdn.example.com/build-chunks/web.browser.legacy/main.1a2b.css">',
+  ].join("\n"));
+});
+
+Tinytest.add("rspack - stylesheet links - other links keep their URLs", (test) => {
+  const head = [
+    // Written by the app.
+    '<link rel="stylesheet" href="/fonts/icons.css">',
+    '<link rel="stylesheet" href="/build-chunks-of-mine/theme.css">',
+    // Not a stylesheet.
+    '<link rel="icon" href="/build-chunks/favicon.ico">',
+    // Already absolute because of a custom output.publicPath.
+    '<link href="https://assets.example.com/build-chunks/main.css" rel="stylesheet">',
+  ].join("\n");
+
+  test.equal(
+    rewriteRspackStylesheetLinks(head, "build-chunks", () => "/rewritten.css"),
+    head,
+  );
+});
+
+Tinytest.add("rspack - stylesheet links - hook sees the real URL and its result is escaped", (test) => {
+  const seen = [];
+  const head = rewriteRspackStylesheetLinks(
+    '<link href="/build-chunks/a&amp;b.css" rel="stylesheet">',
+    "build-chunks",
+    (url) => {
+      seen.push(url);
+      return `${url}?v="1"&x=$&`;
+    },
+  );
+
+  test.equal(seen, ["/build-chunks/a&b.css"]);
+  test.equal(
+    head,
+    '<link href="/build-chunks/a&amp;b.css?v=&quot;1&quot;&amp;x=$&amp;" rel="stylesheet">',
+  );
+});
