@@ -406,7 +406,7 @@ You can use advanced import transformations. [See the test suite for examples.](
 
 #### Private Properties
 
-SWC supports many of the most modern JS systax features, including private class properties, which Meteor Babel doesn’t.
+SWC supports many of the most modern JS syntax features, including private class properties, which Meteor Babel doesn’t.
 
 Just by enabling SWC, Meteor will parse properly code like:
 

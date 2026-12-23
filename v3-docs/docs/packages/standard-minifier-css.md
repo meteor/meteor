@@ -49,9 +49,9 @@ module.exports = {
 Tailwind CSS is fully supported. Since HMR applies updates to js files earlier than the css is updated, there can be a delay when using a Tailwind CSS class the first time before the styles are applied.
 
 
-### Debbuging
+### Debugging
 
-_Since Meteor.js 2.11.0 in this [PR](https://github.com/meteor/meteor/pull/12478) we have a debbug mode for the minifier_
+_Since Meteor.js 2.11.0 in this [PR](https://github.com/meteor/meteor/pull/12478) we have a debug mode for the minifier_
 
 #### How standard-minifier-css becomes verbose
 
