@@ -1,5 +1,6 @@
 // TODO: add an api to Reify to update cached exports for a module
 var ReifyEntry = require('/node_modules/meteor/modules/node_modules/@meteorjs/reify/lib/runtime/entry.js')
+var checkModuleAcceptsUpdate = require('./accepts-update.js').checkModuleAcceptsUpdate;
 
 var SOURCE_URL_PREFIX = "meteor://\ud83d\udcbbapp";
 
@@ -300,46 +301,9 @@ function replaceFileContent(file, contents) {
   file.contents = moduleFunction;
 }
 
-function checkModuleAcceptsUpdate(moduleId, checked) {
-  checked.add(moduleId);
-
-  if (moduleId === '/' ) {
-    return false;
-  }
-
-  var file = findFile(moduleId);
-  var moduleHot = file.module.hot;
-  var moduleAccepts = moduleHot ? moduleHot._canAcceptUpdate() : false;
-
-  if (moduleAccepts !== null) {
-    return moduleAccepts;
-  }
-
-  var accepts = null;
-
-  // The module did not accept the update. If the update is accepted depends
-  // on if the modules that imported this module accept the update.
-  importedBy[moduleId].forEach(function (depId) {
-    if (depId === '/' && importedBy[moduleId].size > 1) {
-      // This module was eagerly required by Meteor.
-      // Meteor won't know if the module can be updated
-      // but we can check with the other modules that imported it.
-      return;
-    }
-
-    if (checked.has(depId)) {
-      // There is a circular dependency
-      return;
-    }
-
-    var depResult = checkModuleAcceptsUpdate(depId, checked);
-
-    if (accepts !== false) {
-      accepts = depResult;
-    }
-  });
-
-  return accepts === null ? false : accepts;
+function canAcceptUpdate(moduleId) {
+  var moduleHot = findFile(moduleId).module.hot;
+  return moduleHot ? moduleHot._canAcceptUpdate() : false;
 }
 
 function addFiles(addedFiles) {
@@ -443,7 +407,9 @@ function applyChangeset(options) {
     // we can assume update to it can be accepted
     if (file.module.exports) {
       var checked = new Set();
-      var accepts = checkModuleAcceptsUpdate(path, checked);
+      var accepts = checkModuleAcceptsUpdate(
+        path, checked, importedBy, canAcceptUpdate
+      );
 
       if (canApply) {
         canApply = accepts;
