@@ -2,14 +2,14 @@ import { EventEmitter } from 'events';
 import { RawWebSocketConnection } from './raw_connection.js';
 
 /**
- * Bun native WebSocket transport.
+ * Raw WebSocket transport for Bun (backed by the `ws` npm package).
  *
- * Uses the `ws` npm package in noServer mode with Node's http 'upgrade'
- * event. This works on both Node.js and Bun, but is primarily intended
- * for Bun where SockJS and uWebSockets.js are not available.
+ * Uses `ws` in noServer mode on Node's http 'upgrade' event. It works on
+ * both Node.js and Bun, and is currently auto-selected under Bun unless
+ * overridden (for example with `DDP_TRANSPORT=sockjs`).
  *
- * Bun's http.createServer supports the 'upgrade' event, making this
- * the most straightforward transport for Bun runtime.
+ * Note: this is not the native `Bun.serve()` WebSocket path — that lives
+ * in the standalone `bun-host.mjs` production host.
  *
  * Select via:
  *   DDP_TRANSPORT=bun

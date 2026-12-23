@@ -71,7 +71,7 @@ function resolveTransportName() {
     return process.env.DDP_TRANSPORT;
   }
 
-  // 3. Bun runtime: SockJS and uws are not available
+  // 3. Bun runtime: default to raw WebSocket ('bun' / ws) unless overridden above
   if (typeof Bun !== 'undefined') {
     return 'bun';
   }
