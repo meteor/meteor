@@ -41,7 +41,10 @@ function unescapeCss(value) {
 // At runtime the path prefix is known, so the URLs can be made absolute again.
 exports.resolveUrlsFromRoot = function (css, pathPrefix) {
   // The prefix may end up in an unquoted url().
-  var root = (pathPrefix || "").replace(/[\s"'()\\]/g, "\\$&") + "/";
+  // A trailing slash is dropped, so that "/" cannot turn into a "//host" URL.
+  var root = (pathPrefix || "")
+    .replace(/\/+$/, "")
+    .replace(/[\s"'()\\]/g, "\\$&") + "/";
 
   // Browsers do the same with line breaks before they parse CSS.
   return css.replace(/\r\n?|\f/g, "\n").replace(tokenRegExp, function (token, start, value) {

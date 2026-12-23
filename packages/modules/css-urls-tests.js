@@ -1,4 +1,5 @@
 var resolveUrlsFromRoot = require("./css-urls.js").resolveUrlsFromRoot;
+var addStyles = require("./css.js").addStyles;
 
 Tinytest.add("modules - css urls - relative URLs are resolved from the root", function (test) {
   var css = "a { background: url(a.png), url( 'b.png' ), URL(\"c d.svg#icon\") }";
@@ -29,6 +30,30 @@ Tinytest.add("modules - css urls - relative URLs are resolved from the root", fu
     resolveUrlsFromRoot("a { background: url(\u00a0a.png), url(\\10023 b.png) }"),
     "a { background: url(/\u00a0a.png), url(/\\10023 b.png) }"
   );
+});
+
+Tinytest.add("modules - css urls - trailing slashes in the path prefix are ignored", function (test) {
+  var css = "a { background: url(a.png) }";
+
+  test.equal(resolveUrlsFromRoot(css, "/"), "a { background: url(/a.png) }");
+  test.equal(resolveUrlsFromRoot(css, "/myapp/"), "a { background: url(/myapp/a.png) }");
+});
+
+Tinytest.add("modules - css urls - addStyles adds the path prefix of ROOT_URL", function (test) {
+  var config = __meteor_runtime_config__;
+  var prefix = config.ROOT_URL_PATH_PREFIX;
+  var style;
+
+  config.ROOT_URL_PATH_PREFIX = "/myapp";
+  try {
+    style = addStyles(".css-urls-test { background: url(a.png) }", { urlsFromRoot: true });
+    test.equal(style.textContent, ".css-urls-test { background: url(/myapp/a.png) }");
+  } finally {
+    config.ROOT_URL_PATH_PREFIX = prefix;
+    if (style) {
+      style.parentNode.removeChild(style);
+    }
+  }
 });
 
 Tinytest.add("modules - css urls - other URLs are left alone", function (test) {
