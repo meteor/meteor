@@ -158,6 +158,23 @@ describe("css modules", () => {
     assert.strictEqual($(".app-lazy-css").css("padding"), "10px");
   });
 
+  it("should resolve absolute URLs from the root on nested routes", () => {
+    const pageUrl = location.href;
+    const $element = $('<div class="app-lazy-css-url">').appendTo("body");
+    history.pushState(null, "", "/nested/route");
+
+    try {
+      require("./imports/lazy-url.css");
+      assert.strictEqual(
+        $element.css("background-image"),
+        `url("${location.origin}/images/lazy.png")`
+      );
+    } finally {
+      history.replaceState(null, "", pageUrl);
+      $element.remove();
+    }
+  });
+
   it("should be importable by a package", async () => {
     assert.strictEqual(
       $(".pkg-lazy-css.imported").css("padding"),

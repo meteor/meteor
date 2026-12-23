@@ -736,8 +736,9 @@ class ResourceSlot {
 
         let css = await this.packageSourceBatch.processor
           .minifyCssResource(cssResource);
+        const minified = typeof css === "string";
 
-        if (! css && typeof css !== "string") {
+        if (! minified) {
           // The minifier didn't do anything, so we should use the
           // original contents of cssResource.data.
           css = (await cssResource.data).toString("utf8");
@@ -757,7 +758,9 @@ class ResourceSlot {
           }
         }
 
-        result.data = Buffer.from(cssToCommonJS(css), "utf8");
+        result.data = Buffer.from(cssToCommonJS(css, {
+          urlsFromRoot: minified,
+        }), "utf8");
 
         // The JavaScript module that dynamically loads this CSS should
         // not inherit the source map of the original CSS output.
