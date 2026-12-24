@@ -1605,3 +1605,136 @@ Tinytest.addAsync(
     }
   }
 );
+
+// Regression tests: a handler's this.unblock() must not leak its context
+// (method invocation, publication invocation, write fence) into the messages
+// processed after it on the same connection.
+
+const unblockContextReports = new Map();
+// Whether other messages were already queued on the connection when the
+// handler called this.unblock(), keyed like unblockContextReports. If they
+// were not, the test would not exercise the bug, so it asserts on this.
+const queuedWhenUnblocked = new Map();
+
+const describeUnblockContext = () => {
+  const methodInvocation = DDP._CurrentMethodInvocation.get();
+  const publicationInvocation = DDP._CurrentPublicationInvocation.get();
+  return {
+    method: methodInvocation ? methodInvocation.name : null,
+    methodUserId: methodInvocation ? methodInvocation.userId : null,
+    publication: publicationInvocation ? publicationInvocation._name : null,
+    hasWriteFence: !!DDPServer._CurrentWriteFence.get(),
+  };
+};
+
+// The handlers below wait until the messages the test sends after them are
+// queued before calling this.unblock(): if the queue were empty, the worker
+// would stop and the next message would start from a clean context, so the
+// test would pass regardless of the bug.
+const waitUntilQueued = async (session, count) => {
+  const queued = () => !!session.inQueue && session.inQueue.length >= count;
+  await pollUntil(queued).catch(() => {});
+  return queued();
+};
+const unblockTestSleep = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+Meteor.publish("livedata_server_test_unblock_pub", async function (key) {
+  queuedWhenUnblocked.set(key, await waitUntilQueued(this._session, 1));
+  this.unblock();
+  await unblockTestSleep();
+  this.ready();
+});
+
+Meteor.publish("livedata_server_test_unblock_report_pub", function (key) {
+  unblockContextReports.set(key, {
+    ...describeUnblockContext(),
+    subUserId: this.userId,
+  });
+  this.ready();
+});
+
+Meteor.methods({
+  livedata_server_test_unblock_method: async function (key) {
+    const session = Meteor.server.sessions.get(this.connection.id);
+    // The setUserId call and the subscription.
+    queuedWhenUnblocked.set(key, await waitUntilQueued(session, 2));
+    this.unblock();
+    await unblockTestSleep();
+  },
+
+  livedata_server_test_unblock_report_method: function () {
+    const inMethod = describeUnblockContext();
+    return new Promise((resolve) => {
+      Meteor.defer(() => resolve({ inMethod, inDefer: describeUnblockContext() }));
+    });
+  },
+});
+
+const applyNoWait = (conn, name, args) =>
+  new Promise((resolve, reject) => {
+    conn.apply(name, args, (error, result) =>
+      error ? reject(error) : resolve(result)
+    );
+  });
+
+const subscribeReady = (conn, name, ...args) =>
+  new Promise((resolve, reject) => {
+    conn.subscribe(name, ...args, { onReady: resolve, onStop: reject });
+  });
+
+Tinytest.addAsync(
+  "livedata server - publication this.unblock() does not leak into later methods",
+  async function (test) {
+    const conn = await createTestConnectionPromise(test);
+    const key = Random.id();
+    try {
+      // Sent back to back: the method is processed after the publication
+      // unblocks, while the publication is still running.
+      const ready = subscribeReady(conn, "livedata_server_test_unblock_pub", key);
+      const result = await applyNoWait(
+        conn,
+        "livedata_server_test_unblock_report_method",
+        []
+      );
+      await ready;
+
+      test.isTrue(queuedWhenUnblocked.get(key), "method was queued before unblock");
+      test.equal(result.inMethod.publication, null);
+      test.equal(result.inMethod.method, "livedata_server_test_unblock_report_method");
+      test.equal(result.inDefer.publication, null);
+      test.equal(result.inDefer.method, null);
+    } finally {
+      queuedWhenUnblocked.delete(key);
+      conn.disconnect();
+    }
+  }
+);
+
+Tinytest.addAsync(
+  "livedata server - method this.unblock() does not leak into later subscriptions",
+  async function (test) {
+    const conn = await createTestConnectionPromise(test);
+    const key = Random.id();
+    try {
+      await applyNoWait(conn, "livedata_server_test_setuserid", ["user-a"]);
+      // Sent back to back: the user changes and the subscription starts while
+      // user-a's unblocked method is still running.
+      const method = applyNoWait(conn, "livedata_server_test_unblock_method", [key]);
+      const setUser = applyNoWait(conn, "livedata_server_test_setuserid", ["user-b"]);
+      await subscribeReady(conn, "livedata_server_test_unblock_report_pub", key);
+      await Promise.all([method, setUser]);
+
+      const report = unblockContextReports.get(key);
+      test.isTrue(queuedWhenUnblocked.get(key), "messages were queued before unblock");
+      test.equal(report.subUserId, "user-b");
+      test.equal(report.method, null);
+      test.equal(report.methodUserId, null);
+      test.equal(report.publication, "livedata_server_test_unblock_report_pub");
+      test.isFalse(report.hasWriteFence);
+    } finally {
+      unblockContextReports.delete(key);
+      queuedWhenUnblocked.delete(key);
+      conn.disconnect();
+    }
+  }
+);
