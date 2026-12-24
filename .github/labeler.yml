@@ -172,6 +172,7 @@
           - packages/reload*/**
           - packages/force-ssl*/**
 
+# Keep in sync with the paths in .github/workflows/windows-selftest-scripts.yml.
 "platform: windows":
   - changed-files:
       - any-glob-to-any-file:

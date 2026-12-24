@@ -2,8 +2,14 @@ name: Windows Selftest
 
 on:
   workflow_call:
+    inputs:
+      windows-scripts-changed:
+        description: Run on a pull request even without the Windows label
+        type: boolean
+        default: false
   # A pull request runs this workflow only when it is labeled "platform: windows"
-  # or merges a release branch into devel. The job's `if` decides.
+  # or merges a release branch into devel. The job's `if` decides. Pull requests
+  # that change Windows scripts also run it, through windows-selftest-scripts.yml.
   pull_request:
     types:
       - opened
@@ -21,7 +27,10 @@ on:
       - 'packages/dynamic-import/**'
       - 'packages/meteor/**'
       - 'packages/meteor-tool/**'
-      - 'scripts/windows/ci/install.ps1'
+      - 'scripts/windows/**'
+      - '**/*.ps1'
+      - '**/*.bat'
+      - '**/*.cmd'
       - '.github/actions/prepare-checkout-babel/**'
       - '.github/workflows/windows-selftest.yml'
 
@@ -46,6 +55,7 @@ jobs:
   test:
     if: >-
       github.event_name != 'pull_request'
+      || inputs.windows-scripts-changed
       || (github.event.action == 'labeled' && github.event.label.name == 'platform: windows')
       || (github.event.action != 'labeled'
           && (contains(github.event.pull_request.labels.*.name, 'platform: windows')

@@ -298,7 +298,8 @@ for example, `slow` self-tests require `--slow`.
 [PowerShell runner](scripts/windows/ci/test.ps1) with explicit test-name
 patterns. A new self-test receives Windows CI coverage only when the workflow
 triggers and those patterns select it. On a pull request, the workflow runs
-only when the pull request is labeled `platform: windows` or merges a release
+only when the pull request is labeled `platform: windows`, changes
+`scripts/windows/` or a `.ps1`, `.bat` or `.cmd` file, or merges a release
 branch into devel.
 
 The [package workflow](.github/workflows/test-packages.yml) runs a reactivity

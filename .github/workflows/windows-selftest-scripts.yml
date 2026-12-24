@@ -1,0 +1,28 @@
+name: Windows Selftest (Windows scripts)
+
+# The Labeler adds "platform: windows" to pull requests that change these files,
+# but GitHub starts no workflow for a label added with GITHUB_TOKEN. This runs
+# Windows Selftest for those pull requests while they don't have the label.
+# With the label, windows-selftest.yml runs by itself.
+
+on:
+  pull_request:
+    # Keep in sync with "platform: windows" in .github/labeler.yml.
+    paths:
+      - 'scripts/windows/**'
+      - '**/*.ps1'
+      - '**/*.bat'
+      - '**/*.cmd'
+
+permissions:
+  contents: read
+
+jobs:
+  windows-selftest:
+    # windows-selftest.yml also runs by itself when a release branch merges into devel.
+    if: >-
+      !contains(github.event.pull_request.labels.*.name, 'platform: windows')
+      && !(github.base_ref == 'devel' && startsWith(github.head_ref, 'release-'))
+    uses: ./.github/workflows/windows-selftest.yml
+    with:
+      windows-scripts-changed: true
