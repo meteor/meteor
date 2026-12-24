@@ -24,6 +24,7 @@ import {
   pathIsAbsolute,
   convertToOSPath,
   convertToPosixPath,
+  containsPath,
   realpathOrNull,
   writeFileAtomically,
   readFile,
@@ -1488,6 +1489,18 @@ export default class ImportScanner {
         relPathWithinNodeModules.startsWith('/')
       ) {
         // absPath is not a subdirectory of path.
+        return false;
+      }
+
+      if (
+        containsPath(path, this.sourceRoot) &&
+        containsPath(this.sourceRoot, absPath)
+      ) {
+        // When a package lives inside a hoisted ancestor node_modules directory
+        // (for example, an npm-sourced Meteor package under
+        // <app>/node_modules/@scope/pkg), files under this.sourceRoot belong to
+        // the package's own module tree (or its nested node_modules), not to
+        // the enclosing ancestor node_modules directory.
         return false;
       }
 

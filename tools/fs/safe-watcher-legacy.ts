@@ -1,33 +1,10 @@
-import { FSWatcher, Stats, BigIntStats } from "fs";
+import { FSWatcher, Stats, watch as fsWatch } from "fs";
 import { Profile } from "../tool-env/profile";
 import {
-    statOrNull,
     convertToOSPath,
     watchFile,
     unwatchFile,
-    toPosixPath,
-    pathRelative
 } from "./files";
-import {
-    join as nativeJoin
-} from 'path';
-
-const pathwatcher = require('pathwatcher');
-
-let nsfw: any = null;
-function getNsfw() {
-    if (nsfw === null) {
-        try {
-            nsfw = require('vscode-nsfw');
-        } catch (error: any) {
-            console.error('Failed to load vscode-nsfw:', error.message);
-            console.error('Falling back to polling-based file watching.');
-            nsfw = false;
-            watcherEnabled = false;
-        }
-    }
-    return nsfw;
-}
 
 // Default to prioritizing changed files, but disable that behavior (and
 // thus prioritize all files equally) if METEOR_WATCH_PRIORITIZE_CHANGED
@@ -48,24 +25,11 @@ var NO_WATCHER_POLLING_INTERVAL =
 // file watchers, but it's to our advantage if they survive restarts.
 const WATCHER_CLEANUP_DELAY_MS = 30000;
 
-// Since linux doesn't have recursive file watching, nsfw has to walk the
-// watched folder and create a separate watcher for each subfolder. Until it has a
-// way for us to filter which folders it walks we will continue to use
-// pathwatcher to avoid having too many watchers.
-let watcherLibrary = process.env.METEOR_WATCHER_LIBRARY ||
-    (process.platform === 'linux' ? 'pathwatcher' : 'nsfw');
-
-// Pathwatcher complains (using console.error, ugh) if you try to watch
-// two files with the same stat.ino number but different paths on linux, so we have
-// to deduplicate files by ino.
-const DEDUPLICATE_BY_INO = watcherLibrary === 'pathwatcher';
 // Set METEOR_WATCH_FORCE_POLLING environment variable to a truthy value to
-// force the use of files.watchFile instead of watchLibrary.watch.
+// force the use of files.watchFile instead of fs.watch.
 let watcherEnabled = ! JSON.parse(
     process.env.METEOR_WATCH_FORCE_POLLING || "false"
 );
-
-const entriesByIno = new Map;
 
 export type SafeWatcher = {
     close: () => void;
@@ -82,12 +46,9 @@ interface Entry extends SafeWatcher {
 
 const entries: Record<string, Entry | null> = Object.create(null);
 
-// Folders that are watched recursively
-let watchRoots = new Set<string>();
-
 // Set of paths for which a change event has been fired, watched with
-// watchLibrary.watch if available. This could be an LRU cache, but in
-// practice it should never grow large enough for that to matter.
+// fs.watch when available. This could be an LRU cache, but in practice
+// it should never grow large enough for that to matter.
 const changedPaths = new Set;
 
 function hasPriority(absPath: string) {
@@ -117,30 +78,15 @@ function acquireWatcher(absPath: string, callback: EntryCallback) {
 }
 
 function startNewWatcher(absPath: string): Entry {
-    let stat: Stats | BigIntStats | null | undefined = null;
-
-    if (DEDUPLICATE_BY_INO) {
-        stat = statOrNull(absPath);
-        if (stat && stat.ino > 0 && entriesByIno.has(stat.ino)) {
-            const entry = entriesByIno.get(stat.ino);
-            if (entries[absPath] === entry) {
-                return entry;
-            }
-        }
-    } else {
-        let entry = entries[absPath];
-        if (entry) {
-            return entry;
-        }
+    const existing = entries[absPath];
+    if (existing) {
+        return existing;
     }
 
     function safeUnwatch() {
         if (watcher) {
             watcher.close();
             watcher = null;
-            if (stat && stat.ino > 0) {
-                entriesByIno.delete(stat.ino);
-            }
         }
     }
 
@@ -291,14 +237,10 @@ function startNewWatcher(absPath: string): Entry {
 
             safeUnwatch();
 
-            unwatchFile(absPath, watchFileWrapper);
+            statUnwatch(absPath, watchFileWrapper);
         },
         _fire: fire
     };
-
-    if (stat && stat.ino > 0) {
-        entriesByIno.set(stat.ino, entry);
-    }
 
     return entry;
 }
@@ -370,35 +312,63 @@ function statWatch(
     return statWatcher;
 }
 
-function watchLibraryWatch(absPath: string, callback: EntryCallback) {
-    if (watcherEnabled && watcherLibrary === 'pathwatcher') {
-        try {
-            return pathwatcher.watch(convertToOSPath(absPath), callback);
-        } catch (e: any) {
-            maybeSuggestRaisingWatchLimit(e);
-            // ... ignore the error.  We'll still have watchFile, which is good
-            // enough.
-        }
+function statUnwatch(
+    absPath: string,
+    callback: (current: Stats, previous: Stats) => void,
+) {
+    const statWatcher = statWatchers[absPath];
+    if (!statWatcher) {
+        return;
     }
 
-    return null;
+    const idx = statWatcher.changeListeners.indexOf(callback);
+    if (idx !== -1) {
+        statWatcher.changeListeners.splice(idx, 1);
+    }
+
+    if (statWatcher.changeListeners.length === 0) {
+        unwatchFile(absPath);
+        statWatcher.stat = null;
+        delete statWatchers[absPath];
+    }
+}
+
+function watchLibraryWatch(absPath: string, callback: EntryCallback): FSWatcher | null {
+    if (!watcherEnabled) {
+        return null;
+    }
+
+    try {
+        const watcher = fsWatch(
+            convertToOSPath(absPath),
+            { persistent: false },
+            (eventType) => {
+                callback(eventType === "rename" ? "rename" : "change");
+            }
+        );
+        watcher.on("error", (err: NodeJS.ErrnoException) => {
+            maybeSuggestRaisingWatchLimit(err);
+            try {
+                watcher.close();
+            } catch {
+                // Ignore close errors after watcher failure.
+            }
+        });
+        return watcher;
+    } catch (e: any) {
+        maybeSuggestRaisingWatchLimit(e);
+        // ... ignore the error. We'll still have watchFile, which is good enough.
+        return null;
+    }
 }
 
 let suggestedRaisingWatchLimit = false;
 
-function maybeSuggestRaisingWatchLimit(error: Error & { errno: number }) {
+function maybeSuggestRaisingWatchLimit(error: Error & { errno?: number; code?: string }) {
     var constants = require('constants');
     var archinfo = require('../utils/archinfo');
     if (! suggestedRaisingWatchLimit &&
-        // Note: the not-super-documented require('constants') maps from
-        // strings to SYSTEM errno values. System errno values aren't the same
-        // as the numbers used internally by libuv! Once we're upgraded
-        // to Node 0.12, we'll have the system errno as a string (on 'code'),
-        // but the support for that wasn't in Node 0.10's uv.
-        // See our PR https://github.com/atom/node-pathwatcher/pull/53
-        // (and make sure to read the final commit message, not the original
-        // proposed PR, which had a slightly different interface).
-        error.errno === constants.ENOSPC &&
+        (error.code === 'ENOSPC' || error.errno === constants.ENOSPC) &&
         // The only suggestion we currently have is for Linux.
         archinfo.matches(archinfo.host(), 'os.linux')) {
 
@@ -430,76 +400,6 @@ export const watch = Profile(
     }
 );
 
-function getFireNames() {
-    const nsfwLib = getNsfw();
-    if (!nsfwLib) {
-        return {};
-    }
-    return {
-        [nsfwLib.actions.CREATED]: 'change',
-        [nsfwLib.actions.MODIFIED]: 'change',
-        [nsfwLib.actions.DELETED]: 'delete'
-    };
-}
-
-export function addWatchRoot(absPath: string) {
-    if (watchRoots.has(absPath) || watcherLibrary !== 'nsfw' || !watcherEnabled) {
-        return;
-    }
-
-    const nsfwLib = getNsfw();
-    if (!nsfwLib) {
-        return;
-    }
-
-    watchRoots.add(absPath);
-
-    // If there already is a watcher for a parent directory, there is no need
-    // to create this watcher.
-    for (const path of watchRoots) {
-        let relativePath = pathRelative(path, absPath);
-        if (
-            path !== absPath &&
-            !relativePath.startsWith('..') &&
-            !relativePath.startsWith('/')
-        ) {
-            return;
-        }
-    }
-
-    // TODO: check if there are any existing watchers that are children of this
-    // watcher and stop them
-
-    const fireNames = getFireNames();
-
-    nsfwLib(
-        convertToOSPath(absPath),
-        (events) => {
-            events.forEach(event => {
-                if(event.action === nsfwLib.actions.RENAMED) {
-                    let oldPath = nativeJoin(event.directory, event.oldFile);
-                    let oldEntry = entries[toPosixPath(oldPath)];
-                    if (oldEntry) {
-                        oldEntry._fire('rename');
-                    }
-
-                    let path = nativeJoin(event.newDirectory, event.newFile);
-                    let newEntry = entries[toPosixPath(path)];
-                    if (newEntry) {
-                        newEntry._fire('change');
-                    }
-                } else {
-                    let path = nativeJoin(event.directory, event.file);
-                    let entry = entries[toPosixPath(path)];
-                    if (entry) {
-                        entry._fire(fireNames[event.action]);
-                    }
-                }
-            })
-        }
-    ).then(watcher => {
-        watcher.start()
-    }).catch((error: any) => {
-        console.error('Failed to start nsfw watcher for', absPath, ':', error.message);
-    });
+export function addWatchRoot(_absPath: string) {
+    // Legacy watcher relies on per-file fs.watch + watchFile fallback.
 }

@@ -5,9 +5,9 @@ var buildmessage = require('../utils/buildmessage.js');
 var runLog = require('./run-log.js');
 var stats = require('../meteor-services/stats.js');
 var Console = require('../console/console.js').Console;
-var catalog = require('../packaging/catalog/catalog.js');
+var catalog = require('../packaging/catalog/catalog');
 var Profile = require('../tool-env/profile').Profile;
-var release = require('../packaging/release.js');
+var release = require('../packaging/release');
 import { pluginVersionsFromStarManifest } from '../cordova/index.js';
 import { closeAllWatchers } from "../fs/safe-watcher";
 import { loadIsopackage } from '../tool-env/isopackets.js';
@@ -618,7 +618,7 @@ Object.assign(AppRunner.prototype, {
         // If the build fails in a way that could be fixed by a refresh, allow
         // it even if we refreshed previously, since that might have been a
         // little while ago.
-        catalog.triedToRefreshRecently = false;
+        catalog.setTriedToRefreshRecently(false);
 
         // If this isn't the first time we've run, we need to reset the project
         // context since everything we have cached may have changed.

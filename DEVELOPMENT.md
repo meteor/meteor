@@ -150,6 +150,19 @@ Some compartmentalized portions of Meteor are broken into packages ([see a list 
 
 For the rest, try looking nearby for a `README.md`.  For example, [`isobuild`](tools/isobuild/README.md) or [`cordova`](tools/cordova/README.md).
 
+## Code style and linting
+
+Code formatting and linting use `oxfmt` and `oxlint`, configured by [`.fmtignore`](.fmtignore) and [`.oxlintignore`](.oxlintignore) as the single sources of truth:
+
+```sh
+npm run fmt:check   # Check formatting
+npm run fmt         # Apply formatting
+npm run lint        # Run oxlint across allowlisted paths in .oxlintignore
+npm run lint:fix    # Apply safe oxlint autofixes
+```
+
+The `lefthook` `pre-push` hook runs both `npm run fmt:check` and `npm run lint`. Because `oxlint` traverses parent `.gitignore` files above nested Git repositories, `npm run lint` delegates to [`scripts/run-oxlint.js`](scripts/run-oxlint.js) to pass explicit file paths expanded from `.oxlintignore`.
+
 ## Tests
 
 When running tests that use `./meteor`, be sure to run them against the checked-out copy of Meteor instead of the globally-installed version. This ensures tests run against your local development version.

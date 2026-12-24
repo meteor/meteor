@@ -19,6 +19,7 @@ jobs:
       command: |
         npm ci --prefer-offline
         npm run types:compile
+        npm run types:packaging
         npm run types:test
         npm run types:breadth:test
         npm run types:breadth
