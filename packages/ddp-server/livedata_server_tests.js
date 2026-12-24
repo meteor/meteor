@@ -1605,3 +1605,79 @@ Tinytest.addAsync(
     }
   }
 );
+
+Tinytest.addAsync(
+  "livedata server - universal publication unblock does not release a pending named subscription",
+  async function (test) {
+    const conn = await createTestConnectionPromise(test);
+    const sessionId = conn._lastSessionId;
+    const token = Random.id();
+    const publicationName = `livedata_server_test_blocking_sub_${token}`;
+    const methodName = `livedata_server_test_after_blocking_sub_${token}`;
+
+    let releaseNamedSub;
+    const namedSubGate = new Promise(resolve => { releaseNamedSub = resolve; });
+    let namedSubStarted;
+    const namedSubStartedPromise = new Promise(resolve => { namedSubStarted = resolve; });
+    let universalUnblocked;
+    const universalUnblockedPromise = new Promise(resolve => { universalUnblocked = resolve; });
+    let namedSubReleased = false;
+    let methodRan = false;
+    // Universal publications cannot be unregistered, so the one below acts
+    // only on this test's session and only while the test is running.
+    let universalActive = true;
+
+    Meteor.publish(publicationName, async function () {
+      namedSubStarted();
+      // Hold the session's message queue without calling this.unblock().
+      await namedSubGate;
+      this.ready();
+    });
+    Meteor.methods({
+      [methodName]() {
+        methodRan = true;
+        return namedSubReleased;
+      },
+    });
+
+    const universalHandler = function () {
+      if (universalActive && this.connection && this.connection.id === sessionId) {
+        this.unblock();
+        universalUnblocked();
+      }
+    };
+    try {
+      conn.subscribe(publicationName);
+      await namedSubStartedPromise;
+
+      // Registering a universal publication starts it on every existing
+      // session, including ours while its named subscription is pending.
+      // Its this.unblock() must not release the named subscription's queue.
+      Meteor.publish(null, universalHandler);
+      await universalUnblockedPromise;
+
+      const methodResult = conn.callAsync(methodName);
+      await Meteor._sleepForMs(200);
+      test.isFalse(methodRan,
+        "method ran while the named subscription was still blocking the queue");
+
+      namedSubReleased = true;
+      releaseNamedSub();
+      test.isTrue(await methodResult,
+        "method ran after the named subscription released the queue");
+    } finally {
+      universalActive = false;
+      // Universal publications have no unregister API; drop this one so
+      // later sessions in the test run do not start it.
+      const universalIndex =
+        Meteor.server.universal_publish_handlers.indexOf(universalHandler);
+      if (universalIndex !== -1) {
+        Meteor.server.universal_publish_handlers.splice(universalIndex, 1);
+      }
+      releaseNamedSub();
+      delete Meteor.server.publish_handlers[publicationName];
+      delete Meteor.server.method_handlers[methodName];
+      conn.close();
+    }
+  }
+);

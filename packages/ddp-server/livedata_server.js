@@ -99,7 +99,9 @@ var Session = function (server, version, socket, options) {
   self.blocked = false;
   self.workerRunning = false;
 
-  self.cachedUnblock = null;
+  // The queue unblock function of each 'sub' message being processed, by
+  // subscription id, for _startSubscription to hand to that subscription.
+  self._pendingSubUnblocks = new Map();
 
   // Sub objects for active subscriptions
   self._namedSubs = new Map();
@@ -513,10 +515,6 @@ Object.assign(Session.prototype, {
     sub: async function (msg, unblock) {
       var self = this;
 
-      // cacheUnblock temporarly, so we can capture it later
-      // we will use unblock in current eventLoop, so this is safe
-      self.cachedUnblock = unblock;
-
       // reject malformed messages
       if (typeof (msg.id) !== "string" ||
           typeof (msg.name) !== "string" ||
@@ -570,10 +568,17 @@ Object.assign(Session.prototype, {
 
       var handler = self.server.publish_handlers[msg.name];
 
-      await self._startSubscription(handler, msg.id, msg.params, msg.name);
-
-      // cleaning cached unblock
-      self.cachedUnblock = null;
+      // Only the subscription this message starts may release its queue
+      // slot: keyed by its id, so subscriptions started in the meantime by
+      // other callers of _startSubscription cannot pick it up.
+      self._pendingSubUnblocks.set(msg.id, unblock);
+      try {
+        await self._startSubscription(handler, msg.id, msg.params, msg.name);
+      } finally {
+        if (self._pendingSubUnblocks.get(msg.id) === unblock) {
+          self._pendingSubUnblocks.delete(msg.id);
+        }
+      }
     },
 
     unsub: function (msg) {
@@ -819,17 +824,22 @@ Object.assign(Session.prototype, {
     });
   },
 
+  // A subscription started by a 'sub' message gets that message's queue
+  // unblock function as this.unblock(). Subscriptions started any other way
+  // (universal publications, including those restarted by setUserId) are
+  // not holding a queue slot of their own, so their this.unblock() is a
+  // no-op.
   _startSubscription: function (handler, subId, params, name) {
     var self = this;
 
     var sub = new Subscription(
       self, handler, subId, params, name);
 
-    let unblockHander = self.cachedUnblock;
-    // _startSubscription may call from a lot places
-    // so cachedUnblock might be null in somecases
-    // assign the cachedUnblock
-    sub.unblock = unblockHander || (() => {});
+    const pendingUnblock = subId && self._pendingSubUnblocks.get(subId);
+    if (pendingUnblock) {
+      self._pendingSubUnblocks.delete(subId);
+    }
+    sub.unblock = pendingUnblock || (() => {});
 
     if (subId)
       self._namedSubs.set(subId, sub);
