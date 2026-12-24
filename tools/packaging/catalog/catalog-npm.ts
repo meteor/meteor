@@ -1115,6 +1115,18 @@ export class NpmCatalog implements Catalog {
       return;
     }
 
+    if (
+      packageSource.isTest &&
+      hasOwn.call(dependencies, descriptor.packageName) &&
+      descriptor.version &&
+      descriptor.version !== "0.0.0"
+    ) {
+      dependencies[descriptor.packageName] = {
+        ...dependencies[descriptor.packageName],
+        constraint: `=${descriptor.version}`,
+      };
+    }
+
     const resolvedVersion =
       packageSource.version && packageSource.version !== "0.0.0"
         ? packageSource.version
@@ -1170,7 +1182,7 @@ export class NpmCatalog implements Catalog {
 
     if (!packageSource.isTest && packageSource.testName) {
       await this._initSourceFromDescriptor(
-        descriptor,
+        entryDescriptor,
         options,
         packageSource.testName
       );

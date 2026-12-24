@@ -36,6 +36,7 @@ jest.mock("../../isobuild/package-source.js", () => {
     public sourceRoot = "";
     public testName: string | null = null;
     public isTest = false;
+    private hasTests = false;
     public debugOnly = false;
     public prodOnly = false;
     public testOnly = false;
@@ -57,11 +58,22 @@ jest.mock("../../isobuild/package-source.js", () => {
       this.name = String(options.name || pkgJson.meteor?.packageName || pkgJson.name);
       this.version = String(pkgJson.version || "0.0.0");
       this.isTest = this.name.startsWith("local-test:");
-      this.testName = null;
+      this.hasTests = Boolean(pkgJson.meteor?.hasTests);
+      this.testName =
+        !this.isTest && this.hasTests ? `local-test:${this.name}` : null;
       this.metadata = { summary: `mock summary for ${this.name}`, git: null };
     }
 
     getDependencyMetadata() {
+      if (this.isTest && this.hasTests) {
+        return {
+          [this.name.replace(/^local-test:/, "")]: {
+            constraint: null,
+            references: [{ arch: "os" }],
+          },
+          meteor: { constraint: "2.0.0", references: [{ arch: "os" }] },
+        };
+      }
       return {
         meteor: { constraint: "2.0.0", references: [{ arch: "os" }] },
       };
@@ -838,6 +850,38 @@ describe("NpmCatalog", () => {
         skip: false,
         error: expect.stringContaining("escapes the package root"),
       });
+    } finally {
+      ws.cleanup();
+    }
+  });
+
+  test("pins local-test:<pkg> self-dependency to exact tested NpmCatalog version", async () => {
+    const ws = createTempWorkspace();
+    try {
+      const appDir = path.join(ws.rootDir, "app");
+      const srcDir = path.join(ws.rootDir, "src-testable");
+      writeNpmMeteorPackage(srcDir, {
+        name: "@acme/testable",
+        version: "1.9.1",
+        meteor: { packageName: "acme:testable", format: "source", hasTests: true },
+        packageJsContent: "Package.describe({ version: '1.9.1' });",
+      });
+      installHoistedFixture(appDir, "@acme/testable", srcDir);
+      fs.writeFileSync(
+        path.join(appDir, "package.json"),
+        JSON.stringify({
+          name: "test-app",
+          dependencies: { "@acme/testable": "^1.9.1" },
+        })
+      );
+
+      const catalog = new NpmCatalog();
+      await catalog.initialize({ projectDir: appDir });
+
+      const testRecord = catalog.getVersion("local-test:acme:testable", "1.9.1");
+      expect(testRecord).not.toBeNull();
+      expect(testRecord?.dependencies["acme:testable"].constraint).toBe("=1.9.1");
+      expect(testRecord?.dependencies.meteor.constraint).toBe("2.0.0");
     } finally {
       ws.cleanup();
     }
