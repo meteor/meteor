@@ -1712,9 +1712,20 @@ Object.assign(Server.prototype, {
         // Spin up the new publisher on any existing session too. Run each
         // session's subscription in a new Fiber, so that there's no change for
         // self.sessions to change while we're running this loop.
+        //
+        // Start each one without the caller's method or publication
+        // invocation: Meteor.publish may be called from inside a method or
+        // publication, and that invocation (its userId and connection) must
+        // not show up in publications that belong to other sessions (or to
+        // this one). As in _setUserId's re-run, the rest of the environment,
+        // including the write fence, is kept.
         self.sessions.forEach(function (session) {
           if (!session._dontStartNewUniversalSubs) {
-            session._startSubscription(handler);
+            DDP._CurrentMethodInvocation.withValue(undefined, () =>
+              DDP._CurrentPublicationInvocation.withValue(undefined, () =>
+                session._startSubscription(handler)
+              )
+            );
           }
         });
       }
