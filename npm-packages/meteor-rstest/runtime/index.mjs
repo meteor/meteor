@@ -5,7 +5,7 @@ import {
   setRealTimers,
 } from "@rstest/core/internal/browser-runtime";
 
-export const SUPPORTED_RSTEST_VERSION = "0.11.6";
+export const SUPPORTED_RSTEST_VERSION = "1.0.0";
 
 function createMemorySnapshotEnvironment() {
   const snapshots = new Map();
@@ -33,6 +33,7 @@ function createRuntimeConfig(options) {
     globals: options.globals ?? false,
     passWithNoTests: true,
     retry: options.retry,
+    sequence: { hooks: "stack", setupFiles: "list" },
     clearMocks: options.clearMocks ?? false,
     resetMocks: options.resetMocks ?? false,
     restoreMocks: options.restoreMocks ?? false,
@@ -152,6 +153,7 @@ export async function createMeteorRstestFileRuntime(options) {
       }
       collected = true;
       await load();
+      await runner.prepareTests(options.testPath);
     },
 
     async run() {
@@ -163,18 +165,24 @@ export async function createMeteorRstestFileRuntime(options) {
       }
 
       let failedTests = 0;
-      return runner.runTests(
+      const file = await runner.runTests(
         options.testPath,
         {
           getCountOfFailedTests: async () => failedTests,
           onTestCaseResult: async (result) => {
-            if (result.status === "fail") {
+            if (result.status === "failed") {
               failedTests += 1;
             }
           },
         },
         api,
       );
+      // Keep Meteor's result protocol stable across the Rstest 1.0 status rename.
+      const normalize = (result) => ({
+        ...result,
+        status: { passed: "pass", failed: "fail", skipped: "skip" }[result.status] ?? result.status,
+      });
+      return { ...normalize(file), results: file.results.map(normalize) };
     },
 
     async collectAndRun(load) {

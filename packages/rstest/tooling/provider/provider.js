@@ -971,6 +971,13 @@ class RstestTestRunnerProvider {
     if (!worker && this.smartCandidates.length > 0) {
       this._applySmartClassification(await this._classifySmartCandidates(runtimeDir), runtimeDir);
     }
+    if (selection.needsExternal && options.browser && options.browser !== "chromium") {
+      throw rstestError(
+        "METEOR_RSTEST_EXTERNAL_BROWSER_UNSUPPORTED",
+        "The @rstest/playwright E2E fixture supports only --browser chromium. " +
+          "Select meteor-browser or meteor-runtime-client to use Firefox or WebKit.",
+      );
+    }
     this.coveragePolicy = null;
     this.coveragePolicyPath = null;
     const hasCoveragePassthrough = options.passthrough.some((argument) =>
@@ -998,6 +1005,7 @@ class RstestTestRunnerProvider {
           client: !options.serverOnly,
           command,
           config: options.config,
+          browser: options.browser,
           coverage: options.coverage,
           coveragePreflightOutput: this.coveragePolicyPath,
           routingManifest: this.routingManifest,
@@ -1035,6 +1043,7 @@ class RstestTestRunnerProvider {
       this.services.assertRstestOptionalCapabilities({
         appDir,
         capabilities,
+        browser: options.browser,
       });
     }
     const mixedCoverage =
@@ -1182,6 +1191,7 @@ class RstestTestRunnerProvider {
             client: !options.serverOnly,
             command,
             config: options.config,
+            browser: options.browser,
             runtimePlanOutput: this.runtimeSettingsPath,
             runtimeSettingsGeneration: this.runtimeSettingsGeneration,
             architectures: selectedArchitectures({
@@ -1820,6 +1830,7 @@ class RstestTestRunnerProvider {
           localDir: this.context.localDir,
           command: this.context.command,
           config: this.context.options.config,
+          browser: this.context.options.browser,
           coverageFinalizeManifest: this.coverageManifestPath,
         }),
       });

@@ -11,9 +11,9 @@
     "meteor-node-stubs": "^1.2.12"
   },
   "devDependencies": {
-    "@rstest/browser": "0.11.6",
-    "@rstest/coverage-istanbul": "0.11.6",
-    "@rstest/playwright": "0.11.6",
+    "@rstest/browser": "1.0.0",
+    "@rstest/coverage-istanbul": "1.0.0",
+    "@rstest/playwright": "1.0.0",
     "jsdom": "29.1.1",
     "playwright": "1.59.0"
   },

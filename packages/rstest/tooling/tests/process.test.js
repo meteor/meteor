@@ -217,7 +217,7 @@ test("stable Meteor Rstest flags map to native Rstest CLI options", () => {
       "--once",
       "--command",
       "test",
-      "--browser.name",
+      "--browser",
       "firefox",
       "--coverage",
       "--update",

@@ -181,7 +181,7 @@ async function loadAppCoverageProvider({ options, root }) {
   } catch {
     throw finalizerError(
       "METEOR_RSTEST_COVERAGE_PROVIDER_MISSING",
-      "Install @rstest/coverage-istanbul@0.11.6 in the Meteor application.",
+      "Install @rstest/coverage-istanbul@1.0.0 in the Meteor application.",
     );
   }
   const module = await import(pathToFileURL(providerPath).href);

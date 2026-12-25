@@ -23,7 +23,7 @@ test("app capability inspection reads direct Atmosphere constraint and package o
   t.after(() => fs.rmSync(appRoot, { recursive: true, force: true }));
   fs.writeFileSync(
     path.join(appRoot, ".meteor/packages"),
-    "# comment\nrspack\nrstest@0.1.0-beta.0\n",
+    "# comment\nrspack\nrstest@0.1.0-beta.1\n",
   );
   fs.writeFileSync(
     path.join(appRoot, "package.json"),

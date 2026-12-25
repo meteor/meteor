@@ -1,5 +1,6 @@
 const path = require("node:path");
 const { createRequire } = require("node:module");
+const { DEFAULT_RSTEST_VERSION } = require("../lib/constants.js");
 
 const CAPABILITIES = Object.freeze({
   dom: Object.freeze({
@@ -11,7 +12,10 @@ const CAPABILITIES = Object.freeze({
   browser: Object.freeze({
     label: "Rstest Browser Mode",
     requirements: Object.freeze([
-      Object.freeze({ anyOf: Object.freeze(["@rstest/browser"]), install: "@rstest/browser" }),
+      Object.freeze({
+        anyOf: Object.freeze(["@rstest/browser"]),
+        install: `@rstest/browser@${DEFAULT_RSTEST_VERSION}`,
+      }),
       Object.freeze({ anyOf: Object.freeze(["playwright"]), install: "playwright" }),
     ]),
     browserBinary: true,
@@ -28,7 +32,7 @@ const CAPABILITIES = Object.freeze({
     requirements: Object.freeze([
       Object.freeze({
         anyOf: Object.freeze(["@rstest/playwright"]),
-        install: "@rstest/playwright",
+        install: `@rstest/playwright@${DEFAULT_RSTEST_VERSION}`,
       }),
       Object.freeze({ anyOf: Object.freeze(["playwright"]), install: "playwright" }),
     ]),
@@ -39,7 +43,7 @@ const CAPABILITIES = Object.freeze({
     requirements: Object.freeze([
       Object.freeze({
         anyOf: Object.freeze(["@rstest/coverage-istanbul", "@rstest/coverage-v8"]),
-        install: "@rstest/coverage-istanbul",
+        install: `@rstest/coverage-istanbul@${DEFAULT_RSTEST_VERSION}`,
       }),
     ]),
   }),
@@ -81,6 +85,7 @@ function projectCanResolve(appDir, packageName) {
 function assertRstestOptionalCapabilities({
   appDir,
   capabilities,
+  browser,
   canResolve = projectCanResolve,
 }) {
   const selected = [...new Set([].concat(capabilities || []))];
@@ -107,10 +112,11 @@ function assertRstestOptionalCapabilities({
 
   if (installPackages.length === 0) return;
 
+  const binary = ["firefox", "webkit"].includes(browser) ? browser : "chromium";
   const error = new Error(
     `[Meteor Rstest] ${missingCapabilities.join(", ")} require project-owned npm dependencies. Install them explicitly:\n\n  meteor npm install --save-dev ${installPackages.join(" ")}\n${
       needsBrowserBinary
-        ? "\nThen install selected browser binary:\n\n  npx playwright install chromium\n"
+        ? `\nThen install selected browser binary:\n\n  npx playwright install ${binary}\n`
         : ""
     }`,
   );

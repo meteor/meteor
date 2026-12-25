@@ -1,6 +1,6 @@
 Package.describe({
   name: "rstest",
-  version: "0.1.0-beta.0",
+  version: "0.1.0-beta.1",
   summary: "Test-only Rstest capability and Meteor runtime executor",
   testOnly: true,
   documentation: "README.md",

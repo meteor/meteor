@@ -10,7 +10,7 @@ test("runtime adapter is available through the package export", async () => {
   const runtime = await import(runtimePath);
 
   assert.equal(typeof runtime.createMeteorRstestFileRuntime, "function");
-  assert.equal(runtime.SUPPORTED_RSTEST_VERSION, "0.11.6");
+  assert.equal(runtime.SUPPORTED_RSTEST_VERSION, "1.0.0");
 });
 
 function runtimeOptions(overrides = {}) {

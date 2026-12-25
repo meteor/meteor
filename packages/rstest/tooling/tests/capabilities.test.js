@@ -101,14 +101,26 @@ test("missing optional capabilities report project install and browser commands"
       assert.equal(error.code, "METEOR_RSTEST_OPTIONAL_DEPENDENCY_MISSING");
       assert.match(error.message, /project-owned/);
       assert.match(error.message, /meteor npm install --save-dev/);
-      assert.match(error.message, /@rstest\/browser/);
-      assert.match(error.message, /@rstest\/coverage-istanbul/);
-      assert.match(error.message, /@rstest\/playwright/);
+      assert.match(error.message, /@rstest\/browser@1\.0\.0/);
+      assert.match(error.message, /@rstest\/coverage-istanbul@1\.0\.0/);
+      assert.match(error.message, /@rstest\/playwright@1\.0\.0/);
       assert.match(error.message, /jsdom/);
       assert.match(error.message, /playwright/);
       assert.match(error.message, /npx playwright install chromium/);
       return true;
     },
+  );
+});
+
+test("the install hint uses the requested Playwright browser", () => {
+  assert.throws(
+    () =>
+      assertRstestOptionalCapabilities({
+        capabilities: ["browser"],
+        browser: "firefox",
+        canResolve: () => false,
+      }),
+    /npx playwright install firefox/,
   );
 });
 

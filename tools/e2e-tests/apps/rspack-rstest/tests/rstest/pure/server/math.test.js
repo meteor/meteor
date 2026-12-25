@@ -19,14 +19,14 @@ test('pure Rstest supports inline snapshots', () => {
 
 test('pure Rstest supports committed external snapshots', () => {
   expect({
-    compiler: '@rspack/core@2.1.8',
+    compiler: '@rspack/core@2.2.7',
     integration: '@meteorjs/rstest',
-    runner: '@rstest/core@0.11.6',
+    runner: '@rstest/core@1.0.0',
   }).toMatchSnapshot();
 });
 
 test('pure Rstest supports committed file snapshots', async () => {
-  await expect('Rspack 2.1.8\nRstest 0.11.6\n').toMatchFileSnapshot(
+  await expect('Rspack 2.2.7\nRstest 1.0.0\n').toMatchFileSnapshot(
     '../../snapshots/toolchain.txt',
   );
 });

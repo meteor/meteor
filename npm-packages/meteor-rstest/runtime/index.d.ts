@@ -41,7 +41,7 @@ export interface MeteorRstestFileRuntime {
   dispose(): Promise<void>;
 }
 
-export const SUPPORTED_RSTEST_VERSION: "0.11.6";
+export const SUPPORTED_RSTEST_VERSION: "1.0.0";
 
 export function createMeteorRstestFileRuntime(
   options: MeteorRstestFileRuntimeOptions,

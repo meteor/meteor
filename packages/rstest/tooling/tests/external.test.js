@@ -115,7 +115,7 @@ function createReport(
     {
       name: "external case",
       fullName: "suite > external case",
-      status: "pass",
+      status: "passed",
       duration: 12,
     },
   ],
@@ -523,6 +523,31 @@ test("failed external result is posted before rejected coverage infrastructure s
 
   await assert.rejects(runner.start(), /coverage rejected/);
   assert.deepEqual(events, ["result", "coverage"]);
+});
+
+test("Rstest 1.0 JSON counts file failures once and preserves the Meteor result protocol", () => {
+  const result = structuredResultFromReport(
+    {
+      tests: [
+        { name: "one", status: "passed", duration: 7 },
+        { name: "two", status: "skipped" },
+        { name: "three", status: "todo" },
+        { name: "bad", status: "failed" },
+      ],
+      files: [
+        { testPath: "cases.test.js", status: "failed", results: [{ status: "failed" }] },
+        { testPath: "err.test.js", status: "failed", results: [], errors: [{ message: "broken" }] },
+      ],
+    },
+    1,
+  );
+  assert.deepEqual(result.stats, { total: 5, passed: 1, failed: 2, skipped: 1, todo: 1 });
+  assert.deepEqual(
+    result.cases.map((item) => item.status),
+    ["pass", "skip", "todo", "fail", "fail"],
+  );
+  assert.equal(result.cases[0].duration, 7);
+  assert.equal(result.cases[4].error.message, "broken");
 });
 
 test("external JSON report preserves failed cases and errors", () => {

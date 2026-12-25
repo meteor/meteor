@@ -67,8 +67,8 @@ function createLocalModernToolsLinkPlan({
       },
     }).map(step => ({
       ...step,
-      // Rstest's adapter requires the branch's exact Rspack version. An app
-      // may already have a newer version from its initial registry install.
+      // Exercise the branch's supported compiler floor even if the initial
+      // registry install resolved a newer compatible Rspack version.
       args: [
         ...step.args,
         '--save-exact',

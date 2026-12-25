@@ -382,7 +382,7 @@ Minimal top-level await fixture.
 
 ### rspack-rstest
 
-Focused Rspack 2.2.7 + Rstest 0.11.6 integration fixture. Unlike framework
+Focused Rspack 2.2.7 + Rstest 1.0.0 integration fixture. Unlike framework
 fixtures, this app uses a dedicated command matrix rather than the common
 run/build lifecycle helper.
 
@@ -410,7 +410,7 @@ Verified coverage:
 | Coverage remains one report with `--runtime-workers 2`; `test-packages --once --coverage` attributes the physical local package source | Runtime-worker/package coverage, test once |
 | Passing and impossible thresholds preserve exit precedence; `reportOnFailure` writes the report, while coverage-disabled hosts expose neither report nor sentinel | Coverage policy, test once |
 | jsdom client project | Client-only |
-| Real Chromium Browser Mode with semantic locators, a real click/state update, auto-waiting assertions, and an inline DOM snapshot | Browser project, client-only |
+| Real Chromium Browser Mode with semantic locators, imported CSS, a real click/state update, auto-waiting assertions, and an inline DOM snapshot | Browser project, client-only |
 | Meteor-runtime server resolves `meteor/*`, Atmosphere packages, and MongoDB | Server runtime |
 | Tool-side provider selects Atmosphere `rstest` as its host driver adapter, so async server startup hooks settle before tests and `Meteor.isPackageTest` remains true | Runtime/package lifecycle |
 | Native `describe.concurrent` and Meteor-runtime `describe.concurrent` overlap cases, honor inherited scheduling, stop at config-derived `maxConcurrency: 2`, and wait at explicit `.sequential` barriers | Native/runtime concurrency |

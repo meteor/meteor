@@ -100,6 +100,11 @@ async function createPureProject(project, context, sharedConfig) {
     resolve: sharedConfig.resolve,
     allowedMeteorRequests: Object.keys(aliases),
   });
+  if (isBrowser) {
+    // Browser Mode extracts styles with CssExtractRspackPlugin. Applying the
+    // projected css/auto rule as well leaves the browser without those styles.
+    projection.module.rules = projection.module.rules.filter((rule) => rule.type !== "css/auto");
+  }
   const adapted = toRstestConfig({
     rspackConfig: projection,
     configName: project.name,
@@ -170,11 +175,18 @@ async function createPureProject(project, context, sharedConfig) {
   };
   if (isBrowser) {
     delete finalized.testEnvironment;
+    // Rstest 1.0's --browser.instances can only filter existing instances.
+    // Meteor's --browser can also select a browser absent from the config.
+    const instances = sharedConfig.browser?.instances ?? [{ browserName: "chromium" }];
+    const matching = context.browser
+      ? instances.filter((instance) => instance.browserName === context.browser)
+      : instances;
     finalized.browser = {
       provider: "playwright",
-      browser: "chromium",
       headless: context.once || Boolean(process.env.CI),
       ...sharedConfig.browser,
+      instances:
+        context.browser && !matching.length ? [{ browserName: context.browser }] : matching,
       enabled: true,
     };
   }
@@ -447,13 +459,9 @@ async function runMeteorRstest({ context, configPath, inlineConfig, files, testN
     userConfig,
     inlineConfig,
   });
-  const { runRstest } = await import("@rstest/core/api");
-  return runRstest({
-    cwd: context.appRoot,
-    inlineConfig: config,
-    files,
-    testNamePattern,
-  });
+  const { createRstest } = await import("@rstest/core/api");
+  const instance = await createRstest({ cwd: context.appRoot, config });
+  return instance.run({ filters: files, testNamePattern });
 }
 
 module.exports = {

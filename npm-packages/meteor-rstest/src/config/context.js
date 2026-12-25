@@ -50,6 +50,7 @@ function createMeteorRstestContext(input = {}) {
     phase: input.phase === "external" ? "external" : "native",
     client: input.client !== false,
     server: input.server !== false,
+    browser: input.browser || null,
     routingManifest: input.routingManifest || null,
     architectures: Array.from(
       input.architectures || [

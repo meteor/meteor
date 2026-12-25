@@ -123,3 +123,17 @@ test("Meteor Rstest mock runtime blocks Meteor-owned module replacement", () => 
   assert.match(runtime, /rstest_mock/);
   assert.match(runtime, /rstest_import_actual/);
 });
+
+test("the pinned Rstest mock runtime boots and guards actual Meteor requests", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const vm = require("node:vm");
+  const root = path.dirname(require.resolve("@rstest/core/package.json"));
+  const code = fs.readFileSync(path.join(root, "dist/mockRuntimeCode.js"), "utf8");
+  const context = { __webpack_require__: (id) => id };
+  vm.runInNewContext(appendMeteorModuleMockGuard(code), context);
+  assert.equal(context.__webpack_require__("app/module"), "app/module");
+  assert.throws(() => context.__webpack_require__.rstest_mock("meteor/mongo"), {
+    code: "METEOR_RSTEST_ATMOSPHERE_MOCK_UNSUPPORTED",
+  });
+});

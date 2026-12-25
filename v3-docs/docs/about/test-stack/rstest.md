@@ -28,16 +28,16 @@ The baseline supports Node tests and Meteor server-runtime tests. Other environm
 | Istanbul coverage | `@rstest/coverage-istanbul` |
 | Native V8 coverage | `@rstest/coverage-v8` |
 
-For example, to use browser testing, E2E, and Istanbul coverage with Rstest `0.11.6`:
+For example, to use browser testing, E2E, and Istanbul coverage with Rstest `1.0.0`:
 
 ```bash
 meteor npm install --save-dev jsdom playwright \
-  @rstest/browser@0.11.6 @rstest/playwright@0.11.6 \
-  @rstest/coverage-istanbul@0.11.6
+  @rstest/browser@1.0.0 @rstest/playwright@1.0.0 \
+  @rstest/coverage-istanbul@1.0.0
 meteor npx playwright install chromium
 ```
 
-The integration manages the required Rstest version. Keep optional `@rstest/*` packages on the same version as your installed `@rstest/core`; the commands above match `0.11.6`. Upstream documentation can describe features newer than the version installed in your app. Framework-specific browser adapters and testing libraries are additional project choices.
+The integration manages the required Rstest version. Keep optional `@rstest/*` packages on the same version as your installed `@rstest/core`; the commands above match `1.0.0`. Upstream documentation can describe features newer than the version installed in your app. Framework-specific browser adapters and testing libraries are additional project choices.
 
 Meteor validates selected capabilities before launch, but does not silently install these optional packages or download browsers. To manage required npm dependencies yourself as well, set `meteor.autoInstallDeps` to `false` in `package.json`.
 
@@ -167,6 +167,23 @@ meteor test --once --client-only --project meteor-pure-client
 meteor test --once --client-only --browser chromium --project meteor-browser
 ```
 
+When updating from Rstest 0.x, replace `browser.browser` with
+`browser.instances` in `rstest.config.ts`. For example:
+
+```ts
+browser: {
+  provider: 'playwright',
+  instances: [{ browserName: 'chromium' }, { browserName: 'firefox' }],
+}
+```
+
+By default the generated Browser Mode project uses Chromium. With multiple
+instances configured, `--browser firefox` selects the Firefox instances and
+keeps their individual options. You can also select an installed browser
+without adding it to the configuration first. Install its binary with
+`meteor npx playwright install firefox`. The upstream `--browser.instances`
+filter after `--` only selects configured instances.
+
 These are different from `meteor-runtime-client`, which runs tests inside the real Meteor browser program with DDP, Minimongo, Tracker, and Atmosphere client code available. The Meteor client launcher supports Chromium, Firefox, and WebKit when their binaries are installed. Browser support depends on the selected mode: the pinned `@rstest/playwright` E2E fixture supports Chromium only.
 
 For a complete user journey, use the upstream Playwright fixture in a file such as `tests/e2e/home.test.ts`:
@@ -261,6 +278,11 @@ Values above `1` currently require `meteor test --once --server-only`. They do n
 Within a host, tests are serial unless they opt into `.concurrent`; `maxConcurrency` bounds that concurrency. Those cases share host state and the database. In-test concurrency is not a substitute for isolated runtime workers.
 
 Native-only runs can use `--shard`, `--changed`, and `--changed-since` with `--once`. These options are not supported for embedded Meteor-runtime projects.
+
+Each runtime worker seeds a private build cache, including isopacks and
+plugin files. Leave room for both the files and their inodes in the system
+temporary directory. Set `TMPDIR` to a larger volume or lower
+`--runtime-workers` on constrained Linux runners.
 
 ### Reporting
 

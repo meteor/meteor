@@ -25,10 +25,10 @@ function createProvider(context, services = {}) {
 
 test("package harness pins configured local Rspack npm package", () => {
   const { peerDependencies } = require("../../../../npm-packages/meteor-rstest/package.json");
-  const compilerDependencies = {
-    "@rspack/core": peerDependencies["@rspack/core"],
-    "@rspack/cli": peerDependencies["@rspack/cli"],
-  };
+  const compilerDependencies = { "@rspack/core": "2.2.7", "@rspack/cli": "2.2.7" };
+  for (const [name, floor] of Object.entries(compilerDependencies)) {
+    assert.equal(peerDependencies[name], `^${floor}`);
+  }
   assert.deepEqual(
     getPackageHarnessDevDependencies({
       METEOR_RSPACK_NPM_SPEC: "/repo/npm-packages/meteor-rspack",
@@ -40,7 +40,7 @@ test("package harness pins configured local Rspack npm package", () => {
   );
   assert.deepEqual(getPackageHarnessDevDependencies({}, { coverage: true }), {
     ...compilerDependencies,
-    "@rstest/coverage-istanbul": "0.11.6",
+    "@rstest/coverage-istanbul": "1.0.0",
   });
   assert.deepEqual(getPackageHarnessDevDependencies({}), compilerDependencies);
 });
@@ -583,6 +583,7 @@ test("runtime-only selection uses config plan without leaking runtime filters to
   context.options.project = ["meteor-runtime-server"];
   context.options.testFile = ["mongo.test.js"];
   context.options.coverage = true;
+  context.options.browser = "webkit";
   const runtimeFile = path.join(context.appDir, "tests/rstest/runtime/server/mongo.test.js");
   fs.mkdirSync(path.dirname(runtimeFile), { recursive: true });
   fs.writeFileSync(runtimeFile, "");
@@ -605,6 +606,7 @@ test("runtime-only selection uses config plan without leaking runtime filters to
   assert.ok(provider.runtimePlanArgs.includes("--once"));
   assert.ok(provider.runtimePlanArgs.includes("--runtime-plan-output"));
   assert.ok(provider.runtimePlanArgs.includes("--coverage"));
+  assert.deepEqual(argumentValues(provider.runtimePlanArgs, "--browser"), ["webkit"]);
   assert.equal(provider.runtimePlanArgs.includes("--project"), false);
   assert.equal(provider.runtimePlanArgs.includes("--test-file"), false);
   assert.deepEqual(argumentValues(provider.runtimePlanArgs, "--architecture"), [
@@ -1159,6 +1161,24 @@ test("config-only coverage preflight allocates Meteor instrumentation before bui
   assert.deepEqual(plan.buildPluginOptions["babel-compiler"].sourceTransforms.includePackages, [
     "app-package",
   ]);
+});
+
+test("full-app Playwright tests reject browsers that would silently run in Chromium", async (t) => {
+  const context = createContext(t);
+  context.options.fullApp = true;
+  context.options.project = ["meteor-e2e"];
+  context.options.browser = "firefox";
+  const file = path.join(context.appDir, "tests/rstest/e2e/app.test.js");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, "import { test } from '@rstest/playwright';\n");
+  const provider = createProvider(context, {
+    async ensureRstestInstalled() {},
+    assertRstestOptionalCapabilities() {},
+  });
+  await assert.rejects(provider.prepare(), {
+    code: "METEOR_RSTEST_EXTERNAL_BROWSER_UNSUPPORTED",
+    message: /chromium/,
+  });
 });
 
 test("full-app coverage instruments the app even without Meteor-runtime test files", async (t) => {

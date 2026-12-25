@@ -28,13 +28,14 @@ test("coordinator runs pure tests with real Rstest and Rspack", async (t) => {
     inlineConfig: { globals: true },
   });
 
-  assert.equal(result.ok, true, JSON.stringify(result.unhandledErrors, null, 2));
-  assert.deepEqual(result.stats.tests, {
+  assert.equal(result.status, "passed", JSON.stringify(result.unhandledErrors, null, 2));
+  assert.deepEqual(result.summary.tests, {
     total: 1,
     passed: 1,
     failed: 0,
     skipped: 0,
     todo: 0,
+    flaky: 0,
   });
 });
 
@@ -57,7 +58,7 @@ test("coordinator projection supports Meteor defines, CSS, and static assets", a
     inlineConfig: { globals: true },
   });
 
-  assert.equal(result.ok, true, JSON.stringify(result.unhandledErrors, null, 2));
+  assert.equal(result.status, "passed", JSON.stringify(result.unhandledErrors, null, 2));
 });
 
 test("coordinator composes compatible user Rspack tools after Meteor projection", async (t) => {
@@ -77,7 +78,7 @@ test("coordinator composes compatible user Rspack tools after Meteor projection"
     },
   });
 
-  assert.equal(result.ok, true, JSON.stringify(result.unhandledErrors, null, 2));
+  assert.equal(result.status, "passed", JSON.stringify(result.unhandledErrors, null, 2));
 });
 
 test("coordinator forwards Rstest name filtering and structured failures", async (t) => {
@@ -93,10 +94,10 @@ test("coordinator forwards Rstest name filtering and structured failures", async
     testNamePattern: "^selected case$",
   });
 
-  assert.equal(result.ok, false);
-  assert.equal(result.stats.tests.failed, 1);
-  assert.equal(result.stats.tests.passed, 0);
-  assert.equal(result.files[0].results[0].name, "selected case");
+  assert.equal(result.status, "failed");
+  assert.equal(result.summary.tests.failed, 1);
+  assert.equal(result.summary.tests.passed, 0);
+  assert.equal(result.testResults[0].name, "selected case");
 });
 
 test("coordinator generates opt-in real-browser project from browser root", async (t) => {
@@ -113,9 +114,30 @@ test("coordinator generates opt-in real-browser project from browser root", asyn
   assert.ok(project);
   assert.equal(project.browser.enabled, true);
   assert.equal(project.browser.provider, "playwright");
-  assert.equal(project.browser.browser, "chromium");
+  assert.deepEqual(project.browser.instances, [{ browserName: "chromium" }]);
   assert.equal(project.browser.headless, true);
   assert.equal(project.testEnvironment, undefined);
+});
+
+test("Meteor browser selection preserves matching instances and supports a new browser", async (t) => {
+  const appRoot = fs.mkdtempSync(path.join(os.tmpdir(), "meteor-rstest-browser-"));
+  t.after(() => fs.rmSync(appRoot, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(appRoot, "tests/rstest/browser"), { recursive: true });
+  const instances = [
+    { browserName: "chromium" },
+    { browserName: "firefox", name: "small", viewport: { width: 400, height: 800 } },
+    { browserName: "firefox", name: "large" },
+  ];
+  const selected = async (browser) => {
+    const config = await finalizeRstestConfig({
+      context: createMeteorRstestContext({ appRoot, once: true, browser }),
+      userConfig: { browser: { instances } },
+    });
+    return config.projects.find((item) => item.name === "meteor-browser").browser.instances;
+  };
+  assert.deepEqual(await selected(), instances);
+  assert.deepEqual(await selected("firefox"), instances.slice(1));
+  assert.deepEqual(await selected("webkit"), [{ browserName: "webkit" }]);
 });
 
 test("coordinator constrains generated projects to requested Meteor side", async (t) => {

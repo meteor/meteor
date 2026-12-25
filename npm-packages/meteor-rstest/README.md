@@ -17,7 +17,7 @@ Mode, Playwright fixtures, filtering, reporting, and exit status.
 meteor add rstest
 ```
 
-That command supplies required integration baseline. Before Rstest launches,
+This integration targets Rstest 1.0.0. Before Rstest launches,
 Atmosphere `rspack` installs its compiler-side npm dependencies and
 `rstest/tooling` installs `@meteorjs/rstest`, `@rstest/core`, and
 `@rstest/adapter-rspack`. This is sufficient for Node unit tests, snapshots,
@@ -37,14 +37,27 @@ Optional Rstest capabilities remain explicit project choices:
 For example:
 
 ```sh
-meteor npm install --save-dev jsdom @rstest/browser playwright
+meteor npm install --save-dev jsdom @rstest/browser@1.0.0 playwright
 npx playwright install chromium
 ```
 
 Selected optional capability is validated before launch. Meteor prints an
 actionable install command but does not silently add optional dependencies or
 download browser binaries. Keep optional `@rstest/*` package versions
-compatible with installed `@rstest/core`.
+aligned with the installed `@rstest/core`.
+
+The checkout pairs `@meteorjs/rstest@0.1.0-beta.1` with
+`@meteorjs/rspack@3.1.0-beta.1`. The latter supplies `config.js` and
+`test-classifier.js`. Use both packages from the same checkout until they
+are published. The Rspack CLI and compiler peers accept `^2.2.7`; fresh
+package harnesses start at 2.2.7.
+
+The coordinator uses `@rstest/core/api` for CLI and programmatic runs.
+The embedded host also needs the internal browser runtime and mock runtime
+code, so keep the exact core pin. On upgrades, verify mock initialization,
+collection, hook order, snapshots, and JSON status translation in a real
+Meteor host. The programmatic native runner does not retain a Meteor host
+between invocations.
 
 To manage required npm dependencies yourself too, set `meteor.autoInstallDeps`
 to `false` in `package.json`. Missing coordinator or compiler packages fail
@@ -255,7 +268,7 @@ The default value `1` preserves the existing single-host lifecycle.
 
 Native projects use native Rstest reporters exactly as configured. Meteor
 runtime projects cannot feed their smaller structured result directly into
-those reporters: Rstest 0.11.6 does not export built-in reporter classes, and
+those reporters: Rstest 1.0.0 does not export built-in reporter classes, and
 its experimental custom reporter API requires native file/suite events. Meteor
 therefore formats runtime results with the same compact checks, failures, and
 aligned totals without importing private Rstest bundle paths.

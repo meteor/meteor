@@ -1,4 +1,5 @@
 import { page } from '@rstest/browser';
+import './dom.css';
 
 test('Browser Mode runs in real Chromium with locator and snapshot support', async () => {
   expect(process.env.METEOR_RSTEST_SERVER).toBe('false');
@@ -19,6 +20,7 @@ test('Browser Mode runs in real Chromium with locator and snapshot support', asy
   await expect.element(page.getByRole('heading', { name: 'Meteor Browser Mode' })).toBeVisible();
   const button = page.getByRole('button', { name: 'Count: 0' });
   await expect.element(button).toBeVisible();
+  await expect.element(button).toHaveCSS('background-color', 'rgb(8, 15, 36)');
   await button.click();
   await expect.element(page.getByRole('button', { name: 'Count: 1' })).toBeVisible();
   expect(document.querySelector('main').innerHTML).toMatchInlineSnapshot(

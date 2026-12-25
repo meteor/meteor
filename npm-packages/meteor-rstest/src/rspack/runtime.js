@@ -4,7 +4,9 @@ const path = require("node:path");
 const INTERNAL_PLUGIN_NAMES = new Set(["RstestPlugin", "MeteorRstestMockRuntimePlugin"]);
 
 function appendMeteorModuleMockGuard(runtimeCode) {
-  return `${runtimeCode}\n{
+  // Rstest 1.0 initializes this proxy handler in its compiler plugin, outside
+  // mockRuntimeCode.js. Each Meteor runtime needs its own handler as well.
+  return `const rstestRequireHandlers = {};\n${runtimeCode}\n{
   const __meteorRstestGuardedOperations = [
     'rstest_mock',
     'rstest_mock_require',
@@ -16,6 +18,8 @@ function appendMeteorModuleMockGuard(runtimeCode) {
     'rstest_do_unmock_require',
     'rstest_require_actual',
     'rstest_import_actual',
+    'rstest_require_mock',
+    'rstest_import_mock',
     'rstest_dynamic_require',
   ];
   for (const __meteorRstestOperation of __meteorRstestGuardedOperations) {

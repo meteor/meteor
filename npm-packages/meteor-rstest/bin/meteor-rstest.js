@@ -132,6 +132,9 @@ function parseArgs(argv) {
     } else if (arg === "--client-only") {
       parsed.server = false;
       parsed.client = true;
+    } else if (arg === "--browser") {
+      parsed.browser = takeValue(argv, index, arg);
+      index += 1;
     } else if (arg === "--test-name-pattern") {
       parsed.forwarded.push("--testNamePattern", takeValue(argv, index, arg));
       index += 1;
@@ -222,6 +225,7 @@ async function main() {
     phase: parsed.phase,
     client: parsed.client,
     server: parsed.server,
+    browser: parsed.browser,
     routingManifest: parsed.routingManifest ? path.resolve(parsed.routingManifest) : null,
     architectures: parsed.architectures.length > 0 ? parsed.architectures : undefined,
   });
@@ -371,7 +375,7 @@ async function main() {
   });
 
   process.chdir(cwd);
-  const { runCLI } = await import("@rstest/core");
+  const { runCLI } = await import("@rstest/core/api");
   const suppressPartialCoverage = Boolean(parsed.coverageArtifact) || parsed.phase === "external";
   const forwarded = suppressPartialCoverage
     ? require("../src/coverage/plan.js").stripCoverageCliArgs(parsed.forwarded)

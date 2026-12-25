@@ -78,7 +78,7 @@ function buildRstestArgs({
   for (const name of [].concat(project || [])) args.push("--project", name);
   for (const file of [].concat(testFile || [])) args.push("--test-file", file);
   if (testNamePattern) args.push("--test-name-pattern", testNamePattern);
-  if (browser) args.push("--browser.name", browser);
+  if (browser) args.push("--browser", browser);
   if (coverage) args.push("--coverage");
   if (updateSnapshots) args.push("--update");
   if (shard) args.push("--shard", shard);
@@ -122,7 +122,7 @@ function resolveRstestPackageJson(appDir) {
   if (!packageJson || !path.isAbsolute(packageJson) || !fs.existsSync(packageJson)) {
     const error = new Error(
       "[Meteor Rstest] @meteorjs/rstest is missing. " +
-        "Run meteor npm install --save-dev @meteorjs/rstest@0.1.0-beta.0.",
+        "Run meteor npm install --save-dev @meteorjs/rstest@0.1.0-beta.1.",
     );
     error.code = "METEOR_RSTEST_NPM_MISSING";
     throw error;

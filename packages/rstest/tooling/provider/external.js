@@ -20,12 +20,16 @@ async function responseMessage(response) {
 
 function structuredResultFromReport(report, code) {
   const cases = [];
+  // The Rstest 1.0 JSON reporter spells out statuses. Meteor also creates
+  // synthetic failures below using its own short protocol values.
+  const meteorStatus = (status) =>
+    ({ passed: "pass", failed: "fail", skipped: "skip" })[status] ?? status;
   const addCase = (item) => {
     const error = item.errors && item.errors[0];
     cases.push({
       name: item.name || item.fullName || item.testPath || "Rstest failure",
       fullName: item.fullName || item.name || item.testPath || "Rstest failure",
-      status: item.status,
+      status: meteorStatus(item.status),
       duration: Number(item.duration || 0),
       ...(error
         ? {
@@ -40,7 +44,7 @@ function structuredResultFromReport(report, code) {
   };
   for (const item of report.tests || []) addCase(item);
   for (const file of report.files || []) {
-    if (file.status === "fail" && (!file.results || file.results.length === 0)) {
+    if (meteorStatus(file.status) === "fail" && (!file.results || file.results.length === 0)) {
       addCase({ ...file, name: file.fullName || file.testPath || "Rstest file failure" });
     }
   }
