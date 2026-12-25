@@ -896,7 +896,12 @@ class RstestTestRunnerProvider {
     selection.nativeServer = !options.clientOnly && routing.nativeNodeFiles.length > 0;
     selection.nativeClient =
       !options.serverOnly && (routing.nativeDomFiles.length > 0 || routing.browserFiles.length > 0);
-    if (options.project.length === 0) {
+    // An unfiltered native run may also include inline projects (e.g. includeSource).
+    // Keep file and side selections from picking up unrelated user projects.
+    if (
+      options.project.length === 0 &&
+      (options.testFile.length > 0 || options.serverOnly || options.clientOnly)
+    ) {
       selection.nativeProjects = [
         ...(routing.nativeNodeFiles.length > 0 ? ["meteor-pure-server"] : []),
         ...(routing.nativeDomFiles.length > 0 ? ["meteor-pure-client"] : []),

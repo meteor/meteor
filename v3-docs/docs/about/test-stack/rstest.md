@@ -161,6 +161,8 @@ Top-level settings are applied to generated projects where supported. Shared `se
 
 You can add inline Rstest projects with distinct names, for example for in-source tests. The six generated `meteor-*` names are reserved. String or glob project entries are not supported. Keep the configuration root at the application root. Import-aware routing excludes Meteor-owned files from overlapping custom projects; directory-only configurations need separate project roots to avoid duplicate ownership.
 
+An unfiltered native run includes inline projects alongside the generated projects. To include an inline project in a focused run, select it by name with `--project`. For example, `--server-only --project meteor-pure-server --project in-source` runs the generated Node tests and your `in-source` project.
+
 Native compilation reuses the relevant Rspack/SWC configuration, aliases, assets, CSS handling, and compatible `tools.rspack` customization. It does not start Meteor's dev server or reuse application lifecycle plugins as native test plugins.
 
 ## Browser testing and E2E

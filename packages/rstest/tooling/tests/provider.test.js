@@ -365,11 +365,39 @@ test("colocated smart candidates classify after dependency bootstrap and drive h
   assert.deepEqual(provider.selection.inventory.runtimeFiles, [runtimeFile]);
   assert.ok(provider.nativeArgs.includes("--routing-manifest"));
   assert.equal(provider.nativeArgs.includes("--test-file"), false);
+  assert.deepEqual(argumentValues(provider.nativeArgs, "--project"), ["meteor-pure-server"]);
   assert.deepEqual(JSON.parse(fs.readFileSync(provider.runtimeManifest, "utf8")), {
     schemaVersion: 2,
     serverFiles: [runtimeFile],
     clientFiles: [runtimeFile],
   });
+});
+
+test("unfiltered smart routing leaves inline projects available alongside generated ones", async (t) => {
+  const context = createContext(t);
+  const file = path.join(context.appDir, "math.test.js");
+  fs.writeFileSync(file, "import { test } from '@rstest/core';");
+  fs.writeFileSync(path.join(context.appDir, "rstest.config.js"), "module.exports = {};");
+  const provider = createProvider(context, {
+    async ensureRstestInstalled() {},
+    async classifyRstestCandidates() {
+      return {
+        schemaVersion: 1,
+        nativeNodeFiles: [file],
+        nativeDomFiles: [],
+        browserFiles: [],
+        runtimeServerFiles: [],
+        runtimeClientFiles: [],
+        externalFiles: [],
+        legacyFiles: [],
+        files: [],
+      };
+    },
+  });
+  await provider.validate();
+  await provider.prepare();
+  assert.equal(provider.selection.shouldRunNative, true);
+  assert.deepEqual(argumentValues(provider.nativeArgs, "--project"), []);
 });
 
 test("explicit custom projects stay owned by user config without smart classification", async (t) => {
