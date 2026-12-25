@@ -9,7 +9,7 @@ Describes the high-level features and actions for the Meteor project in the near
 
 ## Introduction
 
-**Last updated: December 3, 2026.**
+**Last updated: December 18, 2026.**
 
 The description of many items includes sentences and ideas from Meteor community members.
 
@@ -43,17 +43,17 @@ Our immediate focus is stabilizing recent releases and addressing security repor
 
 > Resolve regressions reported against Meteor 3.6 and earlier affected releases, and turn application feedback into validated patch releases.
 
-**Status:** Meteor 3.6.3 is available with regression fixes that were ready for a stable patch. The regression-focused 3.6.4 comes next, with fixes held back from 3.6.3 to keep its Node.js security update free of breaking changes.
+**Status:** Meteor 3.6.4 shipped separately to deliver the Node.js security update. Work on 3.6.5 continues with regression fixes and beta testing.
 
 **Goal:** Prioritize production-impacting regressions, reproduce failures, add meaningful regression coverage, and validate fixes on the affected release lines. This includes reviewing community fixes and preparing backports where needed.
 
-🔗 [Meteor 3.6.3 milestone](https://github.com/meteor/meteor/milestone/136) · [Meteor 3.6.4 milestone](https://github.com/meteor/meteor/milestone/137)
+🔗 [Meteor 3.6.4 milestone](https://github.com/meteor/meteor/milestone/138) · [Meteor 3.6.5 milestone](https://github.com/meteor/meteor/milestone/137)
 
 #### Security follow-up
 
 > Investigate current security reports and dependency advisories, validate fixes, and coordinate updates for affected releases.
 
-**Status:** The December Node.js security updates and further security fixes have shipped in [3.6.3](/history#v3-6-3-2026-12-11), [3.5.7](/history#v3-5-7-2026-12-11), and [3.4.6](/history#v3-4-6-2026-12-11).
+**Status:** [Meteor 3.6.4](/history#v3-6-4-2026-12-17) updates Node.js to 26.15.1. Apps on Meteor 3.6 should upgrade, rebuild and redeploy.
 
 **Goal:** Address newly reported vulnerabilities and remaining hardening work, verify compatibility and upgrade behavior, and prepare the necessary security backports for affected earlier release lines. Security fixes may ship alongside the stabilization work above or in separate security releases, depending on urgency and readiness. Published fixes are recorded in the delivered security project below.
 
@@ -191,6 +191,7 @@ For the full list of changes in each Meteor release, see the [changelog](/histor
 - **Phase 3: Coordinated security updates.** Updated Node.js within each release line's major version and hardened accounts, DDP, MongoDB reactivity, archive extraction, the installer, and Cordova asset handling. Delivered in [3.6.1](/history#v3-6-1-2026-11-12), [3.5.5](/history#v3-5-5-2026-11-12), and [3.4.4](/history#v3-4-4-2026-11-12).
 - **Phase 4: WebSocket and runtime resilience.** Malformed WebSocket requests, server-only dynamic import keys, and async timer callbacks no longer crash the server. Delivered in [3.6.2](/history#v3-6-2-2026-12-04), [3.5.6](/history#v3-5-6-2026-12-04), and [3.4.5](/history#v3-4-5-2026-12-04).
 - **Phase 5: December Node.js updates & accounts hardening.** Node.js security updates, EJSON binary limits over DDP, async `audit-argument-checks`, allow/deny `fetch` behavior, and password reset, OAuth redirect, and token revocation fixes. Delivered in [3.6.3](/history#v3-6-3-2026-12-11), [3.5.7](/history#v3-5-7-2026-12-11), and [3.4.6](/history#v3-4-6-2026-12-11).
+- **Node.js 26.15.1 security update.** [Meteor 3.6.4](/history#v3-6-4-2026-12-17) fixes CVE-2026-143945 in `JSON.parse()`.
 
 ### TypeScript Improvements {#delivered-project-typescript-improvements-✅}
 
