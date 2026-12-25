@@ -11,7 +11,8 @@ on:
       - 'npm-packages/meteor-rspack/**'
       - 'packages/rspack/**'
       - 'packages/tools-core/**'
-      - 'npm-packages/meteor-rspack/**'
+      - 'packages/capacitor/**'
+      - 'npm-packages/meteor-capacitor/**'
       - 'package.json'
       - '.github/workflows/unit-tests.yml'
       - '.github/workflows/cleanup-runners.yml'
@@ -37,3 +38,7 @@ jobs:
         npm run test:self-hosted-runner-cleanup
         npm run install:unit
         npm run test:unit
+        npm ci --prefix npm-packages/meteor-capacitor
+        npm test --prefix npm-packages/meteor-capacitor
+        npm ci --prefix tools/native-tests
+        node --test tools/native-tests/scripts/*.test.js
