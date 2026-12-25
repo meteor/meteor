@@ -117,6 +117,7 @@ function createRstestHostDescriptors({
   appDir,
   localDir,
   files,
+  serverFiles,
   clientFiles = [],
   requestedWorkers,
   generation,
@@ -143,54 +144,48 @@ function createRstestHostDescriptors({
     normalizedCoverageRoot = path.resolve(coverageRoot);
     assertGeneration(path.basename(normalizedCoverageRoot));
   }
-  const normalizedFiles = canonicalRuntimeFiles({ appDir, files });
+  // Partition paths once, then preserve both targets of a shared runtime test.
+  const partitions = partitionRuntimeFiles({ appDir, files, requestedWorkers });
+  const selected = new Set(partitions.flat());
   const normalizedClientFiles = new Set(
-    canonicalRuntimeFiles({
-      appDir,
-      files: clientFiles,
-      allowEmpty: true,
-    }),
+    canonicalRuntimeFiles({ appDir, files: clientFiles, allowEmpty: true }),
   );
-  for (const clientFile of normalizedClientFiles) {
-    if (!normalizedFiles.includes(clientFile)) {
-      throw workerError(
-        "METEOR_RSTEST_WORKER_FILE",
-        "Runtime worker client file is outside the selected runtime files.",
-      );
-    }
+  const normalizedServerFiles = new Set(
+    serverFiles === undefined
+      ? [...selected].filter((file) => !normalizedClientFiles.has(file))
+      : canonicalRuntimeFiles({ appDir, files: serverFiles, allowEmpty: true }),
+  );
+  const assigned = new Set([...normalizedServerFiles, ...normalizedClientFiles]);
+  if (assigned.size !== selected.size || [...assigned].some((file) => !selected.has(file))) {
+    throw workerError(
+      "METEOR_RSTEST_WORKER_FILE",
+      "Runtime worker architecture assignments must match the selected runtime files.",
+    );
   }
-  const partitions = partitionRuntimeFiles({
-    appDir,
-    files: normalizedFiles,
-    requestedWorkers,
-  });
   const workersRoot = path.join(localDir, "rstest", "workers");
   const descriptors = partitions.map((runtimeFiles, index) => {
     const id = `server-${index + 1}`;
     const runtimeManifest = path.join(workersRoot, `${id}-files.json`);
     const resultPath = path.join(workersRoot, `${id}-result.json`);
-    writePrivateJson(runtimeManifest, {
-      schemaVersion: 2,
-      serverFiles: runtimeFiles.filter((file) => !normalizedClientFiles.has(file)),
-      clientFiles: runtimeFiles.filter((file) => normalizedClientFiles.has(file)),
-    });
+    const targets = {
+      serverFiles: Object.freeze(runtimeFiles.filter((file) => normalizedServerFiles.has(file))),
+      clientFiles: Object.freeze(runtimeFiles.filter((file) => normalizedClientFiles.has(file))),
+    };
+    writePrivateJson(runtimeManifest, { schemaVersion: 2, ...targets });
     removeIfPresent(resultPath);
     return Object.freeze({
       id,
       commandOptions: Object.freeze({
         project: Object.freeze([
-          ...(runtimeFiles.some((file) => !normalizedClientFiles.has(file))
-            ? ["meteor-runtime-server"]
-            : []),
-          ...(runtimeFiles.some((file) => normalizedClientFiles.has(file))
-            ? ["meteor-runtime-client"]
-            : []),
+          ...(targets.serverFiles.length ? ["meteor-runtime-server"] : []),
+          ...(targets.clientFiles.length ? ["meteor-runtime-client"] : []),
         ]),
       }),
       payload: Object.freeze({
         schemaVersion: WORKER_PAYLOAD_SCHEMA_VERSION,
         generation,
         runtimeFiles: Object.freeze([...runtimeFiles]),
+        ...targets,
         runtimeManifest,
         runtimeSettingsPath,
         resultPath,
@@ -348,7 +343,17 @@ function validateRstestWorkerPayload({ appDir, worker }) {
       );
     }
     const unique = new Set([...serverFiles, ...clientFiles]);
-    if (unique.size !== serverFiles.length + clientFiles.length) {
+    if (payload.serverFiles !== undefined || payload.clientFiles !== undefined) {
+      if (
+        JSON.stringify(serverFiles) !== JSON.stringify(payload.serverFiles) ||
+        JSON.stringify(clientFiles) !== JSON.stringify(payload.clientFiles)
+      ) {
+        throw workerError(
+          "METEOR_RSTEST_WORKER_MANIFEST",
+          "Runtime worker manifest does not match assigned architectures.",
+        );
+      }
+    } else if (unique.size !== serverFiles.length + clientFiles.length) {
       throw workerError(
         "METEOR_RSTEST_WORKER_MANIFEST",
         "Runtime worker manifest assigns one file to multiple architectures.",

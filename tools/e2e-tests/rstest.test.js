@@ -529,6 +529,13 @@ describe('Meteor + Rstest integration', () => {
   test('meteor coverage merges native, runtime, package, and full-app browser lanes once', async () => {
     const coverageDir = createCoverageDirectory();
     try {
+      fs.mkdirSync(smartFixtureTarget, { recursive: true });
+      for (const file of ['automatic-runtime.test.js', 'runtime-context.js']) {
+        fs.copyFileSync(
+          path.join(smartFixtureSource, file),
+          path.join(smartFixtureTarget, file),
+        );
+      }
       const result = await runMeteorCommand(
         'test',
         [
@@ -546,6 +553,7 @@ describe('Meteor + Rstest integration', () => {
           '--port',
           testPort(3217),
           '--',
+          '--reporters=verbose',
           '--coverage.reporters=text',
           '--coverage.reporters=json',
           `--coverage.reportsDirectory=${coverageDir}`,
@@ -571,6 +579,13 @@ describe('Meteor + Rstest integration', () => {
       expect(output).toContain('✓ tests/rstest/pure/server/math.test.js (5)');
       expect(output).toContain('✓ tests/rstest/runtime/server/mongo.test.js (1)');
       expect(output).toContain('✓ tests/rstest/runtime/client/meteor.test.js (1)');
+      for (const side of ['server', 'client']) {
+        const passed = new RegExp(
+          `✓ colocated transitive meteor import selects real Meteor host: ${side}`,
+          'g',
+        );
+        expect(output.match(passed)).toHaveLength(1);
+      }
       expect(output).toContain('full-app Rstest Playwright drives Meteor-owned app lifecycle');
       expect(output).not.toContain('Coverage upload was rejected');
       expect(output.match(/All files/g)).toHaveLength(1);
@@ -584,6 +599,7 @@ describe('Meteor + Rstest integration', () => {
         '/packages/rstest-e2e-fixture/fixture.js',
       ]);
     } finally {
+      fs.rmSync(smartFixtureTarget, { recursive: true, force: true });
       fs.rmSync(coverageDir, { recursive: true, force: true });
     }
   }, 900_000);

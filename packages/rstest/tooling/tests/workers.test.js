@@ -206,6 +206,48 @@ test("host descriptors write private manifests and stable result paths", (t) => 
   assert.equal("coveragePath" in plan.descriptors[0].payload, false);
 });
 
+test("one worker runs a shared file on both assigned sides and validates each side", (t) => {
+  const appDir = createApp(t);
+  const shared = writeFile(appDir, "imports/shared.test.js");
+  const localDir = path.join(appDir, ".meteor", "local");
+  const options = {
+    appDir,
+    localDir,
+    files: [shared],
+    serverFiles: [shared],
+    clientFiles: [shared],
+    requestedWorkers: 1,
+    generation: "1234567890abcdef1234567890abcdef",
+    runtimeSettingsPath: path.join(localDir, "rstest", "app-runtime-settings.json"),
+  };
+  const [worker] = createRstestHostDescriptors(options).descriptors;
+  assert.deepEqual(worker.commandOptions.project, [
+    "meteor-runtime-server",
+    "meteor-runtime-client",
+  ]);
+  const payload = validateRstestWorkerPayload({ appDir, worker });
+  assert.deepEqual(payload.runtimeFiles, [fs.realpathSync(shared)]);
+  assert.deepEqual(payload.serverFiles, payload.runtimeFiles);
+  assert.deepEqual(payload.clientFiles, payload.runtimeFiles);
+
+  for (const serverFiles of [[], [shared, shared]]) {
+    fs.writeFileSync(
+      payload.runtimeManifest,
+      JSON.stringify({ schemaVersion: 2, serverFiles, clientFiles: [shared] }),
+    );
+    assert.throws(() => validateRstestWorkerPayload({ appDir, worker }), /manifest/);
+  }
+  const other = writeFile(appDir, "imports/other.test.js");
+  assert.throws(
+    () => createRstestHostDescriptors({ ...options, serverFiles: [other] }),
+    /selected/,
+  );
+  assert.throws(
+    () => createRstestHostDescriptors({ ...options, files: [shared, other] }),
+    /selected/,
+  );
+});
+
 test("coverage-enabled host descriptors bind each worker to one artifact", (t) => {
   const appDir = createApp(t);
   const files = [

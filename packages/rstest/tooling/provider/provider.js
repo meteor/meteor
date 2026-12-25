@@ -1326,6 +1326,7 @@ class RstestTestRunnerProvider {
         appDir,
         localDir,
         files: selection.inventory.runtimeFiles,
+        serverFiles: this.classification?.runtimeServerFiles,
         clientFiles: this.classification
           ? this.classification.runtimeClientFiles
           : selection.inventory.runtimeFiles.filter((file) =>
@@ -1382,14 +1383,7 @@ class RstestTestRunnerProvider {
             path: descriptor.payload.coveragePath,
           });
         }
-        if (
-          this.workerHostPlan.descriptors.some((descriptor) => {
-            const manifest = JSON.parse(
-              fs.readFileSync(descriptor.payload.runtimeManifest, "utf8"),
-            );
-            return Array.isArray(manifest.clientFiles) && manifest.clientFiles.length > 0;
-          })
-        ) {
+        if (this.workerHostPlan.descriptors.some(({ payload }) => payload.clientFiles.length > 0)) {
           this.coverageArtifacts.push({
             producer: "client",
             path: path.join(this.coverageRoot, "client.json"),
