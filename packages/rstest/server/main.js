@@ -47,6 +47,7 @@ if (isRstestActive)
   Meteor.methods({
     "rstest/getMetadata"() {
       const metadata = testMetadata();
+      const coverage = metadata.rstestCoverage;
       return {
         protocolVersion: 1,
         appRoot: metadata.rstestAppRoot || "/",
@@ -58,7 +59,13 @@ if (isRstestActive)
         hookTimeout: Number(metadata.rstestHookTimeout || 10000),
         maxConcurrency: Number(metadata.rstestMaxConcurrency || 5),
         runtimeConfig: metadata.rstestRuntimeConfig || {},
-        coverage: metadata.rstestCoverage,
+        // The browser launcher supplies its token separately. Keep the
+        // upload credentials and server artifact locations out of DDP.
+        coverage: coverage && {
+          enabled: coverage.enabled,
+          generation: coverage.generation,
+          endpoint: coverage.endpoint,
+        },
         workerGate: Boolean(metadata.rstestWorkerGate),
       };
     },

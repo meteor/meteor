@@ -56,7 +56,6 @@ test("a passing client waits for coverage acknowledgement before releasing its h
     coverage: {
       enabled: true,
       generation,
-      token,
       endpoint: `${origin}/__meteor__/rstest/coverage`,
     },
     token,
