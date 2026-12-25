@@ -1204,7 +1204,7 @@ describe('Meteor + Rstest integration', () => {
     try {
       await waitForMeteorOutput(
         result.outputLines,
-        initialName,
+        `✓ ${initialName}`,
         { meteorProcess: result.meteorProcess, timeout: 120_000 },
       );
 
@@ -1217,9 +1217,10 @@ describe('Meteor + Rstest integration', () => {
 
       fs.writeFileSync(dependencyFile, originalDependency);
       fs.writeFileSync(nativeFile, recoveryTest);
+      // The failing run can still print a code frame containing the new name.
       await waitForMeteorOutput(
         result.outputLines,
-        recoveryName,
+        `✓ ${recoveryName}`,
         { meteorProcess: result.meteorProcess, timeout: 120_000 },
       );
 
@@ -1295,7 +1296,7 @@ describe('Meteor + Rstest integration', () => {
       fs.writeFileSync(runtimeFile, recoveryTest);
       await waitForMeteorOutput(
         result.outputLines,
-        recoveryName,
+        `✓ ${recoveryName}`,
         { meteorProcess: result.meteorProcess, timeout: 120_000 },
       );
 
