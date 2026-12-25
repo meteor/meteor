@@ -45,6 +45,17 @@ export function ensureCapacitorBuildContextExists() {
     }
   }
 
+  // Older Meteor releases don't have the provider's source exclusions. Keep
+  // these rules with the generated output so switching branches still works.
+  const ignorePath = path.join(buildContextPath, '.meteorignore');
+  const existing = fs.existsSync(ignorePath) ? fs.readFileSync(ignorePath, 'utf8') : '';
+  const rules = existing.split(/\r?\n/);
+  const missing = ['/native-dev/', '/native-prod/'].filter(rule => !rules.includes(rule));
+  if (missing.length) {
+    const separator = existing && !existing.endsWith('\n') ? '\n' : '';
+    fs.appendFileSync(ignorePath, separator + missing.join('\n') + '\n');
+  }
+
   addGitignoreEntries(
     appDir,
     [CAPACITOR_BUILD_CONTEXT],

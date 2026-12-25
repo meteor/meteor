@@ -75,14 +75,18 @@ function parseArgs(argv) {
   return out;
 }
 
-function getHardTimeoutMs(env = process.env) {
+function getHardTimeoutMs(env = process.env, { platform, appName } = {}) {
+  // Cold iOS builds and Capacitor's multi-step checks need the longer budget.
+  const defaultMs = platform === "android" && appName === "smoke"
+    ? 8 * 60_000
+    : DEFAULT_HARD_TIMEOUT_MS;
   const raw = env.METEOR_NATIVE_TEST_TIMEOUT_MS;
-  if (!raw) return DEFAULT_HARD_TIMEOUT_MS;
+  if (!raw) return defaultMs;
 
   const parsed = Number.parseInt(raw, 10);
   return Number.isFinite(parsed) && parsed > 0
     ? parsed
-    : DEFAULT_HARD_TIMEOUT_MS;
+    : defaultMs;
 }
 
 function artifactStem({ platform, appName, mode, blaze }) {
@@ -360,7 +364,7 @@ async function run(argv) {
     }
   };
 
-  const hardTimeoutMs = getHardTimeoutMs();
+  const hardTimeoutMs = getHardTimeoutMs(process.env, args);
   const hardTimeout = setTimeout(() => {
     console.error(`Hard timeout (${hardTimeoutMs}ms) reached. Aborting.`);
     cleanupAll().finally(() => process.exit(EXIT_INFRA));

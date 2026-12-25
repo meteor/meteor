@@ -24,6 +24,8 @@ const {
 } = require('meteor/tools-core/lib/global-state');
 const {
   getMeteorAppDir,
+  isMeteorAppCapacitor,
+  isMeteorAppRun,
 } = require('meteor/tools-core/lib/meteor');
 const {
   checkNpmDependencyExists,
@@ -31,12 +33,14 @@ const {
 } = require('meteor/tools-core/lib/npm');
 const {
   ensurePackageDependencies,
+  findInstalledDependencyRoot,
 } = require('meteor/tools-core/lib/deps');
 
 const {
   DEFAULT_RSPACK_VERSION,
   DEFAULT_RSPACK_DEV_SERVER_VERSION,
   DEFAULT_METEOR_RSPACK_VERSION,
+  NATIVE_METEOR_RSPACK_VERSION,
   DEFAULT_METEOR_RSPACK_REACT_HMR_VERSION,
   GLOBAL_STATE_KEYS,
 } = require('./constants');
@@ -63,11 +67,15 @@ function requiresRspack2NpmPeerMigration() {
  * @returns {Promise<void>}
  */
 export async function ensureRspackInstalled() {
+  const nativeRun = isMeteorAppRun() && isMeteorAppCapacitor();
   const dependencies = [
     { name: '@rspack/cli', version: DEFAULT_RSPACK_VERSION, semverCondition: 'gte', dev: true },
     { name: '@rspack/core', version: DEFAULT_RSPACK_VERSION, semverCondition: 'gte', dev: true },
     { name: '@rspack/dev-server', version: DEFAULT_RSPACK_DEV_SERVER_VERSION, semverCondition: 'gte', dev: true },
-    { name: '@meteorjs/rspack', version: DEFAULT_METEOR_RSPACK_VERSION, semverCondition: 'gte', dev: true },
+    // The native preview is installed from a checkout until it is published.
+    ...(nativeRun ? [] : [
+      { name: '@meteorjs/rspack', version: DEFAULT_METEOR_RSPACK_VERSION, semverCondition: 'gte', dev: true },
+    ]),
     { name: '@swc/core', version: DEFAULT_METEOR_RSPACK_SWC_CORE_VERSION, semverCondition: 'gte', dev: true },
     { name: '@swc/helpers', version: DEFAULT_METEOR_RSPACK_SWC_HELPERS_VERSION, semverCondition: 'gte', dev: false },
     { name: '@rsdoctor/rspack-plugin', version: DEFAULT_RSDOCTOR_RSPACK_PLUGIN_VERSION, semverCondition: 'gte', dev: true },
@@ -83,6 +91,23 @@ export async function ensureRspackInstalled() {
     // already-upgraded apps continue with normal peer validation.
     legacyPeerDeps: requiresRspack2NpmPeerMigration(),
   });
+
+  if (nativeRun) {
+    // Check what Rspack will load after installation. The examples use
+    // --no-save, so the declared range can still point at the stable release.
+    const root = findInstalledDependencyRoot('@meteorjs/rspack', getMeteorAppDir());
+    if (!root || !checkNpmDependencyVersion('@meteorjs/rspack', {
+      cwd: root,
+      versionRequirement: NATIVE_METEOR_RSPACK_VERSION,
+      checkNodeModules: true,
+    })) {
+      throw new Error(
+        `Capacitor development requires @meteorjs/rspack >= ${NATIVE_METEOR_RSPACK_VERSION}. ` +
+        'Pack npm-packages/meteor-rspack from this Meteor checkout with npm pack ' +
+        'and install it in your app with meteor npm install --save-dev <tarball>.'
+      );
+    }
+  }
 }
 
 /**

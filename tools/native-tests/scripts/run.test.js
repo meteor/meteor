@@ -102,6 +102,10 @@ test("throws on invalid app value", () => {
 });
 
 test("native test hard timeout defaults and accepts env override", () => {
+  const smoke = { platform: "android", appName: "smoke" };
+  assert.equal(getHardTimeoutMs({}, smoke), 8 * 60_000);
+  assert.equal(getHardTimeoutMs({}, { ...smoke, platform: "ios" }), 20 * 60_000);
+  assert.equal(getHardTimeoutMs({ METEOR_NATIVE_TEST_TIMEOUT_MS: "12345" }, smoke), 12345);
   assert.equal(getHardTimeoutMs({}), 20 * 60 * 1000);
   assert.equal(getHardTimeoutMs({ METEOR_NATIVE_TEST_TIMEOUT_MS: "12345" }), 12345);
   assert.equal(getHardTimeoutMs({ METEOR_NATIVE_TEST_TIMEOUT_MS: "bad" }), 20 * 60 * 1000);

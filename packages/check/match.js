@@ -129,17 +129,23 @@ export const Match = {
 
   // Runs `f.apply(context, args)`. If check() is not called on every element of
   // `args` (either directly or in the first level of an array), throws an error
-  // (using `description` in the message).
+  // (using `description` in the message). If f returns a promise, the returned
+  // promise rejects with that error instead, once f's promise resolves.
   _failIfArgumentsAreNotAllChecked(f, context, args, description) {
     const argChecker = new ArgumentChecker(args, description);
-    const result = currentArgumentChecker.withValue(
-      argChecker,
-      () => f.apply(context, args)
-    );
+    return currentArgumentChecker.withValue(argChecker, () => {
+      const result = f.apply(context, args);
+      if (result && typeof result.then === 'function') {
+        // A thenable can do its checks when awaited and return nothing from then().
+        return Promise.resolve(result).then(value => {
+          argChecker.throwUnlessAllArgumentsHaveBeenChecked();
+          return value;
+        });
+      }
 
-    // If f didn't itself throw, make sure it checked all of its arguments.
-    argChecker.throwUnlessAllArgumentsHaveBeenChecked();
-    return result;
+      argChecker.throwUnlessAllArgumentsHaveBeenChecked();
+      return result;
+    });
   }
 };
 

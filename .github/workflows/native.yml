@@ -4,21 +4,25 @@ on:
   schedule:
     - cron: "0 6 * * *"
   pull_request:
-    types: [labeled]
+    types: [labeled, synchronize]
 
 concurrency:
-  group: native-${{ github.ref }}
+  group: native-${{ github.ref }}-${{ github.event.label.name }}
   cancel-in-progress: true
 
 jobs:
   android:
-    name: ${{ matrix.scenario == 'run' && 'android' || 'android (blaze livereload)' }}
-    if: github.event_name == 'schedule' || github.event.label.name == 'mobile'
+    name: android (${{ matrix.scenario }})
+    if: >-
+      github.event_name == 'schedule' || github.event.label.name == 'area: mobile'
+      || (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'area: mobile'))
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         include:
+          - scenario: cordova
+            command: npm run test:native -- --platform=android --app=smoke
           - scenario: run
             command: npm run test:native -- --platform=android
           - scenario: livereload-blaze
@@ -65,28 +69,36 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.scenario == 'run' && 'native-android' || 'native-android-blaze-livereload' }}-${{ github.run_id }}
+          name: native-android-${{ matrix.scenario }}-${{ github.run_id }}
           path: tools/native-tests/junit/
 
   ios:
-    name: ${{ matrix.scenario == 'run' && 'ios' || 'ios (blaze livereload)' }}
-    if: github.event_name == 'schedule' || github.event.label.name == 'mobile'
-    runs-on: xcode-27
+    name: ios (${{ matrix.scenario }})
+    if: >-
+      github.event_name == 'schedule' || github.event.label.name == 'area: mobile'
+      || (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'area: mobile'))
+    runs-on: ${{ matrix.scenario == 'cordova' && 'macos-26' || 'xcode-27' }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - scenario: run
-            command: npm run test:native -- --platform=ios
-          - scenario: livereload-blaze
-            command: npm run test:native:capacitor:ios:livereload:blaze
+        # Keep fork code on GitHub-hosted runners. Capacitor 9 requires Xcode 27.
+        scenario: >-
+          ${{ fromJSON((github.event_name == 'schedule' || github.event.pull_request.head.repo.full_name == github.repository)
+            && '["cordova","run","livereload-blaze"]' || '["cordova"]') }}
     timeout-minutes: 30
     env:
       MAESTRO_IOS_DEVICE: iPhone 17
     steps:
       - uses: actions/checkout@v4
         with:
+          # The local Cordova plugin builds its iOS HTTP server from a submodule.
           submodules: true
+          persist-credentials: false
+      - name: Match the Cordova simulator to Maestro's XCTest driver
+        if: matrix.scenario == 'cordova'
+        run: |
+          echo "DEVELOPER_DIR=/Applications/Xcode_26.2.app/Contents/Developer" >> "$GITHUB_ENV"
+          echo "MAESTRO_VERSION=2.12.1" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -101,13 +113,20 @@ jobs:
         run: npm run install:native
       - name: Pre-boot iOS Simulator
         run: |
-          xcrun simctl boot "iPhone 17" || true
-          xcrun simctl bootstatus "iPhone 17" -b
-      - name: Run native tests on iOS Simulator
-        run: ${{ matrix.command }}
+          xcrun simctl boot "$MAESTRO_IOS_DEVICE" || true
+          xcrun simctl bootstatus "$MAESTRO_IOS_DEVICE" -b
+      - name: Run Cordova smoke and update
+        if: matrix.scenario == 'cordova'
+        run: npm run test:native -- --platform=ios --app=smoke
+      - name: Run bundled Capacitor
+        if: matrix.scenario == 'run'
+        run: npm run test:native:capacitor:ios:run
+      - name: Run Capacitor Blaze livereload
+        if: matrix.scenario == 'livereload-blaze'
+        run: npm run test:native:capacitor:ios:livereload:blaze
       - name: Upload JUnit and device logs
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.scenario == 'run' && 'native-ios' || 'native-ios-blaze-livereload' }}-${{ github.run_id }}
+          name: native-ios-${{ matrix.scenario }}-${{ github.run_id }}
           path: tools/native-tests/junit/

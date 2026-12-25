@@ -141,6 +141,17 @@ Use `"$METEOR_BIN"` for the native commands below. Repeat the pack and install
 commands after changing either npm package. These are local snapshots; remove
 the machine-specific `file:` dependencies before committing a portable app.
 
+For Capacitor development with Rspack, use `@meteorjs/rspack` **3.1.0-beta.0**
+or newer. The published 3.0.0 can render Blaze templates in bundled mode without
+running `client/main.js`, leaving helpers and click handlers inactive. If Meteor
+reports an incompatible version, repeat the steps above and check the installed
+version with `meteor npm ls @meteorjs/rspack`.
+
+If you switch back to an older Meteor release, keep `_build/.meteorignore` with
+the generated files. It excludes `native-dev/` and `native-prod/` without hiding
+Rspack's entry points. For builds made before this file was generated, move those
+two directories out of the app if Blaze reports `Can't set DOCTYPE here`.
+
 ### TypeScript applications
 
 Capacitor participates in Meteor's opt-in package type generation. In an app with
@@ -623,6 +634,39 @@ METEOR_CAPACITOR_SKIP_NATIVE_RUN=1 meteor run android
 
 You can pass other Capacitor run options with `METEOR_CAPACITOR_*` environment
 variables, such as `METEOR_CAPACITOR_FLAVOR` or `METEOR_CAPACITOR_TARGET_NAME`.
+
+### Test a debug APK over USB
+
+Enable USB debugging, connect one Android device and authorize it in `adb devices`.
+With the Meteor server listening on your computer's port 3168, forward the
+device's loopback port to it. `--debug` selects a debug build; `--packageType=apk`
+selects an installable APK instead of the default Android App Bundle.
+
+``` bash
+adb reverse tcp:3168 tcp:3168
+meteor build ../usb-build --platforms=android --debug --packageType=apk \
+  --server=http://127.0.0.1:3168
+adb install -r ../usb-build/android/app-debug.apk
+```
+
+For a custom flavor, use the APK path Meteor prints. To test a compatible
+Hot Code Push update, build just the server and its native web program, then
+run the updated server on the same port. The installed APK stays on the device.
+
+``` bash
+meteor build ../hcp-build --directory --server-only --platforms=web.cordova
+```
+
+**Check the Android project after HTTP testing.** With the default configuration,
+Capacitor can add `android:networkSecurityConfig` to
+`android/app/src/main/AndroidManifest.xml` and create or update
+`android/app/src/main/res/xml/network_security_config.xml`. The generated
+`cleartextTrafficPermitted="true"` applies app-wide, not just to the USB port.
+
+When finished, run `adb reverse --remove tcp:3168`. Repeat the Android build
+with your HTTPS server URL and no `server.cleartext: true` override so Capacitor
+can revert its marked changes. Check `git status --short android/` and
+`git diff -- android/` before committing. Keep any network policy your app owns.
 
 ### Debug the WebView
 

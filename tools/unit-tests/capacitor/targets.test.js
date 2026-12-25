@@ -31,7 +31,7 @@ jest.mock('meteor/tools-core/lib/meteor', () => ({
   getNativeCommandEnv: () => ({ NODE_ENV: 'development' }),
   isMeteorAppNativeAndroid: () => false, isMeteorAppNativeIos: () => false,
 }), { virtual: true });
-const { resolveCapTarget, listCapTargets } = require('../../../packages/capacitor/lib/processes');
+const { resolveCapTarget, listCapTargets, _getCapRunArgsFromEnv } = require('../../../packages/capacitor/lib/processes');
 let appDir;
 let originalEnv;
 let ttyDescriptors;
@@ -69,8 +69,10 @@ afterEach(() => {
 
 test('an explicit target bypasses discovery even when the target is not online', async () => {
   process.env.METEOR_CAPACITOR_TARGET = 'chosen-simulator';
+  process.env.METEOR_CAPACITOR_READY_URL = 'http://127.0.0.1:3168/';
   process.env.TEST_TARGETS = 'invalid JSON';
   expect(await resolveCapTarget({ appDir, platform: 'ios' })).toBe('chosen-simulator');
+  expect(_getCapRunArgsFromEnv()).toEqual(['--target=chosen-simulator']);
 });
 
 test('existing named targets and list requests bypass automatic selection', async () => {

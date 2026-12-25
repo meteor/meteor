@@ -206,6 +206,12 @@ package uses this constant to auto-install `@meteorjs/rspack` in applications,
 so leaving it behind would make applications install the older release. Use a
 beta version in the constant only after that beta is available from npm.
 
+For the Capacitor preview, `NATIVE_METEOR_RSPACK_VERSION` is the minimum for
+native runs. Once the published default reaches that version, include
+`@meteorjs/rspack` in the normal auto-install list for native runs again and
+replace the checkout instructions in the version error with the published
+install command. Keep checking the installed version for manual installs.
+
 Use the `sync-modern-tool-versions` skill to discover and verify the matching
 lockfile, skeleton, E2E fixture, constant, and active documentation references.
 If `version-bump` already set the approved NPM package version, skip

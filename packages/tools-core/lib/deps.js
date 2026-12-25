@@ -124,7 +124,7 @@ function readDeclaredVersion(name, cwd) {
   return null;
 }
 
-function findInstalledDependencyRoot(name, cwd) {
+export function findInstalledDependencyRoot(name, cwd) {
   let directory = path.resolve(cwd);
   while (true) {
     if (fs.existsSync(path.join(directory, 'node_modules', name, 'package.json'))) {
