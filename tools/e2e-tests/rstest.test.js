@@ -929,6 +929,10 @@ describe('Meteor + Rstest integration', () => {
       );
       expect(passed.output).toContain('[Meteor Rstest fixture] worker=server-1');
       expect(passed.output).toContain('[Meteor Rstest fixture] worker=server-2');
+      const ignoreFile = path.join(appDir, '.gitignore');
+      const ignoreEntries = fs.readFileSync(ignoreFile, 'utf8');
+      expect(ignoreEntries).toContain('_build-local-*/');
+      expect(ignoreEntries).not.toMatch(/[/\\]workers[/\\]server-[12][/\\]/);
       expect(passed.output).toContain(
         '✓ tests/rstest/runtime/server/mongo.test.js (1)'
       );
@@ -948,6 +952,7 @@ describe('Meteor + Rstest integration', () => {
       fs.writeFileSync(peerFile, failingPeer);
       const failed = await runPool(['--', '--reporters=verbose']);
       expect(failed.completed.exitCode).toBe(1);
+      expect(fs.readFileSync(ignoreFile, 'utf8')).toBe(ignoreEntries);
       expect(failed.output).toContain(
         'Meteor runtime worker peer owns an isolated Mongo database'
       );

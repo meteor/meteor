@@ -101,16 +101,26 @@ export function ensureRspackBuildContextExists() {
     }
   }
 
+  // Test workers use a different temporary METEOR_LOCAL_DIR on every run.
+  // Only ignore their stable in-app output patterns. Keep custom names intact.
+  const workerId = process.env.METEOR_TEST_WORKER_ID;
+  const workerSuffix = `-local-${workerId}`;
   const commonBuildEntries = [
-    RSPACK_BUILD_CONTEXT,
+    workerId && RSPACK_BUILD_CONTEXT === `_build${workerSuffix}`
+      ? '_build-local-*/'
+      : RSPACK_BUILD_CONTEXT,
     // Trailing glob so the mode-suffixed variants (e.g. build-assets-test,
     // build-chunks-app-test) are ignored alongside the base directories.
-    `*/${RSPACK_ASSETS_CONTEXT}*`,
-    `*/${RSPACK_CHUNKS_CONTEXT}*`,
+    workerId && RSPACK_ASSETS_CONTEXT === `build-assets${workerSuffix}`
+      ? '*/build-assets*'
+      : `*/${RSPACK_ASSETS_CONTEXT}*`,
+    workerId && RSPACK_CHUNKS_CONTEXT === `build-chunks${workerSuffix}`
+      ? '*/build-chunks*'
+      : `*/${RSPACK_CHUNKS_CONTEXT}*`,
     RSPACK_DOCTOR_CONTEXT,
   ];
 
-  if (process.env.METEOR_LOCAL_DIR) {
+  if (process.env.METEOR_LOCAL_DIR && !workerId) {
     addGitignoreEntries(
       appDir,
       [process.env.METEOR_LOCAL_DIR, ...commonBuildEntries],
