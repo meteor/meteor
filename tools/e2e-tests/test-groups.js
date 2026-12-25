@@ -1,4 +1,9 @@
 const EXPLICIT_TEST_GROUPS = Object.freeze({
+  // The CI matrix follows this order. Put the longest group in the first batch.
+  regressions: {
+    label: 'Regressions',
+    pattern: '^(?:Regressions / (?!Server Runtime)|Regression /|Rspack bundle probe)',
+  },
   cli: {
     label: 'CLI',
     pattern: '^CLI /',
@@ -62,10 +67,6 @@ const EXPLICIT_TEST_GROUPS = Object.freeze({
   rstest_packages: {
     label: 'Rstest Packages',
     pattern: '^Meteor \\+ Rstest integration (?!.*coverage).*test-packages',
-  },
-  regressions: {
-    label: 'Regressions',
-    pattern: '^(?:Regressions / (?!Server Runtime)|Regression /|Rspack bundle probe)',
   },
   solid_svelte: {
     label: 'Solid & Svelte',

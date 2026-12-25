@@ -210,6 +210,44 @@ Tinytest.addAsync('livedata server - async publish test error thrown', function(
   });
 });
 
+Tinytest.addAsync('livedata server - async publish result after stop', async function (test) {
+  const { conn, messages, cleanup } = await captureConnectionMessages(test);
+  const session = Meteor.server.sessions.get(conn._lastSessionId);
+  try {
+    for (const outcome of ['resolve', 'reject']) {
+      const id = Random.id();
+      let settle;
+      let finished = false;
+      let published = false;
+      const run = session._startSubscription(function () {
+        this.stop();
+        return {
+          then(resolve, reject) {
+            settle = outcome === 'reject'
+              ? () => reject(new Error('publication already stopped'))
+              : () => resolve({ _publishCursor() { published = true; } });
+          },
+        };
+      }, id).then(() => { finished = true; });
+
+      // Let the handler return while its result is still pending.
+      await new Promise(resolve => setImmediate(resolve));
+      test.isTrue(finished, 'stopping releases the handler before its result settles');
+      test.equal(typeof settle, 'function', 'DDP observes the stopped handler result');
+      settle?.();
+      await run;
+
+      // The method reply arrives after any subscription messages on this connection.
+      await conn.callAsync('livedata_server_test_invocation_name');
+      test.equal(messages.filter(message => message.id === id), [{ msg: 'nosub', id }]);
+      test.isFalse(published);
+    }
+  } finally {
+    cleanup();
+    conn.close();
+  }
+});
+
 // A server-side Meteor.callAsync runs through Server.applyAsync, which must expose
 // the method name on the current invocation, the same way the DDP method path does.
 Meteor.methods({
