@@ -82,6 +82,8 @@ export function redirectWebsocketEndpoint(httpServer, pathPrefix, sockjsPrefix) 
   // (meaning prior to any connect middlewares) so we need to take
   // an approach similar to overshadowListeners in
   // https://github.com/sockjs/sockjs-node/blob/cf820c55af6a9953e16558555a31decea554f70e/src/utils.coffee
+  var isSockjsHttpRoute = sockjsHttpRouteMatcher(sockjsPrefix);
+
   ['request', 'upgrade'].forEach((event) => {
     var oldHttpServerListeners = httpServer.listeners(event).slice(0);
     httpServer.removeAllListeners(event);
@@ -107,10 +109,51 @@ export function redirectWebsocketEndpoint(httpServer, pathPrefix, sockjsPrefix) 
         // Malformed request URL — leave request.url untouched.
         Meteor._debug('sockjs: could not parse request URL, skipping websocket rewrite', request.url, err);
       }
+
+      if (event === 'upgrade') {
+        var socket = args[1];
+        // Node removes the socket's error handler before it emits `upgrade`,
+        // so without one a client reset ends the process.
+        socket.on('error', () => socket.destroy());
+        if (isSockjsHttpRoute(request.url)) {
+          socket.end(
+            'HTTP/1.1 400 Bad Request\r\n' +
+            'Connection: close\r\n' +
+            '\r\n',
+            () => socket.destroy()
+          );
+          return;
+        }
+      }
+
       oldHttpServerListeners.forEach(function(oldListener) {
         oldListener.apply(httpServer, args);
       });
     };
     httpServer.addListener(event, newListener);
   });
+}
+
+/**
+ * Build a test for request URLs that sockjs sends to one of its HTTP routes
+ * (info, eventsource, xhr, ...) rather than to a WebSocket route.
+ *
+ * sockjs claims every upgrade request under its prefix and answers it on the
+ * raw socket, but only its WebSocket routes are written for a raw socket. On
+ * `/info` it throws `res.getHeader is not a function` and then writes after
+ * the end. On the streaming routes it holds the socket open with no error
+ * handler. Either way an unhandled socket error ends the process.
+ *
+ * The patterns are built the way sockjs builds its own, from the unescaped
+ * prefix, so they match the URLs that sockjs matches. sockjs picks a route
+ * from the path, which ends at the first `?` or `#`.
+ */
+function sockjsHttpRouteMatcher(sockjsPrefix) {
+  var claimedUrl = new RegExp('^' + sockjsPrefix + '([/].+|[/]?)$');
+  var websocketPath = new RegExp(
+    '^' + sockjsPrefix + '(/[^/.]+/[^/.]+)?/websocket[/]?$'
+  );
+  return function (url) {
+    return claimedUrl.test(url) && !websocketPath.test(url.split(/[?#]/, 1)[0]);
+  };
 }
