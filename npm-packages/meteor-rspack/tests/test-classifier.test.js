@@ -41,12 +41,19 @@ test('Rspack classifies direct and transitive test dependencies per entry', asyn
     'legacy.test.js',
     "import 'missing-legacy-test-helper'; describe('legacy', () => {});",
   );
+  write(root, 'domain/card.less', '@color: blue; .card { color: @color; }');
+  write(root, 'domain/grid.scss', '$gap: 1rem; .grid { gap: $gap; }');
+  const styledLegacy = write(
+    root,
+    'styled.test.js',
+    "import './domain/card.less'; import './domain/grid.scss'; describe('legacy', () => {});",
+  );
 
   const result = await analyzeTestEntries({
     root,
     externalRequests: ['@test-engine/api'],
     entries: [
-      native, wrapped, runtime, dynamic, commonjs, typeOnly, unresolvedLegacy,
+      native, wrapped, runtime, dynamic, commonjs, typeOnly, unresolvedLegacy, styledLegacy,
     ],
   });
   const byFile = new Map(result.map(item => [item.file, item.requests]));
@@ -61,6 +68,8 @@ test('Rspack classifies direct and transitive test dependencies per entry', asyn
   assert.ok(requests(commonjs).includes('meteor/random'));
   assert.equal(requests(typeOnly).includes('meteor/mongo'), false);
   assert.ok(requests(unresolvedLegacy).includes('missing-legacy-test-helper'));
+  assert.ok(requests(styledLegacy).includes('./domain/card.less'));
+  assert.ok(requests(styledLegacy).includes('./domain/grid.scss'));
   assert.ok(
     byFile.get(runtime).find(item => item.request === 'meteor/mongo').issuer.endsWith('domain/items.js'),
   );

@@ -89,8 +89,9 @@ async function analyzeTestEntries({
     typescript: true,
     jsx: true,
   });
-  // Meteor compiles Blaze templates. Follow the import without parsing HTML as JS.
-  config.module.rules.push({ test: /\.html$/i, type: 'asset/source' });
+  // Follow template and stylesheet imports without running the app's compilers
+  // or parsing their contents as JavaScript during dependency classification.
+  config.module.rules.push({ test: /\.(?:html|less|s[ac]ss)$/i, type: 'asset/source' });
   config.entry = Object.fromEntries(
     [...entryFiles].map(([name, file]) => [name, file]),
   );
