@@ -39,6 +39,26 @@ test("Meteor Rstest CLI returns zero after native Rstest run", (t) => {
   assert.equal(JSON.parse(fs.readFileSync(resultPath, "utf8")).summary.passedTests, 1);
 });
 
+test("CLI reporters keep the structured result required by the Meteor host", (t) => {
+  const appRoot = createApp({
+    source: "test('reported case', () => expect(123).toBe(123));",
+    configSource: "module.exports = { globals: true, reporters: 'dot' };",
+  });
+  t.after(() => fs.rmSync(appRoot, { recursive: true, force: true }));
+  const resultPath = path.join(appRoot, "result.json");
+  const result = run(appRoot, [
+    "--result-output",
+    resultPath,
+    "--",
+    "--reporter",
+    "verbose",
+    "--reporters=dot",
+  ]);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.match(result.stdout, /reported case/);
+  assert.equal(JSON.parse(fs.readFileSync(resultPath, "utf8")).summary.passedTests, 1);
+});
+
 test("Meteor Rstest CLI preserves failing exit status and name filter", (t) => {
   const appRoot = createApp({
     source: `
@@ -389,6 +409,8 @@ test("mixed native run persists imported source coverage before Meteor host star
     "generation-native-capture",
     "--coverage-artifact",
     artifact,
+    "--",
+    "--reporters=verbose",
   ]);
 
   assert.equal(result.status, 0, result.stderr || result.stdout);

@@ -157,9 +157,33 @@ function discoverConfig(cwd) {
   return null;
 }
 
+// Rstest CLI flags replace the config's entire reporter list. Apply the user's
+// override before adding the reporters that send results back to Meteor.
+function extractReporters(args) {
+  const reporters = [];
+  const forwarded = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === "--") {
+      forwarded.push(...args.slice(index));
+      break;
+    }
+    if (arg === "--reporter" || arg === "--reporters") {
+      reporters.push(takeValue(args, index, arg));
+      index += 1;
+    } else if (/^--reporters?=/.test(arg)) {
+      reporters.push(arg.slice(arg.indexOf("=") + 1));
+    } else {
+      forwarded.push(arg);
+    }
+  }
+  return { reporters, forwarded };
+}
+
 function writeGeneratedConfig({
   context,
   configPath,
+  cliReporters,
   runtimeSettingsOutput,
   runtimeSettingsGeneration,
   resultOutput,
@@ -182,6 +206,7 @@ function writeGeneratedConfig({
       {
         context,
         configPath,
+        cliReporters,
         runtimeSettingsOutput,
         runtimeSettingsGeneration,
         resultOutput,
@@ -356,9 +381,12 @@ async function main() {
     fs.renameSync(temporaryPath, outputPath);
     return;
   }
+  const { reporters, forwarded } =
+    parsed.resultOutput || parsed.coverageArtifact ? extractReporters(parsed.forwarded) : parsed;
   const generatedConfig = writeGeneratedConfig({
     context,
     configPath,
+    cliReporters: reporters,
     runtimeSettingsOutput: parsed.runtimeSettingsOutput
       ? path.resolve(parsed.runtimeSettingsOutput)
       : null,
@@ -368,7 +396,7 @@ async function main() {
     coverageGeneration: parsed.coverageGeneration,
     coverageArtifact: parsed.coverageArtifact ? path.resolve(parsed.coverageArtifact) : null,
     cliCoverageEnabled: parsed.coverageEnabled,
-    coverageCliArgs: parsed.forwarded,
+    coverageCliArgs: forwarded,
     coveragePolicy,
     deferNativeReport: Boolean(parsed.coverageArtifact),
     hasMeteorRuntime: parsed.phase === "external" || Boolean(parsed.coverageArtifact),
@@ -377,9 +405,9 @@ async function main() {
   process.chdir(cwd);
   const { runCLI } = await import("@rstest/core/api");
   const suppressPartialCoverage = Boolean(parsed.coverageArtifact) || parsed.phase === "external";
-  const forwarded = suppressPartialCoverage
-    ? require("../src/coverage/plan.js").stripCoverageCliArgs(parsed.forwarded)
-    : parsed.forwarded;
+  const cliArgs = suppressPartialCoverage
+    ? require("../src/coverage/plan.js").stripCoverageCliArgs(forwarded)
+    : forwarded;
   runCLI({
     argv: [
       process.execPath,
@@ -387,7 +415,7 @@ async function main() {
       parsed.once ? "run" : "watch",
       "--config",
       generatedConfig,
-      ...forwarded,
+      ...cliArgs,
     ],
   });
 }

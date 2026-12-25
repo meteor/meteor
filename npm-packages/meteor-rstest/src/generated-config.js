@@ -12,6 +12,7 @@ const path = require("node:path");
 function createGeneratedConfig({
   context: contextInput,
   configPath,
+  cliReporters,
   runtimeSettingsOutput,
   runtimeSettingsGeneration,
   resultOutput,
@@ -28,6 +29,7 @@ function createGeneratedConfig({
     const context = createMeteorRstestContext(contextInput);
     const userConfig = await loadUserConfig({ context, configPath });
     const config = await finalizeRstestConfig({ context, userConfig });
+    if (cliReporters?.length) config.reporters = cliReporters;
     const coveragePolicy =
       coveragePolicyInput ||
       coveragePolicyFromConfig(config, {
