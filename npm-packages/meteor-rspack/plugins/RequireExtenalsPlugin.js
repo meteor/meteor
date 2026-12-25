@@ -368,25 +368,10 @@ class RequireExternalsPlugin {
         const lastImportsRe = /\/\/\s*\(function\s+lastImports(?:\d+)?\s*\(\)\s*{\s*\n[\s\S]*?\/\/\s*\}\)\s*(\r?\n)?/g;
         content = content.replace(lastImportsRe, '');
 
-        // Extract the imports from the existing lastImports
-        const importRe = /import\s+'([^']+)'/g;
-        const existingLastImports = [];
-        let match;
-
-        while ((match = importRe.exec(content)) !== null) {
-          if (this._lastImports && Array.isArray(this._lastImports) && this._lastImports.includes(match[1])) {
-            existingLastImports.push(`import '${match[1]}';`);
-          }
-        }
-
-        // Add any new lastImports
-        if (this._lastImports && Array.isArray(this._lastImports)) {
-          for (const pkg of this._lastImports) {
-            if (!existingLastImports.some(imp => imp === `import '${pkg}';`) && existing.has(pkg)) {
-              existingLastImports.push(`import '${pkg}';`);
-            }
-          }
-        }
+        // The bridge is deliberately excluded from _readExistingRequires().
+        // Recreate the final block from its configured imports when moving it.
+        const existingLastImports = [...new Set(this._lastImports || [])]
+          .map(pkg => `import '${pkg}';`);
 
         // Add the lastImports to the end of the file
         if (existingLastImports.length > 0) {
