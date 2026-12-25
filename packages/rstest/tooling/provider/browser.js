@@ -67,7 +67,9 @@ class RstestBrowser {
     // DOMContentLoaded alone can succeed after a fatal client import error.
     // Wait for the Meteor runtime, without timing the tests themselves.
     let finishStartup;
-    const startup = new Promise((resolve) => { finishStartup = resolve; });
+    const startup = new Promise((resolve) => {
+      finishStartup = resolve;
+    });
     await page.exposeFunction("__METEOR_RSTEST_READY__", () => finishStartup());
     page.on("console", (message) => {
       this.log(`[Meteor Rstest client] ${message.text()}`);
@@ -77,10 +79,16 @@ class RstestBrowser {
       finishStartup(error);
     });
     await page.goto(this.url, { waitUntil: "domcontentloaded" });
-    const timeout = setTimeout(() => finishStartup(new Error(
-      `[Meteor Rstest] Client runtime did not start within ${this.startupTimeoutMs}ms. ` +
-      "Check the browser console and the Rspack client entry.",
-    )), this.startupTimeoutMs);
+    const timeout = setTimeout(
+      () =>
+        finishStartup(
+          new Error(
+            `[Meteor Rstest] Client runtime did not start within ${this.startupTimeoutMs}ms. ` +
+              "Check the browser console and the Rspack client entry.",
+          ),
+        ),
+      this.startupTimeoutMs,
+    );
     const error = await startup;
     clearTimeout(timeout);
     if (error) throw error;

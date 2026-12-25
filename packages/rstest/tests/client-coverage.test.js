@@ -84,13 +84,16 @@ test("a passing client waits for coverage acknowledgement before releasing its h
 test("a rejected upload still delivers the client result", async () => {
   const result = { ok: true };
   const submitted = [];
-  await assert.rejects(completeClientRun({
-    coverage: { enabled: true, generation, token, endpoint: "/coverage" },
-    globalObject: { __coverage__: coverageMap() },
-    fetchImpl: async () => ({ ok: false, status: 503 }),
-    result,
-    submitResult: async (value) => submitted.push(value),
-  }), /503/);
+  await assert.rejects(
+    completeClientRun({
+      coverage: { enabled: true, generation, token, endpoint: "/coverage" },
+      globalObject: { __coverage__: coverageMap() },
+      fetchImpl: async () => ({ ok: false, status: 503 }),
+      result,
+      submitResult: async (value) => submitted.push(value),
+    }),
+    /503/,
+  );
   assert.deepEqual(submitted, [result]);
 });
 
