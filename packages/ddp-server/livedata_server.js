@@ -835,7 +835,9 @@ Object.assign(Session.prototype, {
     var sub = new Subscription(
       self, handler, subId, params, name);
 
-    const pendingUnblock = subId && self._pendingSubUnblocks.get(subId);
+    // Universal subscriptions pass no subId and have no entry. An empty
+    // string is a valid subscription id and must still find its entry.
+    const pendingUnblock = self._pendingSubUnblocks.get(subId);
     if (pendingUnblock) {
       self._pendingSubUnblocks.delete(subId);
     }
