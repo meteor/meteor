@@ -81,7 +81,8 @@ describe('Meteor + Rstest integration', () => {
   const testPort = oldPort => String(portBase + (Number(oldPort) - 3195) * 2);
 
   beforeAll(async () => {
-    portBase = await reservePortBlock(38);
+    // The highest test port (3217) maps to offset 44. Two workers need two pairs.
+    portBase = await reservePortBlock(48);
     appDir = (await setupMeteorApp('rspack-rstest')).tempDir;
     await linkLocalModernTools(appDir);
     smartFixtureTarget = path.join(appDir, 'imports', 'rstest');
