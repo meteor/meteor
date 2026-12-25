@@ -89,6 +89,10 @@ function createTestRspackConfig({
     isClient: target !== 'node',
     isAngularEnabled: decorators,
   });
+  // Test projects have no React Refresh plugin to register components.
+  if (isJsx && target !== 'node') {
+    swcRule.options.jsc.transform.react.refresh = false;
+  }
   swcRule.options = mergeSplitOverlap(swcRule.options, swc, { sourceMaps: true });
   const allowedMeteor = new Set(allowedMeteorRequests);
   const rejectMeteorRuntime = ({ request, contextInfo }, callback) => {

@@ -78,12 +78,14 @@ test('server test projection uses same Rspack SWC and resolver language', () => 
   assert.deepEqual(config.externalsPresets, { node: true });
 });
 
-test('browser test projection does not externalize Meteor packages', () => {
-  const config = createTestRspackConfig({ root: '/tmp/app', target: 'web' });
+test('browser test projection keeps the client target without a refresh runtime', () => {
+  const config = createTestRspackConfig({ root: '/tmp/app', target: 'web', jsx: true });
 
   assert.equal(config.externals.length, 1);
   assert.equal(config.externalsPresets, undefined);
   assert.equal(config.module.rules[0].options.jsc.parser.syntax, 'ecmascript');
+  assert.equal(config.module.rules[0].options.jsc.target, 'es2015');
+  assert.equal(config.module.rules[0].options.jsc.transform.react.refresh, false);
   assert.equal(config.resolve.fallback.fs, false);
 });
 

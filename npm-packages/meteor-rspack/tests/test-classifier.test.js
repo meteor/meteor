@@ -28,7 +28,8 @@ test('Rspack classifies direct and transitive test dependencies per entry', asyn
     export const optional = () => import('missing-optional-tooling');
   `);
   write(root, 'support/test-api.js', "export { test } from '@test-engine/api';");
-  write(root, 'domain/items.js', "import 'meteor/mongo'; export const value = 42;");
+  write(root, 'domain/card.html', '<template name="card">{{value}}</template>');
+  write(root, 'domain/items.js', "import './card.html'; import 'meteor/mongo'; export const value = 42;");
   const native = write(root, 'native.test.js', "import { test } from '@test-engine/api'; test('native', () => {});");
   const wrapped = write(root, 'wrapped.test.js', "import { test } from './support/test-api.js'; test('wrapped', () => {});");
   const runtime = write(root, 'runtime.test.js', "import { value } from './domain/items.js'; export { value };");
@@ -55,6 +56,7 @@ test('Rspack classifies direct and transitive test dependencies per entry', asyn
   assert.equal(requests(native).includes('missing-optional-tooling'), false);
   assert.ok(requests(wrapped).includes('@test-engine/api'));
   assert.ok(requests(runtime).includes('meteor/mongo'));
+  assert.ok(requests(runtime).includes('./card.html'));
   assert.ok(requests(dynamic).includes('meteor/tracker'));
   assert.ok(requests(commonjs).includes('meteor/random'));
   assert.equal(requests(typeOnly).includes('meteor/mongo'), false);
