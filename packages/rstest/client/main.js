@@ -22,6 +22,7 @@ async function executeTests() {
     throw new Error("[Meteor Rstest] Invalid runtime metadata protocol payload.");
   }
   await api.waitUntilRstestRuntimeReady();
+  await globalThis.__METEOR_RSTEST_READY__?.();
   const runtimeOptions = {
     ...metadata.runtimeConfig,
     testNamePattern: metadata.testNamePattern,

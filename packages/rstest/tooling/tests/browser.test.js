@@ -38,14 +38,21 @@ test("missing project Playwright reports opt-in install guidance", (t) => {
   );
 });
 
-test("Meteor Rstest browser opens app with app-local Playwright and closes once", async () => {
+function browserFixture({ navigate, startupTimeoutMs } = {}) {
   const calls = [];
+  const listeners = {};
   const page = {
-    on(event) {
+    on(event, handler) {
+      listeners[event] = handler;
       calls.push(["on", event]);
+    },
+    async exposeFunction(name, handler) {
+      listeners[name] = handler;
     },
     async goto(url, options) {
       calls.push(["goto", url, options]);
+      if (navigate) navigate(listeners);
+      else listeners.__METEOR_RSTEST_READY__();
     },
   };
   const context = {
@@ -74,6 +81,8 @@ test("Meteor Rstest browser opens app with app-local Playwright and closes once"
     url: "http://localhost:3100",
     browser: "chromium",
     token: "browser-token",
+    startupTimeoutMs,
+    log() {},
     loadPlaywright: () => ({
       chromium: {
         async launch(options) {
@@ -84,6 +93,28 @@ test("Meteor Rstest browser opens app with app-local Playwright and closes once"
     }),
   });
 
+  return { calls, integration };
+}
+
+test("the browser reports the first startup exception before the host result deadline", async () => {
+  const { integration } = browserFixture({
+    navigate({ pageerror }) {
+      pageerror(new Error("broken client entry"));
+      pageerror(new Error("missing imports"));
+    },
+  });
+  await assert.rejects(integration.start(), /broken client entry/);
+  await integration.stop();
+});
+
+test("a silent browser fails if the client bundle never registers", async () => {
+  const { integration } = browserFixture({ navigate() {}, startupTimeoutMs: 10 });
+  await assert.rejects(integration.start(), /runtime did not start/);
+  await integration.stop();
+});
+
+test("Meteor Rstest browser opens app with app-local Playwright and closes once", async () => {
+  const { calls, integration } = browserFixture();
   await integration.start();
   await integration.stop();
   await integration.stop();
