@@ -1,0 +1,6 @@
+{
+  "name": "cordova-plugin-googleplus",
+  "version": "8.4.0",
+  "private": true,
+  "cordova": { "id": "cordova-plugin-googleplus", "platforms": ["android", "ios"] }
+}

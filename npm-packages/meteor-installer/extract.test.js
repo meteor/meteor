@@ -66,3 +66,17 @@ test("rejects symlink targets that escape through an existing directory link", a
   await assert.rejects(extractWithTar(f.archive, f.destination, () => {}));
   assert.equal(fs.existsSync(path.join(f.destination, "copy")), false);
 });
+
+test('installs an archived file and its in-tree link', async t => {
+  const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'meteor-installer-'));
+  t.after(() => fs.promises.rm(root, { recursive: true, force: true }));
+  const archive = path.join(root, 'release.tar');
+  const destination = path.join(root, 'installed');
+  await fs.promises.mkdir(destination);
+  await fs.promises.writeFile(path.join(root, 'tool'), 'checkout tool');
+  await fs.promises.symlink('tool', path.join(root, 'command'));
+  await tar.create({ cwd: root, file: archive }, ['tool', 'command']);
+
+  await extractWithTar(archive, destination, () => {});
+  assert.equal(await fs.promises.readFile(path.join(destination, 'command'), 'utf8'), 'checkout tool');
+});
