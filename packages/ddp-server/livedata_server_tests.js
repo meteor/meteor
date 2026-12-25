@@ -1663,12 +1663,21 @@ Tinytest.addAsync(
     } finally {
       recording = false;
       // Universal publications have no unregister API; drop this one so
-      // later sessions in the test run do not start it.
+      // later sessions do not start it, and stop it on existing sessions.
       const universalIndex =
         Meteor.server.universal_publish_handlers.indexOf(universalHandler);
       if (universalIndex !== -1) {
         Meteor.server.universal_publish_handlers.splice(universalIndex, 1);
       }
+      Meteor.server.sessions.forEach((session) => {
+        session._universalSubs = session._universalSubs.filter((sub) => {
+          if (sub._handler !== universalHandler) {
+            return true;
+          }
+          sub._deactivate();
+          return false;
+        });
+      });
       delete Meteor.server.method_handlers[methodName];
       clientConn.disconnect();
     }
