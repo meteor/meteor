@@ -402,7 +402,7 @@ describe('Meteor + Rstest integration', () => {
     try {
       const mismatch = await runSnapshotCommand([]);
       expect(mismatch.completed.exitCode).not.toBe(0);
-      expect(mismatch.output).toContain('tests/rstest/pure/server/math.test.js');
+      expect(stripAnsi(mismatch.output)).toContain('tests/rstest/pure/server/math.test.js');
       expect(fs.readFileSync(snapshotFile, 'utf8')).toBe(originalSnapshot);
 
       const update = await runSnapshotCommand(['--update-snapshots']);
