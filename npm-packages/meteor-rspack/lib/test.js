@@ -188,8 +188,10 @@ const generateEagerTestFile = ({
   });
   await Promise.all(extra.keys().map(extra));
 }` : '';
+  // The generated driver entry can import meteor.testModule. A provider with
+  // registered loaders owns discovery and loads the full app via extraEntry.
   const content = `${registrationImport}${
-    globalImportPath ? `import '${toPosix(globalImportPath)}';\n\n` : ""
+    globalImportPath && !testFileRegistration ? `import '${toPosix(globalImportPath)}';\n\n` : ""
   }${
     meteorIgnoreMatcher
       ? `import MeteorIgnore from '${toPosix(meteorIgnoreMatcher.modulePath)}';\n\n` +

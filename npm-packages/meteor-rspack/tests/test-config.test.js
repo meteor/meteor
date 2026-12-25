@@ -236,6 +236,7 @@ test('TestRunner runtime eager entry registers app-relative source files', t => 
     isAppTest: false,
     projectDir: projectRoot,
     discoveryRoot: runtimeRoot,
+    globalImportPath: path.join(projectRoot, 'legacy-mocha.js'),
     buildContext: '_build',
     testFileRegistration: {
       module: 'meteor/test-runner',
@@ -254,8 +255,20 @@ test('TestRunner runtime eager entry registers app-relative source files', t => 
     /const __meteorTestFileRoot = "tests\/test-runner\/runtime\/server";/,
   );
   assert.match(content, /__meteorRegisterTestFile\(/);
+  assert.doesNotMatch(content, /legacy-mocha/);
   assert.match(content, /\(\) => ctx\(file\)/);
   assert.match(content, /mode: 'sync'/);
+});
+
+test('ordinary eager entries still import the driver setup file', t => {
+  const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'meteor-driver-entry-'));
+  t.after(() => fs.rmSync(projectDir, { recursive: true, force: true }));
+  const entry = generateEagerTestFile({
+    projectDir,
+    globalImportPath: path.join(projectDir, 'legacy-mocha.js'),
+    buildContext: '_build',
+  });
+  assert.match(fs.readFileSync(entry, 'utf8'), /import '.*legacy-mocha\.js';/);
 });
 
 test('TestRunner package entry registers files relative to external discovery root', t => {
