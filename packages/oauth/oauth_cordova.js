@@ -35,9 +35,11 @@ OAuth.showPopup = (url, callback, dimensions) => {
       }
 
       try {
-        const credentials = JSON.parse(decodeURIComponent(hashFragment));
-        OAuth._handleCredentialSecret(credentials.credentialToken,
-          credentials.credentialSecret);
+        if (hashFragment !== 'cancelled') {
+          const credentials = JSON.parse(decodeURIComponent(hashFragment));
+          OAuth._handleCredentialSecret(credentials.credentialToken,
+            credentials.credentialSecret);
+        }
       } catch (error) {
         if (error instanceof SyntaxError) {
           // Ignore or a default value if parsing fails
