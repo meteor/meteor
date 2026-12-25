@@ -204,6 +204,41 @@ test("endpoint publishes and waits for the external e2e producer identity", asyn
   assert.equal(clientArtifact.coverage["/app/imports/runtime-client.js"].s[0], 3);
 });
 
+test("the host waits for the coverage commit response to finish before exiting", async (t) => {
+  const lifecycle = createServerCoverageLifecycle({ coverage: fixture(t), expectsClient: true });
+  const frames = serializeCoverageFrames({ generation, token, producer: "client", coverage: {} });
+  const held = Promise.withResolvers();
+  let hold = false;
+  const server = http.createServer((request, response) => {
+    if (hold) {
+      // WebApp compression can defer the final write past the next event loop turn.
+      const end = response.end.bind(response);
+      response.end = (...args) => held.resolve(() => end(...args));
+    }
+    lifecycle.handler(request, response);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const port = server.address().port;
+  const origin = `http://127.0.0.1:${port}`;
+  for (const frame of frames.slice(0, -1)) {
+    assert.equal((await post({ port, frame, origin })).status, 200);
+  }
+  hold = true;
+  let completed = false;
+  const waiting = lifecycle.waitForClient().then(() => {
+    completed = true;
+  });
+  const reply = post({ port, frame: frames.at(-1), origin });
+  const release = await held.promise;
+  await new Promise((resolve) => setImmediate(resolve));
+  const completedBeforeReply = completed;
+  release();
+  assert.equal((await reply).status, 200);
+  await waiting;
+  assert.equal(completedBeforeReply, false);
+});
+
 test("endpoint rejects cross-origin, wrong-token, and replay requests", async (t) => {
   const coverage = fixture(t);
   const lifecycle = createServerCoverageLifecycle({

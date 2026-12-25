@@ -15,6 +15,7 @@ const {
   shouldEmitResultFrames,
 } = require("../runtime/reporter.js");
 const { writeWorkerResult } = require("./worker-result.js");
+const { afterResponse } = require("./response.js");
 const { cloneCoverageMap, createServerCoverageLifecycle } = require("./coverage.js");
 const {
   createUpstreamServerExecution,
@@ -199,7 +200,7 @@ if (isRstestActive)
         ) {
           throw new Error("Invalid external result protocol payload.");
         }
-        if (!externalResultGate.submit(payload.result)) {
+        if (!externalResultGate.submit(afterResponse(response, payload.result))) {
           response.writeHead(409, { "content-type": "application/json" });
           response.end(JSON.stringify({ error: "External result already submitted." }));
           return;
@@ -223,7 +224,7 @@ if (isRstestActive)
       if (
         requestToken !== metadata.rstestToken ||
         generation !== Number(metadata.rstestGeneration || 1) ||
-        !workerCompletionGate.submit({ accepted: true })
+        !workerCompletionGate.submit(afterResponse(response, { accepted: true }))
       ) {
         throw new Error("Invalid or replayed runtime worker completion signal.");
       }

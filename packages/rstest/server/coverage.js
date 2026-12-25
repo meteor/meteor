@@ -2,6 +2,7 @@ const crypto = require("node:crypto");
 const childProcess = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
+const { afterResponse } = require("./response.js");
 
 const {
   MAX_COVERAGE_BYTES,
@@ -515,7 +516,7 @@ function createServerCoverageLifecycle({
                   expectedPath: coverage.artifacts[state.producer],
                   artifact,
                 });
-                completeProducer(state, artifact);
+                completeProducer(state, afterResponse(response, artifact));
               }
               sendJson(response, 200, accepted);
             } catch (error) {
