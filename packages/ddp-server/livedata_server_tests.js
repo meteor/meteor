@@ -1605,3 +1605,81 @@ Tinytest.addAsync(
     }
   }
 );
+
+Tinytest.addAsync(
+  "livedata server - universal publication registered in a method starts without the method's context",
+  async function (test) {
+    const { clientConn, serverConn } = await getTestConnections(test);
+    const methodName = `livedata_server_test_register_universal_${Random.id()}`;
+    const observedByConnectionId = new Map();
+    const observedAfterHandlerByConnectionId = new Map();
+    // Records only while this test is active; removed again at the end.
+    let recording = true;
+
+    const universalHandler = function () {
+      if (!recording || !this.connection) {
+        return;
+      }
+      const connectionId = this.connection.id;
+      const methodInvocation = DDP._CurrentMethodInvocation.get();
+      observedByConnectionId.set(connectionId, {
+        methodName: methodInvocation ? methodInvocation.name : null,
+        publicationIsThis: DDP._CurrentPublicationInvocation.get() === this,
+      });
+      // Also check the code that runs after the handler returns, outside its
+      // publication invocation (publishing the returned cursor), with an
+      // object that the subscription treats as a cursor.
+      return {
+        _publishCursor() {
+          const afterInvocation = DDP._CurrentMethodInvocation.get();
+          observedAfterHandlerByConnectionId.set(connectionId, {
+            methodName: afterInvocation ? afterInvocation.name : null,
+            publication: DDP._CurrentPublicationInvocation.get() || null,
+          });
+        },
+      };
+    };
+
+    Meteor.methods({
+      [methodName]() {
+        Meteor.publish(null, universalHandler);
+      },
+    });
+
+    try {
+      await clientConn.callAsync(methodName);
+      await pollUntil(() => observedAfterHandlerByConnectionId.has(serverConn.id));
+
+      // The method ran on this same connection, so leaking its invocation
+      // would show up here (and Meteor.userId() would return its user).
+      test.equal(observedByConnectionId.get(serverConn.id), {
+        methodName: null,
+        publicationIsThis: true,
+      });
+      test.equal(observedAfterHandlerByConnectionId.get(serverConn.id), {
+        methodName: null,
+        publication: null,
+      });
+    } finally {
+      recording = false;
+      // Universal publications have no unregister API; drop this one so
+      // later sessions do not start it, and stop it on existing sessions.
+      const universalIndex =
+        Meteor.server.universal_publish_handlers.indexOf(universalHandler);
+      if (universalIndex !== -1) {
+        Meteor.server.universal_publish_handlers.splice(universalIndex, 1);
+      }
+      Meteor.server.sessions.forEach((session) => {
+        session._universalSubs = session._universalSubs.filter((sub) => {
+          if (sub._handler !== universalHandler) {
+            return true;
+          }
+          sub._deactivate();
+          return false;
+        });
+      });
+      delete Meteor.server.method_handlers[methodName];
+      clientConn.disconnect();
+    }
+  }
+);
