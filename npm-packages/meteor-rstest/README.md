@@ -30,7 +30,7 @@ Optional Rstest capabilities remain explicit project choices:
 | `meteor-pure-client` generated jsdom project | `jsdom` |
 | `meteor-browser` Browser Mode | `@rstest/browser`, `playwright`, selected browser binary |
 | `meteor-runtime-client` or client package tests | `playwright`, selected browser binary |
-| `meteor-e2e` | `@rstest/playwright`, `playwright`, selected browser binary |
+| `meteor-e2e` | `@rstest/playwright`, `playwright`, Chromium |
 | Istanbul coverage | `@rstest/coverage-istanbul` |
 | V8 coverage | `@rstest/coverage-v8` |
 
@@ -248,9 +248,9 @@ before dependency installation or compilation.
 Arguments after `--` pass to native Rstest. `--shard`, `--changed`, and
 `--changed-since` require `--once` and pure native projects; Meteor-runtime
 projects reject them until runtime scheduling supports equivalent semantics.
-External E2E currently requires `--once`.
-External E2E is collected only with `--full-app`; explicitly selecting
-`meteor-e2e` without it fails.
+External E2E requires `--once --full-app`. The `@rstest/playwright` 1.0.0
+fixture runs Chromium only. For Firefox or WebKit, use Browser Mode
+(`meteor-browser`) or the Meteor client (`meteor-runtime-client`).
 
 `--runtime-workers N` is separate from native Rstest workers and `--shard`.
 For `N > 1`, current support is limited to `meteor test --once --server-only`
@@ -375,7 +375,7 @@ the Istanbul provider, then select the lanes that should contribute to one
 report:
 
 ```sh
-meteor npm install --save-dev @rstest/coverage-istanbul
+meteor npm install --save-dev @rstest/coverage-istanbul@1.0.0
 meteor test --once --coverage
 meteor test --once --server-only --coverage --runtime-workers 2
 meteor test-packages --once --coverage my-package

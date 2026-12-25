@@ -9,6 +9,11 @@ Rstest gives Meteor apps a shared way to write tests, configure projects, and co
 
 ## Add Rstest
 
+If you're trying the integration from a source checkout, install both
+`@meteorjs/rspack` and `@meteorjs/rstest` from that checkout first. The
+published `@meteorjs/rspack` 3.0.0 lacks the test adapters. In the Memory
+Match example, `npm run setup` prepares both packages for you.
+
 The integration requires the [Rspack build setup](../modern-build-stack/rspack-bundler-integration.md), including application entry points. Add the test-only Atmosphere package to your app:
 
 ```bash
@@ -24,7 +29,7 @@ The baseline supports Node tests and Meteor server-runtime tests. Other environm
 | Simulated DOM | `jsdom` |
 | Browser Mode | `@rstest/browser`, `playwright`, and a browser binary |
 | Meteor client-runtime tests | `playwright` and a browser binary |
-| Full-app E2E | `@rstest/playwright`, `playwright`, and a browser binary |
+| Full-app E2E | `@rstest/playwright`, `playwright`, and Chromium |
 | Istanbul coverage | `@rstest/coverage-istanbul` |
 | Native V8 coverage | `@rstest/coverage-v8` |
 

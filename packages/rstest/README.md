@@ -22,10 +22,14 @@ before native Rstest starts. `rspack` owns `@meteorjs/rspack`, Rspack, and SWC;
 `@rstest/adapter-rspack`. This baseline covers Node unit tests, snapshots,
 reporters, native workers/sharding, and Meteor server-runtime tests.
 
+For the source preview, install `@meteorjs/rspack` and `@meteorjs/rstest`
+from the same checkout before running tests. The published `@meteorjs/rspack`
+3.0.0 lacks the test configuration and classifier used by the coordinator.
+
 Optional upstream features stay project-owned. `meteor-pure-client` requires
 `jsdom`; Browser Mode requires `@rstest/browser` plus `playwright`; Meteor
 client-runtime tests require `playwright`; external E2E requires
-`@rstest/playwright` plus `playwright`; coverage requires the selected
+`@rstest/playwright` plus `playwright` and Chromium; coverage requires the selected
 `@rstest/coverage-*` provider. Selection validates these packages and prints an
 install command, but never mutates the project to add them. Browser binaries
 also remain an explicit `npx playwright install <browser>` step. Set
