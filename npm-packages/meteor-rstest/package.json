@@ -4,6 +4,13 @@
   "description": "Rstest coordinator and configuration integration for Meteor",
   "main": "index.js",
   "types": "index.d.ts",
+  "files": [
+    "bin",
+    "index.js",
+    "index.d.ts",
+    "runtime",
+    "src"
+  ],
   "exports": {
     ".": {
       "types": "./index.d.ts",

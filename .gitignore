@@ -26,6 +26,7 @@ npm-debug.log
 universe
 .babel-cache
 .reify-cache
+**/.swc/plugins/
 mongo-test-output
 
 # core packages shouldn't have .versions files
