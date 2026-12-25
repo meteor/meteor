@@ -216,7 +216,10 @@ round-robin partitions. Meteor prepares local packages once and seeds its
 existing caches into worker harnesses. Every worker still builds its assigned
 Rspack entry and owns a distinct Meteor local directory, Rspack context, proxy
 port, Mongo port/database, process group, and result file. Requested workers
-are capped to selected file count.
+are capped to selected file count. Cache seeding copies files into each
+harness. Check both space and free inodes in the temporary directory on CI,
+especially with a memory-backed `/tmp`. Set `TMPDIR` to a larger local
+filesystem or lower `--runtime-workers` if the copies exhaust either limit.
 
 Results retain source file, test names, worker identity, and errors and are
 aggregated after all siblings finish. Default reporting exposes files, not

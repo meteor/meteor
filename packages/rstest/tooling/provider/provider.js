@@ -751,7 +751,7 @@ class RstestTestRunnerProvider {
     ) {
       throw rstestError(
         "METEOR_RSTEST_RUNTIME_WORKERS_EMPTY",
-        "--runtime-workers requires selected tests/rstest/runtime/server files.",
+        "--runtime-workers requires selected Meteor runtime server tests.",
       );
     }
     this.selection = {
