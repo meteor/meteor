@@ -572,6 +572,7 @@ describe('Meteor + Rstest integration', () => {
       expect(output).toContain('✓ tests/rstest/runtime/server/mongo.test.js (1)');
       expect(output).toContain('✓ tests/rstest/runtime/client/meteor.test.js (1)');
       expect(output).toContain('full-app Rstest Playwright drives Meteor-owned app lifecycle');
+      expect(output).not.toContain('Coverage upload was rejected');
       expect(output.match(/All files/g)).toHaveLength(1);
 
       const report = readCoverageReport(coverageDir);
@@ -1548,6 +1549,7 @@ describe('Meteor + Rstest integration', () => {
       expect(completed.exitCode).toBe(0);
       expect(output).toContain('✓ rstest-e2e-fixture/fixture.tests.js (1)');
       expect(output).toContain('✓ rstest-e2e-fixture/fixture.tests.js (2)');
+      expect(output).not.toContain('Coverage upload was rejected');
       const report = readCoverageReport(coverageDir);
       const target = Object.entries(report).find(([file]) =>
         file.replaceAll('\\', '/').endsWith(

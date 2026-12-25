@@ -87,11 +87,16 @@ async function completeClientRun({
   fetchImpl,
 }) {
   const failures = [];
-  try {
-    await submitResult(result);
-  } catch (error) {
-    failures.push(error);
-  }
+  const deliverResult = async () => {
+    try {
+      await submitResult(result);
+    } catch (error) {
+      failures.push(error);
+    }
+  };
+  // Preserve assertion failures even if the upload stalls. For passing runs,
+  // keep the host alive until the browser has received the commit response.
+  if (!result.ok) await deliverResult();
   try {
     await submitClientCoverage({
       coverage,
@@ -102,6 +107,7 @@ async function completeClientRun({
   } catch (error) {
     failures.push(error);
   }
+  if (result.ok) await deliverResult();
   if (failures.length === 1) throw failures[0];
   if (failures.length > 1) {
     throw new AggregateError(

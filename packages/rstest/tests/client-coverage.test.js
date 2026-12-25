@@ -35,7 +35,7 @@ async function listen(t, handler) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-test("client submits its test result then fully commits a cloned host map", async (t) => {
+test("a passing client waits for coverage acknowledgement before releasing its host", async (t) => {
   const receiver = createCoverageFrameGate({ generation, token, producer: "client" });
   let committed;
   const origin = await listen(t, async (request, response) => {
@@ -76,9 +76,22 @@ test("client submits its test result then fully commits a cloned host map", asyn
   });
 
   assert.equal(submitted, result);
-  assert.equal(events[0], "result");
+  assert.equal(events.at(-1), "result");
   assert.equal(committed.coverage["/app/imports/client.js"].s[0], 3);
   assert.equal(globalObject.__coverage__["/app/imports/client.js"].s[0], 3);
+});
+
+test("a rejected upload still delivers the client result", async () => {
+  const result = { ok: true };
+  const submitted = [];
+  await assert.rejects(completeClientRun({
+    coverage: { enabled: true, generation, token, endpoint: "/coverage" },
+    globalObject: { __coverage__: coverageMap() },
+    fetchImpl: async () => ({ ok: false, status: 503 }),
+    result,
+    submitResult: async (value) => submitted.push(value),
+  }), /503/);
+  assert.deepEqual(submitted, [result]);
 });
 
 test("disabled client coverage performs no request or host-global access", async () => {
