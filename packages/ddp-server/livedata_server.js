@@ -4,6 +4,9 @@ import isString from 'lodash.isstring';
 import { SessionCollectionView } from './session_collection_view';
 import { SessionDocumentView } from './session_document_view';
 
+// The Meteor AsyncLocalStorage store each queued DDP message arrived in.
+const messageArrivalStores = new WeakMap();
+
 DDPServer = {};
 
 
@@ -445,6 +448,18 @@ Object.assign(Session.prototype, {
       return self.protocol_handlers.disconnect.call(self, msg_in, () => {});
     }
 
+    // Remember the Meteor environment the message arrived in, so that it is
+    // handled in that environment even when it waits in the queue (see
+    // processNext). Kept beside the message rather than in the queue entry,
+    // which code outside this package reads as the message itself.
+    if (msg_in !== null && typeof msg_in === 'object') {
+      const arrivalStore = Meteor._getAsl().getStore();
+      if (arrivalStore !== undefined) {
+        messageArrivalStores.set(msg_in, arrivalStore);
+      } else {
+        messageArrivalStores.delete(msg_in);
+      }
+    }
     self.inQueue.push(msg_in);
     if (self.workerRunning)
       return;
@@ -457,6 +472,9 @@ Object.assign(Session.prototype, {
         self.workerRunning = false;
         return;
       }
+
+      const arrivalStore = messageArrivalStores.get(msg);
+      messageArrivalStores.delete(msg);
 
       function runHandlers() {
         var blocked = true;
@@ -500,7 +518,13 @@ Object.assign(Session.prototype, {
         }
       }
 
-      runHandlers();
+      // Handle the message in the environment it arrived in. processNext runs
+      // from `unblock`, which is usually called from inside the previous
+      // handler (a method's or publication's this.unblock()), and
+      // setImmediate keeps the async context of its caller; without this the
+      // message would run inside that handler's environment and see its
+      // method invocation, publication invocation and write fence.
+      Meteor._getAsl().run(arrivalStore, runHandlers);
     };
 
     processNext();
