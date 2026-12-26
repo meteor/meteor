@@ -313,3 +313,4 @@ Meteor.startup(() => {
   const readyEl = document.getElementById('ready');
   if (readyEl) readyEl.setAttribute('data-ready', 'true');
 });
+import './native-oauth';
