@@ -647,7 +647,7 @@ Tracker.withComputation = function (computation, f) {
 // http://docs.meteor.com/#tracker_oninvalidate
 
 /**
- * @summary Registers a new [`onInvalidate`](#computation_oninvalidate) callback on the current computation (which must exist), to be called immediately when the current computation is invalidated or stopped.
+ * @summary Registers a new [`onInvalidate`](#Tracker-Computation-onInvalidate) callback on the current computation (which must exist), to be called immediately when the current computation is invalidated or stopped.
  * @locus Client
  * @param {Function} callback A callback function that will be invoked as `func(c)`, where `c` is the computation on which the callback is registered.
  */
