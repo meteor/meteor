@@ -775,7 +775,7 @@ function is rerun with the new value, assuming it didn't throw an error at the p
 <ApiBox name="Subscription#ready" />
 <ApiBox name="Subscription#onStop" />
 
-If you call [`observe`](./collections.md#Mongo-Cursor-observe) or [`observeChanges`](./collections.md#Mongo-Cursor-observeChanges) in your
+If you call [`observe`](./collections.md#Mongo-Cursor-observeAsync) or [`observeChanges`](./collections.md#Mongo-Cursor-observeChangesAsync) in your
 publish handler, this is the place to stop the observes.
 
 As of Meteor 3.4.1, `onStop` callbacks can be `async` functions. The server awaits all async `onStop` callbacks before completing session cleanup, which prevents resource leaks from unawaited asynchronous teardown logic.
@@ -1181,7 +1181,7 @@ messages.
 ## Timers { #timers }
 
 Meteor maintains contextual values — such as the current request's
-[user](#Meteor-userId) — across asynchronous boundaries using
+[user](./accounts.md#Meteor-userId) — across asynchronous boundaries using
 [AsyncLocalStorage](#envs). To keep that context available inside a
 timer callback, use `Meteor.setTimeout` instead of `setTimeout` and
 `Meteor.setInterval` instead of `setInterval`.
