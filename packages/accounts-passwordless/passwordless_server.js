@@ -139,7 +139,7 @@ Meteor.methods({
     });
 
     const { selector, userData, options = {} } = payload;
-
+    Accounts._validateClientUserCreationOptions(userData);
     let user = await Accounts._findUserByQuery(selector, {
       fields: { emails: 1 },
     });
