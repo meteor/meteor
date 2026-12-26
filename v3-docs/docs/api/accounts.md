@@ -843,6 +843,25 @@ proceed. If the callback returns a falsy value or throws an
 exception, the login is aborted. Throwing a `Meteor.Error` will
 report the error reason to the user.
 
+To end a session when your app rejects a resume, call
+`attempt.rejectAndRevokeResumeToken()` inside the validator. For example,
+`sessionIsIdle` below represents your app's inactivity check:
+
+```js
+Accounts.validateLoginAttempt(async attempt => {
+  if (attempt.allowed && attempt.type === "resume" && await sessionIsIdle(attempt)) {
+    return attempt.rejectAndRevokeResumeToken();
+  }
+  return true;
+});
+```
+
+The helper returns `false`. Meteor removes the verified token presented by
+this resume before reporting the login failure. Connections sharing that token
+are disconnected, and sessions with their own tokens can continue. On other
+login attempts the helper only rejects the login. Returning `false` or throwing
+from a validator still rejects the attempt without requesting revocation.
+
 All registered validate login callbacks are called, even if one of the callbacks
 aborts the login. The later callbacks will see the `allowed` field set to
 `false` since the login will now not be successful. This allows later callbacks
