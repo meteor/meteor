@@ -517,7 +517,7 @@ needs them.
 </details>
 
 ::: tip File Structure
-To learn more about the recommended file structure for Meteor apps, check the [Meteor Guide](/tutorials/application-structure/#javascript-structure).
+To learn more about the recommended file structure for Meteor apps, check the [Meteor Guide](/tutorials/application-structure/#file-structure).
 :::
 
 ### Community Examples

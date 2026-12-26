@@ -722,8 +722,8 @@ Accounts.validateNewUser((user) => {
 If the user is being created as part of a login attempt from a client (eg,
 calling [`Accounts.createUser`](#Accounts-createUser) from the client, or
 [logging in for the first time with an external
-service](#meteor_loginwithexternalservice)), these callbacks are called _before_
-the [`Accounts.validateLoginAttempt`](#Accounts-validateLoginAttempt)
+service](#Meteor-loginWith%3CExternalService%3E)), these callbacks are called _before_
+the [`Accounts.validateLoginAttempt`](#AccountsServer-validateLoginAttempt)
 callbacks. If these callbacks succeed but those fail, the user will still be
 created but the connection will not be logged in as that user.
 
@@ -1091,7 +1091,7 @@ On the client, you must pass `password` and at least one of `username` or `email
 On the server, you do not need to specify `password`, but the user will not be able to log in until it has a password (eg, set with [`Accounts.setPasswordAsync`](#Accounts-setPasswordAsync)). To create an account without a password on the server and still let the user pick their own password, call `createUser` with the `email` option and then call [`Accounts.sendEnrollmentEmail`](#Accounts-sendEnrollmentEmail). This will send the user an email with a link to set their initial password.
 
 By default the `profile` option is added directly to the new user document. To
-override this behavior, use [`Accounts.onCreateUser`](#Accounts-onCreateUser).
+override this behavior, use [`Accounts.onCreateUser`](#AccountsServer-onCreateUser).
 
 This function is only used for creating users with passwords. The external
 service login flows do not use this function.
