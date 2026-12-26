@@ -276,8 +276,9 @@ var generateTypeScriptDeclarations = async function (packageSource, packageDir) 
     files.pathJoin(files.getCurrentNodeBinDir(), 'node'));
   var localTscJs = files.pathJoin(
     packageDir, 'node_modules', 'typescript', 'lib', 'tsc.js');
+  var useLocalTsc = files.exists(localTscJs);
   var args = [files.convertToOSPath(
-    files.exists(localTscJs)
+    useLocalTsc
       ? localTscJs
       : files.pathJoin(
           files.getDevBundle(),
@@ -301,6 +302,12 @@ var generateTypeScriptDeclarations = async function (packageSource, packageDir) 
     '--tsBuildInfoFile', TYPES_BUILD_DIR + '/.tsbuildinfo',
     '--rootDir', './'
   );
+  if (! useLocalTsc) {
+    // The bundled compiler is TypeScript 6, which turns options deprecated
+    // for 7.0 (e.g. moduleResolution "node") into errors.  Authors who did
+    // not pin a compiler wrote their tsconfig for 5.x, so keep it working.
+    args.push('--ignoreDeprecations', '6.0');
+  }
   if (files.exists(files.pathJoin(packageDir, 'tsconfig.json'))) {
     // Respect the author's compiler configuration.
     args.push('-p', './');
@@ -310,6 +317,9 @@ var generateTypeScriptDeclarations = async function (packageSource, packageDir) 
     // imported by the entry, so they must be passed explicitly or their
     // declarations would never be emitted.
     args.push(entry);
+    // TypeScript 6 made strict the default; without a tsconfig the author
+    // never opted in, so keep the pre-6 non-strict default.
+    args.push('--strict', 'false');
     _.each(packageSource.typesModules || {}, function (modulePath) {
       args.push(modulePath.replace(/^\.\//, ''));
     });
