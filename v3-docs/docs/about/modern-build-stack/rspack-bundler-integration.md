@@ -1301,17 +1301,14 @@ Note that this trades build optimization for portability — dead-code eliminati
 
 By default, Meteor and Rspack use fixed directories for their build caches (`.meteor/local` and `_build`). If you try to run multiple instances of the same app simultaneously, they may conflict by attempting to write to the same folders.
 
-To run multiple instances, you can use the `METEOR_LOCAL_DIR` environment variable to specify a unique local directory for each instance. When this variable is set, the Meteor-Rspack integration automatically extracts the directory name and uses it as a suffix for Rspack's build contexts (`_build`, `build-chunks`, and `build-assets`), ensuring complete isolation between instances.
+For concurrent `meteor run` processes, choose `METEOR_LOCAL_DIR` paths with different **final directory names**. Rspack appends just that name to its default build contexts (`_build`, `build-chunks` and `build-assets`). Run each command in its own terminal and leave the port after each app port free for the development MongoDB.
 
 ```bash
-# Instance 1
-PORT=3000 METEOR_LOCAL_DIR=.meteor/local-1 meteor run
-
-# Instance 2
-PORT=3001 METEOR_LOCAL_DIR=.meteor/local-2 meteor run
+METEOR_LOCAL_DIR=.meteor/local-1 meteor run --port 3000
+METEOR_LOCAL_DIR=.meteor/local-2 meteor run --port 3100
 ```
 
-For more details on how this variable affects Rspack, see the [`METEOR_LOCAL_DIR`](../../cli/environment-variables.md#meteor_local_dir) documentation.
+Use separate checkouts for concurrent Rspack test jobs. The [local directory override](../../cli/environment-variables.md#meteor_local_dir) leaves eager test entries in the shared `.meteor/local/test` directory.
 
 Rspack also separates command-mode output within each build context. Development,
 normal test, and full-app test builds use distinct module directories such as
