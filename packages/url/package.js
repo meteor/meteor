@@ -1,6 +1,6 @@
 Package.describe({
   name: "url",
-  version: '1.3.7',
+  version: '1.3.8',
   summary: "Isomorphic modern/legacy/Node polyfill for WHATWG URL/URLSearchParams",
   documentation: "README.md"
 });
@@ -14,7 +14,7 @@ Package.onUse(function (api) {
   api.use("modules");
   api.use("modern-browsers");
 
-  api.mainModule("modern.js", "web.browser");
+  api.mainModule("modern.js", "modern");
   api.mainModule("legacy.js", "legacy");
   api.mainModule("server.js", "server");
 
