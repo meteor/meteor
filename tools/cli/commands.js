@@ -3276,6 +3276,9 @@ main.registerCommand({
     publications: { type: Boolean },
     templatePath : { type: String },
     replaceFn : { type: String },
+    // String so `--importIntoServerMain false` is parsed as a value, not a positional arg
+    importIntoServerMain: { type: String },
+    serverImportFile: { type: String },
   },
   pretty: false,
   catalogRefresh: new catalog.Refresh.Never()
@@ -3293,19 +3296,29 @@ main.registerCommand({
       const arePublications = await ask(`There will be publications [${green`Y`}/${red`n`}]? press enter for ${green`yes`}  `);
       const publications = sanitizeBoolAnswer(arePublications);
       const path = await ask(`Where it will be placed? press enter for ${yellow`./imports/api/`} `);
+      const shouldImportIntoServerMain = await ask(`Should we place the imports into the server main file [${green`Y`}/${red`n`}]? press enter for ${green`yes`}  `)
+      const importIntoServerMain = sanitizeBoolAnswer(shouldImportIntoServerMain)
+      let serverImportFile
+      if (!importIntoServerMain) {
+        serverImportFile = await ask(`Into which file on server should we import? Press enter to not import into any file. `);
+      }
       return {
         isWizard: true,
         scaffoldName,
         path,
         methods,
         publications,
+        importIntoServerMain,
+        serverImportFile
       }
     }
 
     const {
       path,
       methods,
-      publications
+      publications,
+      importIntoServerMain = true,
+      serverImportFile
     } = options;
 
     return {
@@ -3314,6 +3327,8 @@ main.registerCommand({
       path,
       methods,
       publications,
+      importIntoServerMain: importIntoServerMain !== 'false',
+      serverImportFile
     }
   }
   /**
@@ -3324,7 +3339,9 @@ main.registerCommand({
     scaffoldName,
     path,
     methods,
-    publications
+    publications,
+    importIntoServerMain,
+    serverImportFile
   } = await setup(args[0]);
 
   checkScaffoldName(scaffoldName);
@@ -3442,6 +3459,35 @@ main.registerCommand({
       'static-assets',
       `scaffolds-${ extension }`)
   }
+  // Resolve and read the import destination before writing any scaffold
+  // files, so a bad destination leaves existing files untouched.
+  let mainJsPath;
+  if (serverImportFile?.length > 0) {
+    mainJsPath = files.pathResolve(appDir, serverImportFile);
+    const rel = files.pathRelative(appDir, mainJsPath);
+    if (rel === '..' || rel.startsWith('../')) {
+      Console.error(red`--serverImportFile must be inside the app: ${ serverImportFile }`);
+      throw new main.ExitWithCode(2);
+    }
+  } else if (importIntoServerMain) {
+    const packageJsonPath = files.pathJoin(appDir, 'package.json');
+    const packageJsonFile = files.readFile(packageJsonPath, 'utf8');
+    const packageJson = JSON.parse(packageJsonFile);
+
+    mainJsPath =
+      packageJson?.meteor?.mainModule?.server
+        ? files.pathJoin(appDir, packageJson.meteor.mainModule.server)
+        : files.pathJoin(appDir, 'server', 'main.js');
+  }
+  let mainJs;
+  if (mainJsPath) {
+    if (!files.exists(mainJsPath)) {
+      Console.error(red`Import destination not found: ${ mainJsPath }`);
+      throw new main.ExitWithCode(2);
+    }
+    mainJs = files.readFile(mainJsPath);
+  }
+
   // create directory
   const isOk = files.mkdir_p(scaffoldPath);
   if (!isOk) {
@@ -3480,21 +3526,17 @@ main.registerCommand({
     checkAndRemoveFiles()
   }
 
-  const packageJsonPath = files.pathJoin(appDir, 'package.json');
-  const packageJsonFile = files.readFile(packageJsonPath, 'utf8');
-  const packageJson = JSON.parse(packageJsonFile);
-
-  const mainJsPath =
-    packageJson?.meteor?.mainModule?.server
-      ? files.pathJoin(appDir, packageJson.meteor.mainModule.server)
-      : files.pathJoin(appDir, 'server', 'main.js');
-  const mainJs = files.readFile(mainJsPath);
-  const mainJsLines = mainJs.toString().split('\n');
-  const importLine = path
-    ? `import '${path}';`
-    : `import '/imports/api/${ scaffoldName }';`
-  const mainJsFile = [importLine, ...mainJsLines].join('\n');
-  files.writeFile(mainJsPath, mainJsFile);
+  if (mainJsPath) {
+    // Import from the app root so it resolves from any destination file.
+    const scaffoldRel = files.pathRelative(appDir, files.pathResolve(scaffoldPath));
+    const importLine = scaffoldRel === '..' || scaffoldRel.startsWith('../')
+      ? `import '${ path }';`
+      : `import '/${ scaffoldRel }';`;
+    const mainJsLines = mainJs.toString().split('\n');
+    if (!mainJsLines.includes(importLine)) {
+      files.writeFile(mainJsPath, [importLine, ...mainJsLines].join('\n'));
+    }
+  }
 
   Console.info(`Created ${ blue(scaffoldName) } scaffold in ${ yellow(scaffoldPath) }`);
 
