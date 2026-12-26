@@ -180,46 +180,42 @@ The [Rspack integration](../about/modern-build-stack/rspack-bundler-integration.
 ## METEOR_LOCAL_DIR
 (_development_)
 
-Overrides the directory Meteor uses for per-project local runtime/build state. By default, this directory is `.meteor/local` inside your app.
-
-`METEOR_LOCAL_DIR` redirects build output and caches managed through Meteor's project-local directory, including `build/`, `isopacks/`, and `plugin-cache/`. Some tools still write directly to `.meteor/local`: the `dev_bundle` link and Rspack test output under `.meteor/local/test` are not redirected.
-
-If you set a relative path, it is resolved relative to your project directory.
-
-The directory must be writable by the user running Meteor. If you run multiple processes concurrently, make sure each process uses a different `METEOR_LOCAL_DIR`.
-
-This is useful if you want to:
-
-- run multiple Meteor processes against the same app without them fighting over `.meteor/local`
-- relocate build caches to a faster disk
-- keep most build output out of your working tree (for example in CI); some setup, such as `meteor test`, can still create `.meteor/local`
-
-Examples:
+By default, Meteor stores build output (`build/`), caches (`isopacks/` and `plugin-cache/`) and development MongoDB data in your app's `.meteor/local` directory. Set `METEOR_LOCAL_DIR` to move this state to a writable directory, for example on a faster disk. Meteor resolves relative paths from the app directory. Some files, including the `.meteor/local/dev_bundle` link, stay in the checkout.
 
 ```bash
-# Use a separate local dir for this run (relative to the project directory)
+# Use a directory relative to the app
 METEOR_LOCAL_DIR=.meteor/local-dev meteor run
 
-# Put local state outside the repo
+# Move build output and caches outside the checkout
 METEOR_LOCAL_DIR=/tmp/my-app-meteor-local meteor run
-
-# Run two instances of the same app with isolated local state, each in its own terminal.
-# Leave a gap between ports: the development MongoDB uses the app port + 1.
-METEOR_LOCAL_DIR=/tmp/my-app-local-1 meteor run --port 3000
-METEOR_LOCAL_DIR=/tmp/my-app-local-2 meteor run --port 3100
-
-# CI: use an isolated temp directory per job (the app must include meteortesting:mocha)
-METEOR_LOCAL_DIR="$(mktemp -d)" meteor test --once --driver-package meteortesting:mocha
 ```
 
-When using the [Rspack bundler integration](../about/modern-build-stack/rspack-bundler-integration.md), `METEOR_LOCAL_DIR` also influences the Rspack build context. It extracts the name of the folder represented in the path and appends it as a suffix to the following Rspack constants:
-- `RSPACK_BUILD_CONTEXT`
-- `RSPACK_CHUNKS_CONTEXT`
-- `RSPACK_ASSETS_CONTEXT`
+### Running multiple instances
 
-For example, if `METEOR_LOCAL_DIR` is set to `/path/to/.meteor/local-custom`, Rspack will use `_build-local-custom`, `build-chunks-local-custom`, and `build-assets-local-custom` as its context directories, ensuring that build artifacts remain isolated for that specific local environment.
+Give each process a different local directory and port. When Meteor starts its own development MongoDB, it uses the next port after the app port. Run these commands in separate terminals.
 
-For more information, see the [Running Multiple Instances](../about/modern-build-stack/rspack-bundler-integration.md#running-multiple-instances) section in the Rspack documentation.
+```bash
+METEOR_LOCAL_DIR=/tmp/my-app-local-1 meteor run --port 3000
+METEOR_LOCAL_DIR=/tmp/my-app-local-2 meteor run --port 3100
+```
+
+`meteor mongo` and `meteor mongo --url` still look in `.meteor/local/db`, even when you set `METEOR_LOCAL_DIR`. They may find a different instance or report that MongoDB isn't running. To connect to the second app's development database above, run `mongosh mongodb://127.0.0.1:3101/meteor`. If you supplied `MONGO_URL`, use that connection string instead.
+
+[Rspack](../about/modern-build-stack/rspack-bundler-integration.md#running-multiple-instances) appends the **last directory name** to the defaults for `RSPACK_BUILD_CONTEXT`, `RSPACK_CHUNKS_CONTEXT` and `RSPACK_ASSETS_CONTEXT`. For example, `/tmp/local-custom` gives you `_build-local-custom`, `build-chunks-local-custom` and `build-assets-local-custom`.
+
+Choose distinct names even when the parent paths differ. Both `/tmp/a/local` and `/tmp/b/local` would use `_build-local`.
+
+### Running tests in CI
+
+Use **separate checkouts for concurrent Rspack test jobs**. Eager tests write entry files to `.meteor/local/test` in the checkout. Two jobs can overwrite each other's entries even with different local directories.
+
+For an app with [`meteortesting:mocha`](https://github.com/Meteor-Community-Packages/meteor-mocha), this example runs only server tests in a temporary local directory.
+
+```bash
+METEOR_LOCAL_DIR="$(mktemp -d)" TEST_CLIENT=0 meteor test --once --driver-package meteortesting:mocha
+```
+
+To run client tests too, remove `TEST_CLIENT=0`, install a supported browser driver and set `TEST_BROWSER_DRIVER` for the job. Without a driver, a successful server run can leave client tests unexecuted.
 
 ## METEOR_NO_RELEASE_CHECK
 (_development_)
@@ -235,7 +231,7 @@ METEOR_NO_RELEASE_CHECK=1 meteor run
 ## METEOR_OFFLINE_CATALOG
 (_development_)
 
-When set to a truthy value, Meteor initializes the package catalog in "offline" mode (only using locally cached catalog data).
+Any nonempty value enables offline catalog mode, including `0` and `false`. To allow catalog refreshes again, unset `METEOR_OFFLINE_CATALOG` or set it to an empty string.
 
 This only stops catalog refreshes. Package builds are still downloaded when they are missing from the local package cache. For a fully offline run, the local catalog must already contain compatible versions of the packages your app needs, along with their dependency metadata, and their builds must already be cached locally.
 
