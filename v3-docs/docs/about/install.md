@@ -63,11 +63,11 @@ Different Meteor versions bundle different Node.js runtimes:
 | Meteor 3.3     | Node.js 20              |
 | Meteor 3.4     | Node.js 22              |
 | Meteor 3.5     | Node.js 24              |
-| Meteor 3.6     | Node.js 26.12.1          |
+| Meteor 3.6     | Node.js 26              |
 
-Meteor 3.6's development bundle also includes npm 11.20.0. To confirm the
-runtime bundled with the Meteor release installed on your machine, run
-`meteor node -v` and `meteor npm -v`.
+[Meteor 3.6.4](/history#v3-6-4-2026-12-17) bundles Node.js 26.15.1 and npm 11.20.0.
+Run `meteor node -v` and `meteor npm -v` from your app directory to check the
+versions bundled with your app's Meteor release.
 
 :::
 
@@ -77,11 +77,13 @@ An alternative for Linux and OS X, is to install Meteor by using curl:
 curl https://install.meteor.com/ | sh
 ```
 
-You can also install a specific Meteor.js version by using curl:
+To install a specific release, include its version in the URL. For Meteor 3.6.4, run
 
 ```bash
-curl https://install.meteor.com/\?release\=2.8 | sh
+curl -fsSL "https://install.meteor.com/?release=3.6.4" | sh
 ```
+
+To upgrade an existing Meteor 3.6 app, run `meteor update --release 3.6.4` in the app directory, then rebuild and redeploy.
 
 > Do not install the npm Meteor Tool in your project's package.json. This library is just an installer.
 
