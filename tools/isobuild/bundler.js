@@ -2318,7 +2318,7 @@ class JsImage {
           },
 
           /**
-           * @summary Retrieve the contents of the static server asset as an [EJSON Binary](#ejson_new_binary).
+           * @summary Retrieve the contents of the static server asset as an [EJSON Binary](/api/EJSON#EJSON-newBinary).
            * @locus Server
            * @memberOf Assets
            * @param {String} assetPath The path of the asset, relative to the application's `private` subdirectory.

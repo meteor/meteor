@@ -941,7 +941,7 @@ var Subscription = function (
   self._session = session; // type is Session
 
   /**
-   * @summary Access inside the publish function. The incoming [connection](#meteor_onconnection) for this subscription.
+   * @summary Access inside the publish function. The incoming [connection](#Meteor-onConnection) for this subscription.
    * @locus Server
    * @name  connection
    * @memberOf Subscription
@@ -1211,7 +1211,7 @@ Object.assign(Subscription.prototype, {
   },
 
   /**
-   * @summary Call inside the publish function.  Stops this client's subscription, triggering a call on the client to the `onStop` callback passed to [`Meteor.subscribe`](#meteor_subscribe), if any. If `error` is not a [`Meteor.Error`](#meteor_error), it will be [sanitized](#meteor_error).
+   * @summary Call inside the publish function.  Stops this client's subscription, triggering a call on the client to the `onStop` callback passed to [`Meteor.subscribe`](#Meteor-subscribe), if any. If `error` is not a [`Meteor.Error`](#Meteor-Error), it will be [sanitized](#Meteor-Error).
    * @locus Server
    * @param {Error} error The error to pass to the client.
    * @instance
@@ -1346,7 +1346,7 @@ Object.assign(Subscription.prototype, {
   },
 
   /**
-   * @summary Call inside the publish function.  Informs the subscriber that an initial, complete snapshot of the record set has been sent.  This will trigger a call on the client to the `onReady` callback passed to  [`Meteor.subscribe`](#meteor_subscribe), if any.
+   * @summary Call inside the publish function.  Informs the subscriber that an initial, complete snapshot of the record set has been sent.  This will trigger a call on the client to the `onReady` callback passed to  [`Meteor.subscribe`](#Meteor-subscribe), if any.
    * @locus Server
    * @memberOf Subscription
    * @instance
