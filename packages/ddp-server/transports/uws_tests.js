@@ -1,17 +1,8 @@
 const uws = Npm.require('uWebSockets.js');
 
-// Pick a random high port to avoid clashing with anything else on the
-// test box. The port doesn't matter; what we verify is the binding
-// behaviour, not anything end-to-end over TCP.
-function pickTestPort() {
-  // Range 49152-65535 is the IANA-suggested ephemeral range.
-  return 49152 + Math.floor(Math.random() * (65535 - 49152));
-}
-
 Tinytest.addAsync(
   'ddp-server/uws - LIBUS_LISTEN_EXCLUSIVE_PORT prevents SO_REUSEPORT collision',
   function (test, onComplete) {
-    const port = pickTestPort();
     const host = '127.0.0.1';
 
     const app1 = uws.App();
@@ -46,8 +37,14 @@ Tinytest.addAsync(
       onComplete();
     }
 
-    app1.listen(host, port, uws.LIBUS_LISTEN_EXCLUSIVE_PORT, function (token) {
+    app1.listen(host, 0, uws.LIBUS_LISTEN_EXCLUSIVE_PORT, function (token) {
       token1 = token;
+      if (!token1) {
+        test.isTrue(false, 'could not listen for the first exclusive-port instance');
+        onComplete();
+        return;
+      }
+      const port = uws.us_socket_local_port(token1);
       // Only attempt the colliding listen after the first one settled,
       // so the result of app2 reflects the conflict and not a startup
       // race inside uws.
