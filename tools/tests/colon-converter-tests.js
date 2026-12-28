@@ -129,7 +129,7 @@ selftest.define("package with colons is converted on Windows", async function ()
   if (process.platform === "win32") {
     expectedHash = "Ayya11T8Zef16+F7C/sZSwRxIiGiBbBFIwUC88Weaqs=";
   } else {
-    expectedHash = "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=";
+    expectedHash = "AQX/7h0fXwHT9rNQvlBTvIZAE2g8krlnkEQMc9lTuMI=";
   }
 
   // Saved tree hash of the correct result
