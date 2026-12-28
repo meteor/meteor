@@ -6,6 +6,7 @@ on:
     paths:
       - 'tools/**'
       - 'scripts/**'
+      - 'packages/tools-core/**'
       - 'package.json'
       - '.github/workflows/unit-tests.yml'
   push:

@@ -362,7 +362,14 @@ export async function ensurePackageDependencies(params = {}) {
         ? `yarn add --dev ${specs.join(' ')}`
         : `meteor npm install --save-dev ${specs.join(' ')}`
     );
-    devOk = await installNpmDependency(specs, { cwd, dev: true, yarn });
+    devOk = await installNpmDependency(specs, {
+      cwd,
+      dev: true,
+      // Cold builds can load the plugin with NODE_ENV=production. Build tools
+      // must still be present on disk, not just saved in devDependencies.
+      includeDev: true,
+      yarn,
+    });
   }
 
   if (regularChanges.length > 0) {
@@ -377,7 +384,13 @@ export async function ensurePackageDependencies(params = {}) {
         ? `yarn add ${specs.join(' ')}`
         : `meteor npm install --save ${specs.join(' ')}`
     );
-    regularOk = await installNpmDependency(specs, { cwd, dev: false, yarn });
+    regularOk = await installNpmDependency(specs, {
+      cwd,
+      dev: false,
+      // A subsequent runtime install must not prune those build tools.
+      includeDev: true,
+      yarn,
+    });
   }
 
   const success = devOk && regularOk;
