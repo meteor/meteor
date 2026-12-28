@@ -26,58 +26,123 @@ import fs from 'node:fs';
 // search path.
 // ============================================================
 
-function createResolver(serverDir, item) {
-  const require = createRequire(path.join(serverDir, '_virtual.js'));
+function getItemDirs(serverDir, item, includeLocal = false) {
   const dirs = [];
   if (typeof item.node_modules === 'string') {
-    dirs.push(path.join(serverDir, item.node_modules));
+    dirs.push(path.resolve(serverDir, item.node_modules));
   } else if (item.node_modules && typeof item.node_modules === 'object') {
     for (const p of Object.keys(item.node_modules)) {
-      if (!item.node_modules[p].local) dirs.push(path.join(serverDir, p));
+      if (includeLocal || !item.node_modules[p].local) {
+        dirs.push(path.resolve(serverDir, p));
+      }
     }
   }
-  dirs.push(path.join(serverDir, 'node_modules'));
+  return dirs;
+}
 
-  function resolveInDirs(name) {
-    for (const dir of dirs) {
-      try {
-        return createRequire(path.join(dir, '_v.js')).resolve(name);
-      } catch (e) { continue; }
-    }
-    return null;
+function resolveInDirs(name, dirs) {
+  for (const dir of dirs) {
+    try {
+      return createRequire(path.join(dir, '_v.js')).resolve(name);
+    } catch (e) { continue; }
   }
+  return null;
+}
+
+function notFoundError(name, error) {
+  if (error) return error;
+  const err = new Error('Cannot find module ' + JSON.stringify(name));
+  err.code = 'MODULE_NOT_FOUND';
+  return err;
+}
+
+function createVirtualRequire(serverDir, programJson) {
+  const require = createRequire(path.join(serverDir, '_virtual.js'));
+  const serverNodeModules = path.join(serverDir, 'node_modules');
+  const packageDirsByName = Object.create(null);
+  const appDirs = [];
+
+  for (const item of programJson.load) {
+    const itemDirs = getItemDirs(serverDir, item, true);
+    if (!itemDirs.length || !item.path) continue;
+    if (item.path.startsWith('packages/') && item.path.endsWith('.js')) {
+      packageDirsByName[item.path.slice('packages/'.length, -'.js'.length)] = itemDirs;
+    } else if (item.path.startsWith('app/')) {
+      appDirs.push(...itemDirs);
+    }
+  }
+
+  function resolveVirtual(name) {
+    const diskPath = path.join(serverDir, 'npm' + name.replace(/:/g, '_'));
+    try {
+      return require.resolve(diskPath);
+    } catch (e) {}
+
+    const pkgMatch = /^\/node_modules\/meteor\/([^/]+)\/node_modules\/(.+)$/.exec(name);
+    if (pkgMatch) {
+      const pkgDirs = packageDirsByName[pkgMatch[1].replace(/:/g, '_')] || [];
+      return resolveInDirs(pkgMatch[2], [...pkgDirs, serverNodeModules]);
+    }
+
+    const subPath = name.slice('/node_modules/'.length);
+    return resolveInDirs(subPath, [...appDirs, serverNodeModules]);
+  }
+
+  function virtualNpmRequire(name, error) {
+    if (name.startsWith('/node_modules/')) {
+      const resolved = resolveVirtual(name);
+      if (resolved) return require(resolved);
+      throw notFoundError(name, error);
+    }
+    const resolved = resolveInDirs(name, [...appDirs, serverNodeModules]);
+    if (resolved) return require(resolved);
+    try { return require(name); } catch (e) {}
+    throw notFoundError(name, error);
+  }
+
+  virtualNpmRequire.resolve = function (name) {
+    if (name.startsWith('/node_modules/')) {
+      const resolved = resolveVirtual(name);
+      if (resolved) return resolved;
+      throw notFoundError(name);
+    }
+    const resolved = resolveInDirs(name, [...appDirs, serverNodeModules]);
+    if (resolved) return resolved;
+    return require.resolve(name);
+  };
+
+  return { virtualNpmRequire, resolveVirtual };
+}
+
+function createResolver(serverDir, item, resolveVirtual) {
+  const require = createRequire(path.join(serverDir, '_virtual.js'));
+  const dirs = [...getItemDirs(serverDir, item), path.join(serverDir, 'node_modules')];
 
   function meteorNpmRequire(name, error) {
     // Virtual absolute paths: /node_modules/meteor/X/node_modules/Y
     if (name.startsWith('/node_modules/')) {
-      const parts = name.split('/node_modules/');
-      const lastPart = parts[parts.length - 1];
-      const resolved = resolveInDirs(lastPart);
+      const resolved = resolveVirtual(name);
       if (resolved) return require(resolved);
-      const diskPath = path.join(serverDir, 'npm' + name);
-      if (fs.existsSync(diskPath)) return require(diskPath);
+      throw notFoundError(name, error);
     }
 
     // Normal module names
-    const resolved = resolveInDirs(name);
+    const resolved = resolveInDirs(name, dirs);
     if (resolved) return require(resolved);
 
     // Node builtins
     try { return require(name); } catch (e) {}
 
-    throw error || new Error('Cannot find module ' + JSON.stringify(name));
+    throw notFoundError(name, error);
   }
 
   meteorNpmRequire.resolve = function (name) {
     if (name.startsWith('/node_modules/')) {
-      const parts = name.split('/node_modules/');
-      const lastPart = parts[parts.length - 1];
-      const resolved = resolveInDirs(lastPart);
+      const resolved = resolveVirtual(name);
       if (resolved) return resolved;
-      const diskPath = path.join(serverDir, 'npm' + name);
-      if (fs.existsSync(diskPath)) return diskPath;
+      throw notFoundError(name);
     }
-    const resolved = resolveInDirs(name);
+    const resolved = resolveInDirs(name, dirs);
     if (resolved) return resolved;
     return require.resolve(name);
   };
@@ -191,9 +256,11 @@ export async function boot(serverDir) {
     }
   }
 
+  const { virtualNpmRequire, resolveVirtual } = createVirtualRequire(serverDir, programJson);
+  globalThis.npmRequire = virtualNpmRequire;
+
   function setBindings(item) {
-    const npmRequire = createResolver(serverDir, item);
-    globalThis.npmRequire = npmRequire;
+    const npmRequire = createResolver(serverDir, item, resolveVirtual);
     globalThis.Npm = { require: npmRequire };
     globalThis.Assets = createAssets(item.assets);
   }
@@ -206,9 +273,14 @@ export async function boot(serverDir) {
     await import(pathToFileURL(path.join(serverDir, item.path)).href);
   }
 
-  // The app is not necessarily the last entry in program.json.
+  // The app is not necessarily the last entry in program.json, and apps
+  // without server JS emit app/global-imports.js rather than app/app.js.
   // Keep explicit global lookups independent of package load order.
-  setBindings(programJson.load.find(item => item.path === 'app/app.js') || {});
+  const appItem =
+    programJson.load.find(item => item.path === 'app/app.js') ||
+    programJson.load.find(item => item.path && item.path.startsWith('app/')) ||
+    {};
+  setBindings(appItem);
 
   // Wait for core-runtime async queue (deferred package initialization)
   const ready = globalThis.Package['core-runtime'].waitUntilAllLoaded();

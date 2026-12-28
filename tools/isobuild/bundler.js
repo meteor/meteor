@@ -2547,7 +2547,12 @@ class JsImage {
 
       // Like the legacy boot wrapper, give each server file its own bindings.
       // Capture them during import, before core-runtime defers initialization.
-      const header = format === 'esm' ? 'const { Npm, Assets } = globalThis;\n' : '';
+      // Dynamic modules are raw function expressions wrapped in parentheses by
+      // dynamic-import's eval(), so they must not get a statement prefix.
+      const header =
+        format === 'esm' && !item.targetPath.startsWith('dynamic/')
+          ? 'const { Npm, Assets } = globalThis;\n'
+          : '';
 
       if (item.sourceMap) {
         const sourceMap = header

@@ -2,4 +2,5 @@
 # Npm.require() resolves per package, including namespaced packages.
 meteor-base
 webapp
+ecmascript
 test:npm-dep
