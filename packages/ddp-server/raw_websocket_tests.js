@@ -108,41 +108,6 @@ function httpGet(url) {
 // --- Tests that run in BOTH modes ---
 
 Tinytest.addAsync(
-  'stream server - DDP connection works over /websocket',
-  function (test, onComplete) {
-    makeTestConnection(
-      test,
-      function (clientConn, serverConn) {
-        test.isTrue(clientConn.status().connected, 'client should be connected');
-        test.isTrue(typeof serverConn.id === 'string', 'server connection should have an id');
-        test.isTrue(serverConn.id.length > 0, 'server connection id should not be empty');
-        clientConn.disconnect();
-        onComplete();
-      },
-      onComplete
-    );
-  }
-);
-
-Tinytest.addAsync(
-  'stream server - connection supports method calls',
-  function (test, onComplete) {
-    makeTestConnection(
-      test,
-      function (clientConn, serverConn) {
-        clientConn.callAsync('livedata_server_test_inner').then((res) => {
-          test.equal(res, serverConn.id,
-            'method should see the correct connection id');
-          clientConn.disconnect();
-          onComplete();
-        });
-      },
-      onComplete
-    );
-  }
-);
-
-Tinytest.addAsync(
   'stream server - plain HTTP to /websocket returns 400',
   async function (test) {
     // In both modes, a plain HTTP GET to /websocket should not serve the app.

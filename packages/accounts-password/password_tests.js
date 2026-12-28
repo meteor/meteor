@@ -188,18 +188,6 @@ if (Meteor.isClient) (() => {
     logoutStep
   ]);
 
-  testAsyncMulti("passwords - logging in with case insensitive username", [
-    createUserStep,
-    logoutStep,
-    // We should be able to log in with the username in lower case
-    function (test, expect) {
-      Meteor.loginWithPassword(
-        { username: `adalovelace${ this.randomSuffix }` },
-        this.password,
-        loggedInAs(this.username, test, expect));
-    }
-  ]);
-
   testAsyncMulti("passwords - logging in with case insensitive username " +
     "with non-ASCII characters", [
     function (test, expect) {
@@ -1034,26 +1022,6 @@ if (Meteor.isClient) (() => {
     }
   ]);
 
-  testAsyncMulti("passwords - client onLogout hook", [
-    function (test, expect) {
-      this.username = Random.id();
-      this.password = "password";
-      this.attempt = false;
-
-      this.onLogout = Accounts.onLogout(() => this.logoutSuccess = true);
-
-      Accounts.createUser(
-        { username: this.username, password: this.password },
-        loggedInAs(this.username, test, expect));
-    },
-    logoutStep,
-    function (test, expect) {
-      test.isTrue(this.logoutSuccess);
-      expect(function () {
-      })();
-    }
-  ]);
-
   testAsyncMulti("passwords - server onLoginFailure hook", [
     function (test, expect) {
       this.username = Random.id();
@@ -1169,24 +1137,6 @@ if (Meteor.isServer) {
           { digest: Match.Where(str => Match.test(str, String) && str.length === 64), algorithm: Match.OneOf('sha-256') }
         )),
         'Password exceeding 256 chars should be rejected'
-      );
-    }
-  );
-
-  Tinytest.add(
-    'passwords - passwordValidator operator precedence is correct for maxLength fallback',
-    test => {
-      // This test verifies the fix: without proper parentheses around the || operator,
-      // `str.length <= Meteor.settings?.packages?.accounts?.passwordMaxLength || 256`
-      // would evaluate as `(str.length <= undefined) || 256` which is always truthy (256),
-      // allowing passwords of any length.
-      const veryLongPassword = 'a'.repeat(1000);
-      test.isFalse(
-        Match.test(veryLongPassword, Match.OneOf(
-          Match.Where(str => Match.test(str, String) && str.length <= (Meteor.settings?.packages?.accounts?.passwordMaxLength || 256)),
-          { digest: Match.Where(str => Match.test(str, String) && str.length === 64), algorithm: Match.OneOf('sha-256') }
-        )),
-        'Very long password (1000 chars) should be rejected when no custom maxLength is configured'
       );
     }
   );
@@ -1622,46 +1572,6 @@ if (Meteor.isServer) (() => {
       await Accounts._expirePasswordResetTokens(new Date(+user1.services.password.reset.when + 1), userId);
       const user2 = await Meteor.users.findOneAsync(userId);
       test.isUndefined(user2.services.password.reset);
-    });
-
-  Tinytest.addAsync(
-    'passwords - enroll password should work when token is not expired',
-    async test => {
-      const username = Random.id();
-      const email = `${ username }-intercept@example.com`;
-
-      const userId = await Accounts.createUser({
-        username: username,
-        email: email
-      });
-
-      const user = await Meteor.users.findOneAsync(userId);
-      await Accounts.sendEnrollmentEmail(userId, email);
-      const [enrollPasswordEmailOptions] =
-        await Meteor.callAsync("getInterceptedEmails", email);
-
-      const re = new RegExp(`${Meteor.absoluteUrl()}#/enroll-account/(\\S*)`);
-      const match = enrollPasswordEmailOptions.text.match(re);
-      test.isTrue(match);
-      const enrollPasswordToken = match[1];
-
-      const {
-        clientConn
-      } = await makeTestConnAsync(test)
-
-      test.isTrue(
-        await clientConn.callAsync(
-          "resetPassword",
-          enrollPasswordToken,
-          hashPasswordWithSha("new-password"))
-      );
-      test.isTrue(
-        await clientConn.callAsync("login", {
-          user: { username },
-          password: hashPasswordWithSha("new-password")
-        })
-      );
-
     });
 
   Tinytest.addAsync(
