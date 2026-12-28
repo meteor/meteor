@@ -91,7 +91,7 @@
 # platform: only when the item is specific to an operating system
 - name: "platform: windows"
   color: "5319e7"
-  description: "Specific to Windows"
+  description: "Specific to Windows. On a pull request, plans Windows Selftest"
 
 # status: exactly one per open issue; `status: done` also marks approved pull requests held on purpose
 - name: "status: needs-triage"
@@ -151,9 +151,6 @@
 - name: "ci: full"
   color: "0e8a16"
   description: "Plan every CI suite, not only the ones the changes affect"
-- name: "ci: windows"
-  color: "0e8a16"
-  description: "Plan Windows Selftest along with the suites the changes affect"
 
 # Standalone labels, outside the facets
 - name: "experimental"

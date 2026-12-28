@@ -17,7 +17,7 @@ const CANARY_TEST_PACKAGE = 'base64';
 const DEFAULT_REACTIVITY_ORDER = 'changeStreams,polling';
 const MONGO_REACTIVITY_ORDERS = [DEFAULT_REACTIVITY_ORDER, 'oplog,polling'];
 const FULL_RUN_LABEL = 'ci: full';
-const WINDOWS_LABEL = 'ci: windows';
+const WINDOWS_LABEL = 'platform: windows';
 const RELEASE_BRANCH = /^release-\d+\.\d+(?:\.\d+)?$/;
 const CORE_TOOLING_PACKAGES = new Set([
   'meteor',
@@ -250,7 +250,13 @@ const TEST_TOOLS = {
   },
 };
 
-const WINDOWS_FILES = ['.github/workflows/windows-selftest.yml', 'scripts/windows/**'];
+const WINDOWS_FILES = [
+  '.github/workflows/windows-selftest.yml',
+  'scripts/windows/**',
+  '**/*.ps1',
+  '**/*.bat',
+  '**/*.cmd',
+];
 
 const WINDOWS_SELFTEST = {
   name: 'windows-selftest',

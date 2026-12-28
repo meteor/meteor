@@ -17,6 +17,9 @@ on:
       - 'packages/meteor/**'
       - 'packages/meteor-tool/**'
       - 'scripts/windows/**'
+      - '**/*.ps1'
+      - '**/*.bat'
+      - '**/*.cmd'
       - '.github/workflows/windows-selftest.yml'
 
   push:
