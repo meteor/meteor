@@ -9,6 +9,7 @@ const { cleanOmittedPaths, mergeSplitOverlap } = require("./lib/mergeRulesSplitO
 const { getMeteorAppSwcConfig } = require('./lib/swc.js');
 const HtmlRspackPlugin = require('./plugins/HtmlRspackPlugin.js');
 const { RequireExternalsPlugin } = require('./plugins/RequireExtenalsPlugin.js');
+const { AppDirectoryPlugin } = require('./plugins/AppDirectoryPlugin.js');
 const { AssetExternalsPlugin } = require('./plugins/AssetExternalsPlugin.js');
 const { MeteorRspackOutputPlugin, extractDelegatedExtensions } = require('./plugins/MeteorRspackOutputPlugin.js');
 const { generateEagerTestFile } = require("./lib/test.js");
@@ -98,7 +99,7 @@ function createCacheStrategy(
     cache: true,
     experiments: {
       cache: {
-        version: `cache-${mode}${(side && `-${side}`) || ""}`,
+        version: `cache-v4-${mode}${(side && `-${side}`) || ""}`,
         type: "persistent",
         storage: {
           type: "filesystem",
@@ -930,7 +931,11 @@ module.exports = async function (inMeteor = {}, argv = {}) {
       }),
     }),
   });
-  config.plugins = [meteorRspackOutputPlugin, ...(config.plugins || [])];
+  config.plugins = [
+    meteorRspackOutputPlugin,
+    ...(config.plugins || []),
+    new AppDirectoryPlugin({ projectDir, isClient }),
+  ];
 
   return [config];
 }
