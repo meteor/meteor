@@ -1064,154 +1064,7 @@ selftest.define("show readme excerpt", async function () {
   await run.expectExit(1);
 });
 
-selftest.define("tilde version constraints", [], async function () {
-  var s = new Sandbox();
-  await s.init();
-
-  s.set("METEOR_WATCH_PRIORITIZE_CHANGED", "false");
-
-  await s.createApp("tilde-app", "package-tests");
-  s.cd("tilde-app");
-
-  var run = s.run();
-
-  await run.match("tilde-app");
-  await run.match("proxy");
-  run.waitSecs(10);
-  await run.match("your app");
-  run.waitSecs(10);
-  await run.match("running at");
-  run.waitSecs(60);
-
-  var packages = s.read(".meteor/packages").replace(/\n*$/m, "\n");
-
-  function setTopLevelConstraint(constraint) {
-    s.write(
-      ".meteor/packages",
-      packages +
-        "tilde-constraints" +
-        (constraint ? "@" + constraint : "") +
-        "\n"
-    );
-  }
-
-  setTopLevelConstraint("");
-  await run.match(/tilde-constraints.*added, version 0\.4\.2/);
-  await run.match("tilde-constraints.js");
-  run.waitSecs(10);
-
-  setTopLevelConstraint("0.4.0");
-  await run.match("tilde-constraints.js");
-  await run.match("server restarted");
-  run.waitSecs(10);
-
-  setTopLevelConstraint("~0.4.0");
-  await run.match("tilde-constraints.js");
-  await run.match("server restarted");
-  run.waitSecs(10);
-
-  setTopLevelConstraint("0.4.3");
-  await run.match(
-    "error: No version of tilde-constraints satisfies all constraints"
-  );
-  run.waitSecs(10);
-
-  setTopLevelConstraint("~0.4.3");
-  await run.match(
-    "error: No version of tilde-constraints satisfies all constraints"
-  );
-  run.waitSecs(10);
-
-  setTopLevelConstraint("0.3.0");
-  await run.match("tilde-constraints.js");
-  await run.match("server restarted");
-  run.waitSecs(10);
-
-  setTopLevelConstraint("~0.3.0");
-  await run.match(
-    "error: No version of tilde-constraints satisfies all constraints"
-  );
-  run.waitSecs(10);
-
-  setTopLevelConstraint("0.5.0");
-  await run.match(
-    "error: No version of tilde-constraints satisfies all constraints"
-  );
-  run.waitSecs(10);
-
-  setTopLevelConstraint("~0.5.0");
-  await run.match(
-    "error: No version of tilde-constraints satisfies all constraints"
-  );
-  run.waitSecs(10);
-
-  s.write(".meteor/packages", packages);
-  await run.match(/tilde-constraints.*removed/);
-  run.waitSecs(10);
-
-  s.write(".meteor/packages", packages + "tilde-dependent\n");
-  await run.match(/tilde-constraints.*added, version 0\.4\.2/);
-  await run.match(/tilde-dependent.*added, version 0\.1\.0/);
-  await run.match("tilde-constraints.js");
-  await run.match("tilde-dependent.js");
-  run.waitSecs(10);
-
-  var depPackageJsPath = "packages/tilde-dependent/package.js";
-  var depPackageJs = s.read(depPackageJsPath);
-
-  function setDepConstraint(constraint) {
-    s.write(
-      depPackageJsPath,
-      depPackageJs.replace(
-        /tilde-constraints[^"]*/g, // Syntax highlighting hack: "
-        "tilde-constraints" + (constraint ? "@" + constraint : "")
-      )
-    );
-  }
-
-  setDepConstraint("0.4.0");
-  await run.match("tilde-constraints.js");
-  await run.match("tilde-dependent.js");
-  await run.match("server restarted");
-  run.waitSecs(10);
-
-  setDepConstraint("~0.4.0");
-  await run.match("tilde-constraints.js");
-  await run.match("tilde-dependent.js");
-  await run.match("server restarted");
-  run.waitSecs(10);
-
-  setDepConstraint("0.3.0");
-  await run.match("tilde-constraints.js");
-  await run.match("tilde-dependent.js");
-  await run.match("server restarted");
-  run.waitSecs(10);
-
-  // TODO The rest of these tests should cause version conflicts, but it
-  // seems like version constraints between local packages are ignored,
-  // which is a larger (preexisting) problem we should investigate.
-  /*
-  setDepConstraint("=0.4.0");
-  await run.match("error: No version of tilde-constraints satisfies all constraints");
-  run.waitSecs(10);
-
-  setDepConstraint("~0.3.0");
-  await run.match("error: No version of tilde-constraints satisfies all constraints");
-  run.waitSecs(10);
-
-  setDepConstraint("0.4.3");
-  await run.match("error: No version of tilde-constraints satisfies all constraints");
-  run.waitSecs(10);
-
-  setDepConstraint("~0.4.3");
-  await run.match("error: No version of tilde-constraints satisfies all constraints");
-  run.waitSecs(10);
-  */
-
-  await run.stop();
-});
-
-selftest.define("override version constraints", [], async function () {
+selftest.define("tilde and override version constraints", [], async function () {
   var s = new Sandbox();
   await s.init();
 
@@ -1262,86 +1115,22 @@ selftest.define("override version constraints", [], async function () {
   await run.match(/override-constraints.*added, version 1\.5\.3/);
   await checkRestarted();
 
-  setTopLevelConstraint("1.4.0");
+  // The constraint table is in the package-version-parser and
+  // constraint-solver package tests. These edits check that constraints in
+  // .meteor/packages and package.js reach the solver.
+  setTopLevelConstraint("~1.5.0");
   await checkRestarted();
-
-  setTopLevelConstraint("1.4.0!");
-  await checkRestarted();
-
-  setTopLevelConstraint("=1.5.3");
-  await checkRestarted();
-
-  setTopLevelConstraint("=1.5.3!");
-  await checkRestarted();
-
-  async function checkNoSatisfyingVersion() {
-    await run.match(
-      "error: No version of override-constraints satisfies all constraints"
-    );
-    run.waitSecs(10);
-  }
 
   setTopLevelConstraint("~1.4.0");
-  await checkNoSatisfyingVersion();
-
-  setTopLevelConstraint("~1.4.0!");
-  await checkNoSatisfyingVersion();
-
-  setTopLevelConstraint("1.6.0");
-  await checkNoSatisfyingVersion();
-
-  setTopLevelConstraint("1.6.0!");
-  await checkNoSatisfyingVersion();
-
-  setTopLevelConstraint("1.5.4");
-  await checkNoSatisfyingVersion();
-
-  setTopLevelConstraint("1.5.4!");
-  await checkNoSatisfyingVersion();
-
-  setTopLevelConstraint("~1.4.0||=1.5.3");
-  await checkRestarted();
-
-  setTopLevelConstraint("~1.4.0||=1.5.3!");
-  await checkRestarted();
-
-  // The ! applies to the whole || disjunction, not just the rightmost
-  // individual constraint (~1.4.0). This would fail if ~1.4.0 won.
-  setTopLevelConstraint("1.5.0||~1.4.0!");
-  await checkRestarted();
-
-  // Different major versions, but at least one of them works.
-  setTopLevelConstraint("1.5.0||0.4.0!");
-  await checkRestarted();
-
-  async function checkInvalidConstraint() {
-    await run.match(".meteor/packages: Invalid constraint string");
-    run.waitSecs(10);
-  }
+  await run.match(
+    "error: No version of override-constraints satisfies all constraints"
+  );
+  run.waitSecs(10);
 
   setTopLevelConstraint("!");
-  await checkInvalidConstraint();
+  await run.match(".meteor/packages: Invalid constraint string");
+  run.waitSecs(10);
 
-  // Reset to something that works in between invalid tests.
-  setTopLevelConstraint("1.5.3");
-  await checkRestarted();
-
-  async function checkInvalidSemver() {
-    await run.match(".meteor/packages: Version string must look like semver");
-    run.waitSecs(10);
-  }
-
-  setTopLevelConstraint("5!");
-  await checkInvalidSemver();
-
-  // Reset to something that works in between invalid tests.
-  setTopLevelConstraint("1.5.3");
-  await checkRestarted();
-
-  setTopLevelConstraint("1.5!");
-  await checkInvalidSemver();
-
-  // Add the conflicting package.
   packages += "override-conflicts@1.0.0\n";
   setTopLevelConstraint("1.5.3");
   await run.match(/override-conflicts.*added, version 1\.0\.1/);
@@ -1357,78 +1146,17 @@ selftest.define("override version constraints", [], async function () {
     );
   }
 
-  setConflictingConstraint('api.use("override-constraints");');
+  setConflictingConstraint('api.use("override-constraints@~1.5.0");');
   await checkRestarted();
 
-  setConflictingConstraint('api.use("override-constraints@1.5.0");');
-  await checkRestarted();
-
-  setConflictingConstraint('api.imply("override-constraints@1.5.0");');
-  await checkRestarted();
-
-  setConflictingConstraint('api.use("override-constraints@=1.4.0");');
+  setConflictingConstraint('api.use("override-constraints@~1.4.0");');
   await run.match(
-    "Constraint override-constraints@=1.4.0 is not satisfied by " +
-      "override-constraints 1.5.3"
-  );
-  run.waitSecs(10);
-
-  setTopLevelConstraint("1.5.0!");
-  await checkRestarted();
-
-  // Constraints imposed elsewhere are still enforced as minimums, so the
-  // @1.5.0! override syntax can't do anything about this constraint:
-  setConflictingConstraint('api.use("override-constraints@1.6.0");');
-  await run.match(
-    "Constraint override-constraints@1.6.0 is not satisfied by " +
-      "override-constraints 1.5.3"
-  );
-  run.waitSecs(10);
-
-  setConflictingConstraint('api.use("override-constraints@1.5.0");');
-  await checkRestarted();
-
-  setTopLevelConstraint("1.5.3");
-  await checkRestarted();
-
-  setConflictingConstraint('api.use("override-constraints@0.9.0");');
-  await run.match(
-    "Constraint override-constraints@0.9.0 is not satisfied by " +
-      "override-constraints 1.5.3"
-  );
-  run.waitSecs(10);
-
-  setTopLevelConstraint("0.9.0||1.5.3");
-  await run.match(
-    "Constraint override-constraints@0.9.0 is not satisfied by " +
+    "Constraint override-constraints@~1.4.0 is not satisfied by " +
       "override-constraints 1.5.3"
   );
   run.waitSecs(10);
 
   setTopLevelConstraint("1.4.0!");
-  await checkRestarted();
-
-  setTopLevelConstraint("~1.5.0!");
-  await checkRestarted();
-
-  setTopLevelConstraint("=1.5.3!");
-  await checkRestarted();
-
-  setTopLevelConstraint("1.5.3");
-  await run.match(
-    "Constraint override-constraints@0.9.0 is not satisfied by " +
-      "override-constraints 1.5.3"
-  );
-  run.waitSecs(10);
-
-  setTopLevelConstraint("");
-  await run.match(
-    "Constraint override-constraints@0.9.0 is not satisfied by " +
-      "override-constraints 1.5.3"
-  );
-  run.waitSecs(10);
-
-  setConflictingConstraint("// PLACEHOLDER");
   await checkRestarted();
 
   await run.stop();
