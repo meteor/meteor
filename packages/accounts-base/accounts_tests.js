@@ -340,21 +340,18 @@ Tinytest.addAsync('accounts - remove other tokens', async (test) => {
     ;
 
     await conns[0].callAsync('removeOtherTokens');
-    simplePoll(async () => {
-        let tokens = [];
+    const otherLoggedOut = await waitUntil(async () => {
+        const tokens = [];
         for (const conn of conns) {
           tokens.push(await conn.callAsync('getCurrentLoginToken'));
         }
         return !tokens[1] &&
           tokens[0] === Accounts._hashLoginToken(stampedTokens[0].token);
       },
-      () => { // success
-        conns.forEach(conn => conn.disconnect());
-      },
-      () => { // timed out
-        throw new Error("accounts - remove other tokens timed out");
-      }
-    );
+      { description: 'accounts - remove other tokens' }
+    ).then(() => true, () => false);
+    conns.forEach(conn => conn.disconnect());
+    test.isTrue(otherLoggedOut, 'the other connection kept its login token');
   }
 );
 
