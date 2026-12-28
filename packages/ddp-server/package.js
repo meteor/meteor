@@ -1,6 +1,6 @@
 Package.describe({
   summary: "Meteor's latency-compensated distributed data server",
-  version: '3.6.3',
+  version: '3.7.0-beta365.0',
   documentation: null,
 });
 

@@ -1,6 +1,6 @@
 Package.describe({
   summary: "JavaScript minifier",
-  version: "3.3.3",
+  version: "3.3.4-beta365.0",
 });
 
 Npm.depends({

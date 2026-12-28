@@ -1,6 +1,6 @@
 Package.describe({
   summary: "Send email messages",
-  version: "3.2.1",
+  version: "4.0.0-beta365.0",
 });
 
 Npm.depends({

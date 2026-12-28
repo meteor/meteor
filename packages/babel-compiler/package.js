@@ -1,7 +1,7 @@
 Package.describe({
   name: "babel-compiler",
   summary: "Parser/transpiler for ECMAScript 2015+ syntax",
-  version: '7.15.2',
+  version: '7.15.3-beta365.0',
   devOnly: true,
 });
 
