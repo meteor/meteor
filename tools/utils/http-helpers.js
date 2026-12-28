@@ -38,6 +38,11 @@ class ConcatStream extends Writable {
     return this.chunks[0];
   }
 
+  reset() {
+    this.chunks = [];
+    this.size = 0;
+  }
+
   end(force = false) {
     // Override the Writable#end method to ignore any .end() calls for
     // this stream, since we likely want to resume the download later.
@@ -444,6 +449,7 @@ Object.assign(exports, {
       ? options.retryDelaySecs : 5;
 
     const masterProgress = options.progress;
+    const callerOnRequest = options.onRequest;
     const outputStream = new ConcatStream();
 
     async function attempt(triesRemaining = maxAttempts, startAt = 0) {
@@ -465,14 +471,26 @@ Object.assign(exports, {
         return await httpHelpers.request({
           outputStream,
           ...options,
+          onRequest(req) {
+            // A server that ignores Range replies 200 with the whole body.
+            req.on('response', response => {
+              if (startAt > 0 && response.statusCode === 200) {
+                outputStream.reset();
+              }
+            });
+
+            if (_.isFunction(callerOnRequest)) {
+              callerOnRequest(req);
+            }
+          },
         });
 
       } catch (e) {
         const size = outputStream.size;
-        const useTry = size === startAt;
+        const useTry = size <= startAt;
         const change = size - startAt;
 
-        if (!useTry || triesRemaining > 0) {
+        if (!useTry || triesRemaining > 1) {
           if (useTry) {
             Console.debug(`Request failed, ${triesRemaining - 1} attempts left`);
           } else {
