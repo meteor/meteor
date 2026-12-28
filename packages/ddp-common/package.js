@@ -23,4 +23,6 @@ Package.onUse(function (api) {
 
 Package.onTest(function (api) {
   // XXX we should write unit tests for heartbeat
+  api.use(["ddp-common", "ecmascript", "tinytest"]);
+  api.addFiles("utils_tests.js");
 });
