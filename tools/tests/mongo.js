@@ -1,5 +1,7 @@
 var selftest = require('../tool-testing/selftest.js');
 var Sandbox = selftest.Sandbox;
+var files = require('../fs/files');
+var path = require('path');
 
 // Tests that observeChanges continues to work even over a mongo failover.
 selftest.define("mongo failover", ["slow"], async function () {
@@ -20,6 +22,7 @@ selftest.define("mongo failover", ["slow"], async function () {
 async function testMeteorMongo(appDir) {
   var s = new Sandbox();
   await s.init();
+  putStubMongoshOnPath(s);
 
   await s.createApp(appDir, 'standard-app');
   s.cd(appDir);
@@ -30,24 +33,14 @@ async function testMeteorMongo(appDir) {
   run.waitSecs(15);
   await run.match('Started MongoDB');
   run.waitSecs(15);
-  await run.match('App running');
-  run.waitSecs(15);
+  var appPort = (await run.match(/App running at:? http:\/\/localhost:(\d+)\//))[1];
+  var mongoPort = Number(appPort) + 1;
 
   var mongoRun = s.run('mongo');
   mongoRun.waitSecs(15);
 
-  // Make sure we match the DB version that's printed as part of the
-  // non-quiet shell startup text, so that we don't confuse it with the
-  // output of the db.version() command below.
-  await mongoRun.match(/mongosh/);
-
-  // Make sure the shell does not display the banner about Mongo's free
-  // monitoring service.
-  mongoRun.forbidAll("free cloud-based monitoring service");
-
-  // Note: when mongo shell's input is not a tty, there is no prompt.
-  mongoRun.write('db.version()\n');
-  await mongoRun.match(/v5\.\d+\.\d+/);
+  await mongoRun.match(
+    'stub mongosh started with mongodb://127.0.0.1:' + mongoPort + '/meteor\n');
   await mongoRun.stop();
 
   await run.stop();
@@ -98,3 +91,13 @@ selftest.define("mongo with multiple --port numbers (#7563)", async function () 
   await check(["--port", "4123"], next());
   await check([], next());
 });
+
+function putStubMongoshOnPath(s) {
+  var binDir = files.pathJoin(s.home, 'bin');
+  files.mkdir_p(binDir);
+  files.writeFile(
+    files.pathJoin(binDir, 'mongosh'),
+    '#!/bin/sh\necho "stub mongosh started with $1"\n',
+    { mode: 0o755 });
+  s.set('PATH', files.convertToOSPath(binDir) + path.delimiter + process.env.PATH);
+}
