@@ -40,7 +40,10 @@ machine, or use isolated containers as CI does.
 By default, app tests pack `npm-packages/meteor-rspack` and install the tarball
 into each app, including pnpm workspaces. This tests the published package layout
 with the current source and works on a fresh checkout. Set `NPM_LINK_RSPACK=false`
-to test the published package; CI uses that setting on `release-*` branches.
+to test the published package. CI uses that setting on `release-*` branches.
+Release E2E also keeps the compiler from the published dev bundle and the
+app's `babel-compiler` pin. The CLI compiler must match the release source
+version. Other pull requests still exercise local Babel changes.
 The lazy Blaze route test packs the checkout on pull requests while the
 adapter is still at 3.0.0. The manual Release CI run checks that route with
 the published adapter.
