@@ -2043,8 +2043,8 @@ if (Meteor.isServer) (() => {
       await Meteor.users.removeAsync(userId);
     });
 
-  // Changing or resetting the password must revoke outstanding verification
-  // links, like it does for reset links, so they can't log the user in.
+  // Reset and enrollment links can coexist. Changing the password through
+  // either link must also revoke the other one.
   for (const route of [
     'changePassword',
     'setPasswordAsync',
@@ -2053,14 +2053,21 @@ if (Meteor.isServer) (() => {
     'enroll',
   ]) {
     Tinytest.addAsync(
-      `passwords - verify email should not work after ${ route }`,
+      `passwords - revoke pending email links after ${ route }`,
       async test => {
         const email = `${ Random.id() }-intercept@example.com`;
         const userId =
           await Accounts.createUser({ email, password: hashPasswordWithSha('old-password') });
-        const { token } = await Accounts.generateVerificationToken(userId, email);
         const { clientConn } = await makeTestConnAsync(test);
         try {
+          const newPassword = hashPasswordWithSha('new-password');
+          const { token: verificationToken } =
+            await Accounts.generateVerificationToken(userId, email);
+          const { token: resetToken } = await Accounts.generateResetToken(
+            userId, email, 'resetPassword');
+          const { token: enrollToken } = await Accounts.generateResetToken(
+            userId, email, 'enrollAccount');
+
           if (route === 'changePassword') {
             await clientConn.callAsync('login', {
               user: { email },
@@ -2069,29 +2076,35 @@ if (Meteor.isServer) (() => {
             await clientConn.callAsync(
               'changePassword',
               hashPasswordWithSha('old-password'),
-              hashPasswordWithSha('new-password')
+              newPassword
             );
           } else if (route === 'resetPassword' || route === 'enroll') {
-            const { token: resetToken } = await Accounts.generateResetToken(
-              userId,
-              email,
-              route === 'enroll' ? 'enrollAccount' : 'resetPassword'
-            );
             await clientConn.callAsync(
-              'resetPassword', resetToken, hashPasswordWithSha('new-password'));
+              'resetPassword',
+              route === 'enroll' ? enrollToken : resetToken,
+              newPassword
+            );
           } else {
             await Accounts.setPasswordAsync(
               userId, 'new-password', { logout: route === 'setPasswordAsync' });
           }
-          const loginTokenCount = async () =>
-            (await Meteor.users.findOneAsync(userId)).services.resume?.loginTokens?.length || 0;
-          const loginTokensBefore = await loginTokenCount();
 
+          const { services } = await Meteor.users.findOneAsync(userId);
+          test.isUndefined(services.password.enroll, 'Enrollment token still present');
+          test.isUndefined(services.password.reset, 'Reset token still present');
+          const loginTokensBefore = services.resume?.loginTokens?.length || 0;
+
+          const unusedToken = route === 'enroll' ? resetToken : enrollToken;
           await test.throwsAsync(
-            async () => await clientConn.callAsync('verifyEmail', token),
+            () => clientConn.callAsync('resetPassword', unusedToken, newPassword),
+            /Token expired/
+          );
+          await test.throwsAsync(
+            () => clientConn.callAsync('verifyEmail', verificationToken),
             /Verify email link expired/
           );
-          test.equal(await loginTokenCount(), loginTokensBefore);
+          const user = await Meteor.users.findOneAsync(userId);
+          test.equal(user.services.resume?.loginTokens?.length || 0, loginTokensBefore);
 
           const { token: newToken } = await Accounts.generateVerificationToken(userId, email);
           const result = await clientConn.callAsync('verifyEmail', newToken);

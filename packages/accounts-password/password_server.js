@@ -403,6 +403,21 @@ Accounts.setUsername = async (userId, newUsername) => {
     }
   };
 
+// Revoke pending links in the same write as a password change. Rehashing
+// the same password during login should leave these links alone.
+const getPasswordChangeUpdate = async newPassword => {
+  const { $set, $unset } = await getUpdatorForUserPassword(newPassword);
+  return {
+    $set,
+    $unset: {
+      ...$unset,
+      "services.password.reset": 1,
+      "services.password.enroll": 1,
+      "services.email.verificationTokens": 1
+    }
+  };
+};
+
 // Let the user change their own password if they know the old
 // password. `oldPassword` and `newPassword` should be objects with keys
 // `digest` and `algorithm` (representing the SHA256 of the password).
@@ -440,20 +455,14 @@ Meteor.methods(
       // be tricky, so we'll settle for just replacing all tokens other than
       // the one for the current connection.
       const currentToken = Accounts._getLoginToken(this.connection.id);
-      const updator = await getUpdatorForUserPassword(newPassword);
+      const update = await getPasswordChangeUpdate(newPassword);
 
       await Meteor.users.updateAsync(
         { _id: this.userId },
         {
-          $set: updator.$set,
+          ...update,
           $pull: {
             "services.resume.loginTokens": { hashedToken: { $ne: currentToken } }
-          },
-          // Pending email verification links would still log the user in.
-          $unset: {
-            "services.password.reset": 1,
-            "services.email.verificationTokens": 1,
-            ...updator.$unset
           }
         }
       );
@@ -486,17 +495,13 @@ Accounts.setPasswordAsync =
       throw new Meteor.Error(403, "User not found");
     }
 
-    let updator = await getUpdatorForUserPassword(newPlaintextPassword);
-    updator.$unset = updator.$unset || {};
-    updator.$unset["services.password.reset"] = 1;
-    // Pending email verification links would still log the user in.
-    updator.$unset["services.email.verificationTokens"] = 1;
+    const update = await getPasswordChangeUpdate(newPlaintextPassword);
 
     if (options.logout) {
-      updator.$unset["services.resume.loginTokens"] = 1;
+      update.$unset["services.resume.loginTokens"] = 1;
     }
 
-    await Meteor.users.updateAsync({ _id: user._id }, updator);
+    await Meteor.users.updateAsync({ _id: user._id }, update);
   };
 
 ///
@@ -810,55 +815,18 @@ Meteor.methods(
             const resetToOldToken = () =>
               Accounts._setLoginToken(connectionUserId, this.connection, oldToken);
 
-            const updator = await getUpdatorForUserPassword(newPassword);
+            const update = await getPasswordChangeUpdate(newPassword);
+            update.$set["emails.$.verified"] = true;
 
             try {
-              // Update the user record by:
-              // - Changing the password to the new one
-              // - Forgetting about the reset token or enroll token that was just used
-              // - Forgetting about pending email verification tokens, which would
-              //   otherwise still log the user in after the password change
-              // - Verifying their email, since they got the password reset via email.
-              let affectedRecords = {};
-              // if reason is enroll then check services.password.enroll.token field for affected records
-              if (isEnroll) {
-                affectedRecords = await Meteor.users.updateAsync(
-                  {
-                    _id: user._id,
-                    "emails.address": email,
-                    "services.password.enroll.token": token
-                  },
-                  {
-                    $set: {
-                      "emails.$.verified": true,
-                      ...updator.$set
-                    },
-                    $unset: {
-                      "services.password.enroll": 1,
-                      "services.email.verificationTokens": 1,
-                      ...updator.$unset
-                    }
-                  });
-              }
-              else {
-                affectedRecords = await Meteor.users.updateAsync(
-                  {
-                    _id: user._id,
-                    "emails.address": email,
-                    "services.password.reset.token": token
-                  },
-                  {
-                    $set: {
-                      "emails.$.verified": true,
-                      ...updator.$set
-                    },
-                    $unset: {
-                      "services.password.reset": 1,
-                      "services.email.verificationTokens": 1,
-                      ...updator.$unset
-                    }
-                  });
-              }
+              // The submitted link must still be valid when the password is written.
+              const tokenField = isEnroll
+                ? "services.password.enroll.token"
+                : "services.password.reset.token";
+              const affectedRecords = await Meteor.users.updateAsync(
+                { _id: user._id, "emails.address": email, [tokenField]: token },
+                update
+              );
               if (affectedRecords !== 1)
                 return {
                   userId: user._id,
