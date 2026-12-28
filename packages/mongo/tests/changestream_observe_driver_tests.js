@@ -4024,6 +4024,192 @@ Tinytest.addAsync(
   }
 );
 
+Tinytest.addAsync(
+  'changestream - the event reader keeps MongoDB 6.0 support after the hello check',
+  async test => {
+    const mongo = defaultMongo();
+    const admin = mongo.db.admin;
+    const reasons = mongo._changeStreamServerReasons;
+    try {
+      for (const [version, expected] of [
+        ['5.0.0', false], ['6.0.0', true], ['6.0.8', true],
+        ['7.0.0', true], ['8.0.0', true], ['unknown', false],
+      ]) {
+        mongo._changeStreamServerReasons = undefined;
+        mongo.db.admin = function () {
+          const result = admin.call(this);
+          result.serverInfo = async () => ({ version });
+          return result;
+        };
+        const c = makeCollection();
+        const handle = await c.find({}).observeChanges({ added() {} });
+        try {
+          test.equal(isChangeStreamDriver(handle), expected, `server ${version}`);
+        } finally {
+          await handle.stop();
+        }
+      }
+    } finally {
+      mongo.db.admin = admin;
+      mongo._changeStreamServerReasons = reasons;
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - the next observer retries a support check that threw (#14895)',
+  async test => {
+    const remote = new MongoInternals.RemoteCollectionDriver(process.env.MONGO_URL);
+    const { db } = remote.mongo;
+    const dbCommand = db.command;
+    let failNextHello = true;
+    db.command = async function (command, options) {
+      if (command?.hello && failNextHello) {
+        failNextHello = false;
+        throw new Error('simulated temporary hello failure');
+      }
+      return dbCommand.call(this, command, options);
+    };
+    const observeNewCollection = () =>
+      new Mongo.Collection('changestream_test_' + Random.id(), { _driver: remote })
+        .find({})
+        .observeChanges({ added() {} });
+    const handles = [];
+    try {
+      handles.push(await observeNewCollection());
+      test.isFalse(isChangeStreamDriver(handles[0]), 'the observer whose check threw falls back');
+      handles.push(await observeNewCollection());
+      test.isTrue(isChangeStreamDriver(handles[1]), 'the next observer uses Change Streams once the check succeeds');
+    } finally {
+      try {
+        for (const handle of handles) await handle.stop();
+      } finally {
+        await remote.mongo.close();
+      }
+    }
+  }
+);
+
+// Atlas Free and Flex reply to ping without operationTime and lack
+// getDefaultRWConcern, but their hello replies do include operationTime.
+// Delaying hello gives a test time to write before the stream's start time is
+// read.
+const emulateAtlasProxy = (mongo, { helloHasOperationTime = true, helloDelayMs = 0 } = {}) => {
+  const { db, client } = mongo;
+  const calls = { getDefaultRWConcern: 0 };
+  const dbCommand = db.command;
+  db.command = async function (command, options) {
+    if (command?.hello) await new Promise(r => setTimeout(r, helloDelayMs));
+    const result = await dbCommand.call(this, command, options);
+    if (command?.ping || (command?.hello && !helloHasOperationTime)) {
+      const { operationTime, $clusterTime, ...reply } = result;
+      return reply;
+    }
+    return result;
+  };
+  const clientDb = client.db;
+  client.db = function (name, options) {
+    const target = clientDb.call(this, name, options);
+    if (name === 'admin') {
+      const adminCommand = target.command;
+      target.command = async function (command, opts) {
+        if (command?.getDefaultRWConcern) {
+          calls.getDefaultRWConcern++;
+          throw Object.assign(new Error('command not found'), {
+            code: 59,
+            codeName: 'CommandNotFound',
+          });
+        }
+        return adminCommand.call(this, command, opts);
+      };
+    }
+    return target;
+  };
+  return calls;
+};
+
+for (const helloHasOperationTime of [true, false]) {
+  Tinytest.addAsync(
+    `changestream - fence does not hang when ping omits operationTime and hello ${
+      helloHasOperationTime ? 'includes' : 'omits'
+    } it (#14872)`,
+    async function (test) {
+      const remote = new MongoInternals.RemoteCollectionDriver(process.env.MONGO_URL);
+      emulateAtlasProxy(remote.mongo, { helloHasOperationTime, helloDelayMs: 300 });
+      const c = new Mongo.Collection('changestream_test_' + Random.id(), { _driver: remote });
+      const other = new Mongo.Collection('changestream_test_' + Random.id(), { _driver: remote });
+      const added = [];
+      const fence = new DDPServer._WriteFence();
+      let handle;
+      let observing;
+      try {
+        await DDPServer._CurrentWriteFence.withValue(fence, async () => {
+          observing = c.find({}).observeChanges({
+            added: (id, fields) => added.push(fields),
+          });
+          // Write once the observer listens for writes but before its stream is open.
+          test.isTrue(
+            await waitFor(() => Object.keys(remote.mongo._observeMultiplexers).length > 0, 5000, 5),
+            'the observer must be registered before the write'
+          );
+          await c.insertAsync({ n: 'during-start' });
+          // Move the server past that write, so a stream starting now never delivers it.
+          await other.insertAsync({ n: 'unrelated' });
+          handle = await observing;
+        });
+
+        const fired = await Promise.race([
+          fence.armAndWait().then(() => true),
+          new Promise(r => setTimeout(() => r(false), 3000)),
+        ]);
+        test.isTrue(fired, 'the fence must not wait for an unrelated later write');
+        test.isTrue(added.some(f => f.n === 'during-start'), 'the observer must see the write');
+        test.equal(isChangeStreamDriver(handle), helloHasOperationTime);
+        if (helloHasOperationTime) {
+          test.isTrue(
+            handle._multiplexer._observeDriver._sharedStream?._startAtOperationTime,
+            'the stream must not start at whatever time the server opens it'
+          );
+        }
+      } finally {
+        try {
+          await (handle ?? await observing?.catch(() => null))?.stop();
+        } finally {
+          await remote.mongo.close();
+        }
+      }
+    }
+  );
+}
+
+Tinytest.addAsync(
+  'changestream - a server without getDefaultRWConcern is only asked for it once (#14872)',
+  async function (test) {
+    const remote = new MongoInternals.RemoteCollectionDriver(process.env.MONGO_URL);
+    const calls = emulateAtlasProxy(remote.mongo);
+    const handles = [];
+    try {
+      for (let i = 0; i < 2; i++) {
+        const c = new Mongo.Collection('changestream_test_' + Random.id(), { _driver: remote });
+        await c.insertAsync({ n: i });
+        const added = [];
+        handles.push(await c.find({}).observeChanges({
+          added: (id, fields) => added.push(fields),
+        }));
+        test.isTrue(isChangeStreamDriver(handles[i]));
+        test.equal(added, [{ n: i }]);
+      }
+      test.equal(calls.getDefaultRWConcern, 1);
+    } finally {
+      try {
+        for (const handle of handles) await handle.stop();
+      } finally {
+        await remote.mongo.close();
+      }
+    }
+  }
+);
+
 // ============================================================================
 // TRANSLATION BOUNDARY TESTS
 //

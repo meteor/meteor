@@ -261,7 +261,8 @@ export class ChangeStreamObserveDriver {
 
     if (
       readPreferenceMode !== 'primary' ||
-      (readConcernLevel && !['local', 'majority'].includes(readConcernLevel))
+      (readConcernLevel && !['local', 'majority'].includes(readConcernLevel)) ||
+      (!readConcernLevel && this._mongoHandle._lacksGetDefaultRWConcern)
     ) {
       return this._captureSnapshotBoundary();
     }
@@ -319,6 +320,9 @@ export class ChangeStreamObserveDriver {
         readConcern,
       };
     } catch (error) {
+      if (error.code === 59 || error.codeName === 'CommandNotFound') {
+        this._mongoHandle._lacksGetDefaultRWConcern = true;
+      }
       Meteor._debug('Failed to resolve ChangeStream snapshot read concern:', error.message);
       await this._closeSnapshotSession(session);
       return this._captureSnapshotBoundary();
@@ -330,11 +334,11 @@ export class ChangeStreamObserveDriver {
     // operationTime were either dispatched before this driver joined or will
     // be represented by the initial snapshot.
     try {
-      const pingRes = await this._mongoHandle.db.command(
-        { ping: 1 },
+      const hello = await this._mongoHandle.db.command(
+        { hello: 1 },
         session ? { session } : undefined
       );
-      return { session, operationTime: pingRes?.operationTime, readConcern };
+      return { session, operationTime: hello?.operationTime, readConcern };
     } catch (error) {
       Meteor._debug('Failed to establish ChangeStream caught-up floor:', error.message);
       // Best-effort: without the floor we only lose the fast-path release.

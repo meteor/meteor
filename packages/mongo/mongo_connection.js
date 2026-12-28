@@ -1048,53 +1048,54 @@ MongoConnection.prototype._observeChanges = async function (
           let localMatcher;
           const reasons = [];
 
-          if (this._supportsChangeStreams === undefined) {
-            const serverReasons = [];
+          if (this._changeStreamServerReasons) {
+            reasons.push(...this._changeStreamServerReasons);
+          } else {
+            // Concurrent first observers share one check, so the reasons are logged once.
+            this._changeStreamSupportCheck ??= (async () => {
+              const serverReasons = [];
 
-            try {
-              // Change Streams require MongoDB 6+ and replica set or sharded cluster
-              const admin = this.db.admin();
-              const serverInfo = await admin.serverInfo();
-              const isMasterPromise = admin.command({ isMaster: 1 });
-              const versionString = serverInfo.version || 'unknown';
-              const versionParts = versionString.split('.').map(Number);
-              const major = Number.isFinite(versionParts[0]) ? versionParts[0] : 0;
+              try {
+                const admin = this.db.admin();
+                const serverInfo = await admin.serverInfo();
+                const versionString = serverInfo.version || 'unknown';
+                const versionParts = versionString.split('.').map(Number);
+                const major = Number.isFinite(versionParts[0]) ? versionParts[0] : 0;
 
-              // Check MongoDB version (6+)
-              const hasMinVersion = major >= 6;
+                // This line keeps its event-based reader and MongoDB 6.0 support.
+                if (major < 6) {
+                  serverReasons.push(`Change Streams require MongoDB 6+ (current ${versionString})`);
+                } else {
+                  // Check if we're running on a replica set or sharded cluster.
+                  // `hello.isWritablePrimary` is true on a standalone too (it only means
+                  // the node accepts writes), so it is NOT a replica-set signal:
+                  // including it made standalone deployments select Change Streams
+                  // and then fail at watch() with "$changeStream is only supported
+                  // on replica sets". `setName` is the replica-set signal.
+                  const hello = await this.db.command({ hello: 1 });
+                  const isReplicaSet = Boolean(hello.setName || hello.secondary);
+                  const isSharded = hello.msg === 'isdbgrid';
 
-              if (!hasMinVersion) {
-                serverReasons.push(`Change Streams feature require MongoDB 6+ (current ${versionString})`);
-              } else {
-                // Check if we're running on a replica set or sharded cluster.
-                // `isMaster.ismaster` is true on a standalone too (it only means
-                // the node accepts writes), so it is NOT a replica-set signal:
-                // including it made standalone deployments select Change Streams
-                // and then fail at watch() with "$changeStream is only supported
-                // on replica sets". `setName` is the replica-set signal.
-                const isMaster = await isMasterPromise;
-                const isReplicaSet = Boolean(isMaster.setName || isMaster.secondary);
-                const isSharded = isMaster.msg === 'isdbgrid';
-
-                if (!(isReplicaSet || isSharded)) {
-                  serverReasons.push('Change Streams require a replica set or sharded cluster');
+                  if (!(isReplicaSet || isSharded)) {
+                    serverReasons.push('Change Streams require a replica set or sharded cluster');
+                  } else if (!hello.operationTime) {
+                    // Stream starts and fence floors come from hello's operationTime. Atlas Free and Flex omit it from ping.
+                    serverReasons.push('Change Streams require hello replies to include operationTime');
+                  }
                 }
+                // Not reached when a check throws, so the next observer retries after a temporary error.
+                this._changeStreamServerReasons = serverReasons;
+              } catch (error) {
+                Meteor._debug("Error checking Change Stream support:", error);
+                serverReasons.push(`Error checking Change Stream support: ${error.message}`);
               }
-            } catch (error) {
-              Meteor._debug("Error checking Change Stream support:", error);
-              serverReasons.push(`Error checking Change Stream support: ${error.message}`);
-            }
 
-            this._changeStreamServerReasons = serverReasons;
-            this._supportsChangeStreams = serverReasons.length === 0;
-          }
-
-          if (!this._supportsChangeStreams) {
-            if (this._changeStreamServerReasons?.length) {
-              reasons.push(...this._changeStreamServerReasons);
-            } else {
-              reasons.push('Change Streams not supported by MongoDB deployment');
-            }
+              if (serverReasons.length) {
+                Meteor._debug(`Change Streams unavailable, using the next reactivity driver: ${serverReasons.join('; ')}`);
+              }
+              return serverReasons;
+            })().finally(() => { this._changeStreamSupportCheck = null; });
+            reasons.push(...await this._changeStreamSupportCheck);
           }
 
           if (ordered) {
