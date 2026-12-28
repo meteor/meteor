@@ -47,6 +47,7 @@
     "lint:fix": "oxlint --fix --ignore-path .oxlintignore .",
     "install:unit": "cd tools/unit-tests && npm install",
     "test:unit": "cd tools/unit-tests && npm test",
+    "pretest:dynamic-import": "npm install --no-save --no-package-lock --no-audit --no-fund --prefix packages/modules-runtime/.npm/package install@0.13.0",
     "test:dynamic-import": "node --test packages/dynamic-import/request-batches-tests.js packages/dynamic-import/access-key-tests.js",
     "install:e2e": "cd tools/e2e-tests && npm install && npx playwright install --with-deps chromium chromium-headless-shell",
     "test:e2e": "cd tools/e2e-tests && npm test -- ",

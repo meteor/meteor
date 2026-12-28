@@ -13,6 +13,7 @@ on:
       - 'packages/tools-core/**'
       - 'npm-packages/meteor-rspack/**'
       - 'packages/dynamic-import/**'
+      - 'packages/modules-runtime/package.js'
       - 'package.json'
       - '.github/workflows/unit-tests.yml'
       - '.github/workflows/cleanup-runners.yml'
