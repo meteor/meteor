@@ -2146,7 +2146,7 @@ const setsEqual = function (a, b) {
 
 // This test is duplicated below (with some changes) for async upserts that go
 // over the network.
-  Meteor.isServer ? [true, false] : [true].forEach(function(minimongo) {
+  (Meteor.isServer ? [true, false] : [true]).forEach(function(minimongo) {
     [true, false].forEach(function(useUpdate) {
       [true, false].forEach(function(useDirectCollection) {
         Tinytest.addAsync(
@@ -2391,8 +2391,8 @@ const setsEqual = function (a, b) {
 // the Mongo.Collection and the MongoConnection.
 //
 // XXX Rewrite with testAsyncMulti, that would simplify things a lot!
-  Meteor.isServer ? [false] : [true, false].forEach(function(useNetwork) {
-    useNetwork ? [false] : [true, false].forEach(function(useDirectCollection) {
+  (Meteor.isServer ? [false] : [true, false]).forEach(function(useNetwork) {
+    (useNetwork ? [false] : [true, false]).forEach(function(useDirectCollection) {
       [true, false].forEach(function(useUpdate) {
         Tinytest.addAsync(
           asyncUpsertTestName(
@@ -2713,7 +2713,7 @@ const setsEqual = function (a, b) {
     });
   }
 
-  Meteor.isServer ? [true, false] : [true].forEach(function(minimongo) {
+  (Meteor.isServer ? [true, false] : [true]).forEach(function(minimongo) {
     [true, false].forEach(function(useUpdate) {
       Tinytest.addAsync(
         'mongo-livedata - ' +
@@ -4729,9 +4729,9 @@ Tinytest.addAsync('mongo-livedata - publish with $geoIntersects returns correct 
   if (Meteor.isClient) {
     onComplete();
   }
+});
 
-
-
+if (Meteor.isServer) {
   // ============================================================================
   // BUG REGRESSION: ObjectID fields with projection
   // When a cursor uses a projection and a document field contains a MongoDB
@@ -4747,7 +4747,6 @@ Tinytest.addAsync('mongo-livedata - publish with $geoIntersects returns correct 
   Tinytest.addAsync(
     'mongo-livedata - projection preserves ObjectID field type on initial add',
     async function (test) {
-      if (Meteor.isClient) return;
       const coll = new Mongo.Collection('projObjIdInitial' + Random.id());
 
       const refId = new Mongo.ObjectID();
@@ -4782,7 +4781,6 @@ Tinytest.addAsync('mongo-livedata - publish with $geoIntersects returns correct 
   Tinytest.addAsync(
     'mongo-livedata - projection preserves ObjectID field type on insert event',
     async function (test) {
-      if (Meteor.isClient) return;
       const coll = new Mongo.Collection('projObjIdInsert' + Random.id());
 
       const output = [];
@@ -4820,7 +4818,6 @@ Tinytest.addAsync('mongo-livedata - publish with $geoIntersects returns correct 
   Tinytest.addAsync(
     'mongo-livedata - projection preserves ObjectID field type on update event',
     async function (test) {
-      if (Meteor.isClient) return;
       const coll = new Mongo.Collection('projObjIdUpdate' + Random.id());
 
       const firstRefId = new Mongo.ObjectID();
@@ -4862,4 +4859,4 @@ Tinytest.addAsync('mongo-livedata - publish with $geoIntersects returns correct 
       handle.stop();
     }
   );
-});
+}
