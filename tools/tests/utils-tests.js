@@ -1,7 +1,11 @@
 var selftest = require('../tool-testing/selftest.js');
 var utils = require('../utils/utils.js');
 
-import { sha1 } from '../fs/watch';
+var files = require('../fs/files');
+
+import assert from 'node:assert/strict';
+import { randomBytes } from 'crypto';
+import { createServer } from 'http';
 import httpHelpers from '../utils/http-helpers';
 
 selftest.define('subset generator', async function () {
@@ -166,59 +170,44 @@ selftest.define("parse url", async function () {
   });
 });
 
-selftest.define("resume downloads", ['net'], async function () {
-  // A reasonably big file that (I think) should take more than 1s to download
-  // and that we know the size of
-  const url = 'https://warehouse.meteor.com/builds/EXSxwGqYjjJKh3WMJ/1467929945102/DRyKg3bYHL/babel-compiler-6.8.4-os+web.browser+web.cordova.tgz';
+selftest.define("resume downloads", async function () {
+  const body = randomBytes(300 * 1024);
+  const requestedRanges = [];
 
-  let interruptCount = 0;
-  let bytesSinceLastInterrupt = 0;
-
-  const resumedPromise = Promise.resolve().then(
-    () => httpHelpers.getUrlWithResuming({
-      url: url,
-      encoding: null,
-      retryDelaySecs: 1,
-      onRequest(request) {
-        request.on("data", chunk => {
-          bytesSinceLastInterrupt += chunk.length
-          if (bytesSinceLastInterrupt > 500000) {
-            bytesSinceLastInterrupt = 0;
-            ++interruptCount;
-            request.emit('error', 'pretend-http-error');
-            request.emit('end');
-            request.abort();
-          }
-        });
-      }
-    })
-  );
-
-  const normalPromise = Promise.resolve().then(
-    () => httpHelpers.getUrl({
-      url,
-      encoding: null,
-    })
-  );
+  // Closes the connection 100 KiB into each of the first two responses.
+  const server = createServer((req, res) => {
+    const { range } = req.headers;
+    requestedRanges.push(range);
+    const rest = body.subarray(range ? Number(/^bytes=(\d+)-$/.exec(range)[1]) : 0);
+    res.writeHead(range ? 206 : 200, { "Content-Length": rest.length });
+    if (requestedRanges.length <= 2) {
+      res.write(rest.subarray(0, 100 * 1024), () => res.socket.end());
+    } else {
+      res.end(rest);
+    }
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${server.address().port}/`;
 
   try {
-    await Promise.all([
-      resumedPromise,
-      normalPromise,
-    ]).then(async bodies => {
-      selftest.expectTrue(interruptCount > 1);
+    const downloaded = await httpHelpers.getUrlWithResuming({
+      url,
+      encoding: null,
+      retryDelaySecs: 0,
+    });
 
-      await selftest.expectEqual(
-        bodies[0].length,
-        bodies[1].length
-      );
-
-      await selftest.expectEqual(
-        sha1(bodies[0]),
-        sha1(bodies[1])
-      );
-    })
-  } catch (e) {
-    // it trows a string pretend-http-error
+    await selftest.expectEqual(requestedRanges.length, 3);
+    selftest.expectTrue(requestedRanges[0] === undefined);
+    selftest.expectTrue(/^bytes=[1-9]\d*-$/.test(requestedRanges[1]));
+    selftest.expectTrue(/^bytes=[1-9]\d*-$/.test(requestedRanges[2]));
+    selftest.expectTrue(downloaded.equals(body));
+  } finally {
+    await new Promise(resolve => server.close(resolve));
   }
+
+  // Nothing listens on the port now, so every attempt fails.
+  await assert.rejects(
+    httpHelpers.getUrlWithResuming({ url, maxAttempts: 1, retryDelaySecs: 0 }),
+    files.OfflineError
+  );
 });
