@@ -3,6 +3,7 @@
 // the transport mode (SockJS or raw WebSocket).
 
 const http = Npm.require('http');
+const net = Npm.require('net');
 
 const disableSockJS = !!process.env.DISABLE_SOCKJS ||
   (process.env.DDP_TRANSPORT && process.env.DDP_TRANSPORT !== 'sockjs');
