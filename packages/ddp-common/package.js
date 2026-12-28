@@ -1,6 +1,6 @@
 Package.describe({
   summary: "Code shared beween ddp-client and ddp-server",
-  version: "1.4.6",
+  version: "1.4.7-beta365.0",
   documentation: null,
 });
 
