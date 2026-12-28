@@ -42,6 +42,10 @@ or use the equivalent iOS script to let Meteor resolve both plugins through
 installed versions. WebApp must also match the plugin version in the checkout.
 Publish that version before updating the pin in `packages/webapp`.
 
+On pull requests from `release-*`, both native CI jobs enable this mode
+and keep the published Babel compiler in the dev bundle. Other pull requests
+and nightly runs use the checkout plugin.
+
 ## Layout
 
 | Path | Purpose |

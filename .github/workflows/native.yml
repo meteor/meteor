@@ -10,6 +10,9 @@ concurrency:
   group: native-${{ github.ref }}-${{ github.event.label.name }}
   cancel-in-progress: true
 
+env:
+  METEOR_NATIVE_USE_RELEASE_PACKAGES: ${{ startsWith(github.head_ref, 'release-') }}
+
 jobs:
   android:
     if: >-
@@ -28,6 +31,7 @@ jobs:
           cache: npm
       - name: Prepare checkout Babel packages
         id: checkout-babel
+        if: env.METEOR_NATIVE_USE_RELEASE_PACKAGES != 'true'
         uses: ./.github/actions/prepare-checkout-babel
       - uses: actions/setup-java@v5
         with:
@@ -87,6 +91,7 @@ jobs:
           cache: npm
       - name: Prepare checkout Babel packages
         id: checkout-babel
+        if: env.METEOR_NATIVE_USE_RELEASE_PACKAGES != 'true'
         uses: ./.github/actions/prepare-checkout-babel
       - name: Install Maestro
         run: |

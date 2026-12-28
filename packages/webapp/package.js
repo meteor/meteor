@@ -24,7 +24,7 @@ Npm.strip({
 
 // whitelist plugin is now included in the core
 Cordova.depends({
-  "cordova-plugin-meteor-webapp": "2.0.5",
+  "cordova-plugin-meteor-webapp": "2.0.6-beta.0",
 });
 
 Package.onUse(function (api) {
