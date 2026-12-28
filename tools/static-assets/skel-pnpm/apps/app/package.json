@@ -15,7 +15,7 @@
     "meteor-node-stubs": "^1.2.33"
   },
   "devDependencies": {
-    "@meteorjs/rspack": "^3.0.0",
+    "@meteorjs/rspack": "^3.1.0-beta.0",
     "@rsdoctor/rspack-plugin": "^1.6.4",
     "@rspack/cli": "^2.2.7",
     "@rspack/core": "^2.2.7",
