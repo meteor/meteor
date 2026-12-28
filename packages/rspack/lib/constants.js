@@ -7,7 +7,8 @@ import path from 'path';
 
 export const DEFAULT_RSPACK_VERSION = '1.7.1';
 
-export const DEFAULT_METEOR_RSPACK_VERSION = '2.0.1';
+export const DEFAULT_METEOR_RSPACK_VERSION = '2.0.2-beta.0';
+export const METEOR_RSPACK_2_2_VERSION = '2.2.1-beta.0';
 
 export const DEFAULT_METEOR_RSPACK_REACT_HMR_VERSION = '1.4.3';
 

@@ -34,6 +34,7 @@ const {
 const {
   DEFAULT_RSPACK_VERSION,
   DEFAULT_METEOR_RSPACK_VERSION,
+  METEOR_RSPACK_2_2_VERSION,
   DEFAULT_METEOR_RSPACK_REACT_HMR_VERSION,
   GLOBAL_STATE_KEYS,
 } = require('./constants');
@@ -62,6 +63,7 @@ async function ensureDependenciesInstalled(dependencies, globalStateKey, package
       versionRequirement: dep.version,
       semverCondition: dep.semverCondition || 'gte',
       existenceOnly: dep.existenceOnly,
+      checkNodeModules: dep.checkNodeModules,
     })
   );
 
@@ -71,7 +73,7 @@ async function ensureDependenciesInstalled(dependencies, globalStateKey, package
   if (allDepsToInstall.length > 0) {
     let devDepsSuccess = true;
     let regularDepsSuccess = true;
-    let devDepsStrings = [];
+    let devInstallCommand;
     let regularDepsStrings = [];
 
     // Display a header for the installation process
@@ -88,8 +90,6 @@ async function ensureDependenciesInstalled(dependencies, globalStateKey, package
     // Install dev dependencies
     const devDepsToInstall = allDepsToInstall.filter(dep => dep.dev === true || dep.dev == null);
     if (devDepsToInstall.length > 0) {
-      devDepsStrings = devDepsToInstall.map(dep => `${dep.name}@${dep.version}`);
-
       // Log progress for dev dependencies
       logProgress(
         `=> 🔧 Installing ${devDepsToInstall.length} dev dependenc${
@@ -97,14 +97,29 @@ async function ensureDependenciesInstalled(dependencies, globalStateKey, package
         }...`
       );
 
-      devDepsSuccess = await installNpmDependency(devDepsStrings, {
-        cwd: appDir,
-        dev: true,
-        // Cold builds can load the plugin with NODE_ENV=production. Build tools
-        // must still be present on disk, not just saved in devDependencies.
-        includeDev: true,
-        yarn: isYarnProj,
-      });
+      // npm and Yarn apply the exact flag to the whole command. Keep the
+      // adapter separate so other build tools retain their normal ranges.
+      for (const exact of [false, true]) {
+        const specs = devDepsToInstall
+          .filter(dep => Boolean(dep.exact) === exact)
+          .map(dep => `${dep.name}@${dep.version}`);
+        if (!specs.length) continue;
+        devDepsSuccess = await installNpmDependency(specs, {
+          cwd: appDir,
+          dev: true,
+          exact,
+          // Cold production builds also need build tools on disk.
+          includeDev: true,
+          yarn: isYarnProj,
+        });
+        if (!devDepsSuccess) {
+          const command = isYarnProj
+            ? `yarn add --dev${exact ? ' --exact' : ''}`
+            : `meteor npm install -D${exact ? ' --save-exact' : ''}`;
+          devInstallCommand = `${command} ${specs.join(' ')}`;
+          break;
+        }
+      }
     }
 
     // Install regular dependencies
@@ -135,10 +150,7 @@ async function ensureDependenciesInstalled(dependencies, globalStateKey, package
 
       logError(`=> ❌ Failed to install ${packageName}`);
 
-      if (!devDepsSuccess && devDepsStrings.length > 0) {
-        const devInstallCommand = isYarnProj 
-          ? `yarn add --dev ${devDepsStrings.join(' ').trim()}`
-          : `meteor npm install -D ${devDepsStrings.join(' ').trim()}`;
+      if (devInstallCommand) {
         logError(`   For dev dependencies, run: ${devInstallCommand}`);
       }
 
@@ -179,10 +191,23 @@ async function ensureDependenciesInstalled(dependencies, globalStateKey, package
  * @throws {Error} If Rspack installation fails
  */
 export async function ensureRspackInstalled() {
+  // A fresh install of ^2.0.2-beta.0 can resolve to the unpatched 2.2.0.
+  // Keep 2.0 apps on their own patch and upgrade newer installs in place.
+  const newerAdapter = checkNpmDependencyVersion('@meteorjs/rspack', {
+    cwd: getMeteorAppDir(),
+    versionRequirement: '2.1.0-0',
+    checkNodeModules: true,
+  });
   const dependencies = [
     { name: '@rspack/cli', version: DEFAULT_RSPACK_VERSION, semverCondition: 'gte', dev: true },
     { name: '@rspack/core', version: DEFAULT_RSPACK_VERSION, semverCondition: 'gte', dev: true },
-    { name: '@meteorjs/rspack', version: DEFAULT_METEOR_RSPACK_VERSION, semverCondition: 'gte', dev: true },
+    {
+      name: '@meteorjs/rspack',
+      version: newerAdapter ? METEOR_RSPACK_2_2_VERSION : DEFAULT_METEOR_RSPACK_VERSION,
+      checkNodeModules: true,
+      exact: true,
+      dev: true,
+    },
     { name: '@swc/helpers', version: DEFAULT_METEOR_RSPACK_SWC_HELPERS_VERSION, semverCondition: 'gte', dev: false },
     { name: '@rsdoctor/rspack-plugin', version: DEFAULT_RSDOCTOR_RSPACK_PLUGIN_VERSION, semverCondition: 'gte', dev: true },
   ];
