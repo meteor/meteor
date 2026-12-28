@@ -64,7 +64,7 @@ type MeteorEnv = Record<string, any> & {
    * @returns A Meteor-Rspack config fragment
    * @example ...Meteor.configureNativeAddonExternalization({ enabled: true, forceBundle: ['package'] })
    */
-  configureNativeAddonExternalization: (
+  configureNativeAddonExternalization?: (
     options?: NativeAddonExternalizationOptions
   ) => Record<string, object>;
   /**
@@ -147,13 +147,18 @@ type MeteorEnv = Record<string, any> & {
   ) => Record<string, object>;
 }
 
-export type ConfigFactory = (
-  env: MeteorEnv,
+type FactoryFor<Env> = (
+  env: Env,
   argv: Record<string, any>
 ) => MeteorRspackConfig;
 
+// Existing callers can supply a 3.0 environment. The adapter always installs
+// the native addon helper before calling a factory passed to defineConfig.
+export type ConfigFactory = FactoryFor<MeteorEnv>;
+type RuntimeEnv = MeteorEnv & Required<Pick<MeteorEnv, 'configureNativeAddonExternalization'>>;
+
 export function defineConfig(
-  factory: ConfigFactory
+  factory: FactoryFor<RuntimeEnv>
 ): ReturnType<typeof _rspackDefineConfig>;
 
 /**
