@@ -100,6 +100,9 @@ async function ensureDependenciesInstalled(dependencies, globalStateKey, package
       devDepsSuccess = await installNpmDependency(devDepsStrings, {
         cwd: appDir,
         dev: true,
+        // Cold builds can load the plugin with NODE_ENV=production. Build tools
+        // must still be present on disk, not just saved in devDependencies.
+        includeDev: true,
         yarn: isYarnProj,
       });
     }
@@ -119,6 +122,8 @@ async function ensureDependenciesInstalled(dependencies, globalStateKey, package
       regularDepsSuccess = await installNpmDependency(regularDepsStrings, {
         cwd: appDir,
         dev: false,
+        // A subsequent runtime install must not prune those build tools.
+        includeDev: true,
         yarn: isYarnProj,
       });
     }

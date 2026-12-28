@@ -6,6 +6,8 @@ on:
     paths:
       - 'tools/**'
       - 'scripts/**'
+      - 'packages/tools-core/**'
+      - 'packages/rspack/lib/dependencies.js'
       - 'package.json'
       - '.github/workflows/unit-tests.yml'
   push:

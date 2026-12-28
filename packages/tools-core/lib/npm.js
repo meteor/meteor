@@ -143,12 +143,17 @@ export function checkNpmBinaryExists(binary, options = {}) {
  * @param {string|string[]} dependencies - The npm dependency or dependencies to install
  * @param {Object} [options] - Options for the installation
  * @param {boolean} [options.dev=false] - If true, install as a dev dependency
+ * @param {boolean} [options.includeDev=false] - Include npm development dependencies even in production
  * @param {boolean} [options.exact=false] - If true, install with exact version
  * @param {boolean} [options.isMeteorCommand=false] - If true, prepends 'npm' to the args for meteor command
  * @returns {string[]} Array of arguments for the npm install command
  */
 function buildNpmInstallArgs(dependencies, options = {}) {
   const args = options.isMeteorCommand ? ['npm', 'install'] : ['install'];
+
+  if (options.includeDev) {
+    args.push('--include=dev');
+  }
 
   // Add flags based on options
   if (options.dev) {
@@ -232,6 +237,7 @@ function executeCommand(command, args, options) {
  * @param {string} [options.cwd] - Current working directory (defaults to process.cwd())
  * @param {boolean} [options.dev=false] - If true, install as a dev dependency
  * @param {boolean} [options.exact=false] - If true, install with exact version
+ * @param {boolean} [options.includeDev=false] - Include npm development dependencies even in production
  * @param {boolean} [options.yarn=false] - If true, use yarn instead of npm
  * @returns {Promise<boolean>} A promise that resolves to true if installation succeeded, false otherwise
  */
