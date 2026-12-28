@@ -7,6 +7,10 @@ export type ObserveHandleCallbackInternal = '_added' | '_addedBefore' | '_change
 
 export type Callback<T = any> = (...args: T[]) => Promise<void> | void;
 
+declare const Meteor: {
+  bindEnvironment<T>(fn: Callback<T>, onException: (error: Error) => never): Callback<T>;
+};
+
 // Observers share drivers, so each callback must keep the environment of its own observe call.
 const bindCallback = <T>(callback: Callback<T>): Callback<T> =>
   Meteor.bindEnvironment(callback, (error: Error) => { throw error; });
