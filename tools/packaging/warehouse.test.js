@@ -12,14 +12,20 @@ jest.mock('../fs/files', () => {
     exists: fs.existsSync,
     readFile: fs.readFileSync,
     mkdir_p: dir => fs.mkdirSync(dir, { recursive: true }),
+    writeFile: fs.writeFileSync,
+    symlink: fs.symlinkSync,
+    extractTarGz: jest.fn(),
     OfflineError: class OfflineError {},
   };
 });
 
 jest.mock('../utils/http-helpers.js', () => ({
   request: jest.fn(async () => ({ response: { statusCode: 404 } })),
+  getUrl: jest.fn(),
+  getUrlWithResuming: jest.fn(),
 }));
 
+const files = require('../fs/files');
 const httpHelpers = require('../utils/http-helpers.js');
 const warehouse = require('./warehouse');
 
@@ -79,6 +85,55 @@ describe('legacy release in the warehouse', () => {
       expect(httpHelpers.request).toHaveBeenCalledWith(
         expect.stringContaining('/releases/' + name + '.release.json'));
     });
+});
+
+describe('legacy release on the warehouse server', () => {
+  const manifest = { tools: 'def', packages: { livedata: '123' } };
+  const tarballs = {
+    '/tools/def/meteor-tools-def-Linux_x86_64.tar.gz': Buffer.from('tools'),
+    '/packages/livedata/123/livedata-123-Linux_x86_64.tar.gz': Buffer.from('livedata'),
+  };
+  let platform;
+  let extracted;
+
+  beforeEach(() => {
+    platform = jest.spyOn(warehouse, '_platform').mockReturnValue('Linux_x86_64');
+    httpHelpers.request.mockResolvedValueOnce({
+      response: { statusCode: 200 },
+      body: JSON.stringify(manifest),
+    });
+    const serve = async options => {
+      const { pathname } = new URL(options.url || options);
+      if (!(pathname in tarballs)) {
+        throw new Error('Not found: ' + pathname);
+      }
+      return tarballs[pathname];
+    };
+    httpHelpers.getUrl.mockImplementation(serve);
+    httpHelpers.getUrlWithResuming.mockImplementation(serve);
+
+    extracted = new Map();
+    files.extractTarGz.mockImplementation(async (tarball, dir) => {
+      await new Promise(setImmediate);
+      fs.mkdirSync(dir, { recursive: true });
+      extracted.set(dir, tarball);
+    });
+  });
+
+  afterEach(() => {
+    platform.mockRestore();
+  });
+
+  test('its tools and packages are unpacked before the release is installed', async () => {
+    await expect(warehouse.ensureReleaseExistsAndReturnManifest('0.8.3', true))
+      .resolves.toEqual(manifest);
+
+    expect(extracted.get(path.join(warehouseDir, 'tools', 'def')))
+      .toEqual(Buffer.from('tools'));
+    expect(extracted.get(path.join(warehouseDir, 'packages', 'livedata', '123')))
+      .toEqual(Buffer.from('livedata'));
+    expect(warehouse.realReleaseExistsInWarehouse('0.8.3')).toBe(true);
+  });
 });
 
 describe('release names that do not name one warehouse entry', () => {
