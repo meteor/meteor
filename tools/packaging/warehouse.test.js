@@ -89,9 +89,11 @@ describe('legacy release in the warehouse', () => {
 
 describe('legacy release on the warehouse server', () => {
   const manifest = { tools: 'def', packages: { livedata: '123' } };
-  const tarballs = {
+  const notices = JSON.stringify([{ release: '0.8.3', notices: ['note'] }]);
+  const served = {
     '/tools/def/meteor-tools-def-Linux_x86_64.tar.gz': Buffer.from('tools'),
     '/packages/livedata/123/livedata-123-Linux_x86_64.tar.gz': Buffer.from('livedata'),
+    '/releases/0.8.3.notices.json': notices,
   };
   let platform;
   let extracted;
@@ -104,10 +106,10 @@ describe('legacy release on the warehouse server', () => {
     });
     const serve = async options => {
       const { pathname } = new URL(options.url || options);
-      if (!(pathname in tarballs)) {
+      if (!(pathname in served)) {
         throw new Error('Not found: ' + pathname);
       }
-      return tarballs[pathname];
+      return served[pathname];
     };
     httpHelpers.getUrl.mockImplementation(serve);
     httpHelpers.getUrlWithResuming.mockImplementation(serve);
@@ -124,7 +126,7 @@ describe('legacy release on the warehouse server', () => {
     platform.mockRestore();
   });
 
-  test('its tools and packages are unpacked before the release is installed', async () => {
+  test('its tools, packages and notices are stored before the release is installed', async () => {
     await expect(warehouse.ensureReleaseExistsAndReturnManifest('0.8.3', true))
       .resolves.toEqual(manifest);
 
@@ -133,6 +135,8 @@ describe('legacy release on the warehouse server', () => {
     expect(extracted.get(path.join(warehouseDir, 'packages', 'livedata', '123')))
       .toEqual(Buffer.from('livedata'));
     expect(warehouse.realReleaseExistsInWarehouse('0.8.3')).toBe(true);
+    expect(fs.readFileSync(path.join(warehouseDir, 'releases', '0.8.3.notices.json'), 'utf8'))
+      .toBe(notices);
   });
 });
 
