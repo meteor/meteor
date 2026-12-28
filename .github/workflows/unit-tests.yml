@@ -7,6 +7,7 @@ on:
       - 'tools/**'
       - 'scripts/**'
       - 'packages/tools-core/**'
+      - 'npm-packages/meteor-rspack/**'
       - 'package.json'
       - '.github/workflows/unit-tests.yml'
   push:
@@ -34,6 +35,9 @@ jobs:
 
       - name: Install unit test deps
         run: npm run install:unit
+
+      - name: Test Rspack directory rules
+        run: node --test npm-packages/meteor-rspack/test/*.test.js
 
       - name: Run unit tests
         run: npm run test:unit
