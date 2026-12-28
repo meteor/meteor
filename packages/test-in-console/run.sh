@@ -47,7 +47,7 @@ export PATH="$METEOR_HOME:$PATH"
 # Avoid colliding with other jobs on a shared runner. TEST_PORT can override
 # the selected port when debugging locally.
 if [ -z "${TEST_PORT:-}" ]; then
-  TEST_PORT=$(node -e 'const s=require("net").createServer();s.listen(0,"127.0.0.1",()=>{const p=s.address().port;s.close(()=>console.log(p))})') || exit 1
+  TEST_PORT=$(node packages/test-in-console/find-port.js) || exit 1
 fi
 export URL="http://127.0.0.1:${TEST_PORT}/"
 export METEOR_PACKAGE_DIRS='packages/deprecated'

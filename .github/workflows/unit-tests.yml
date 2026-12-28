@@ -7,6 +7,7 @@ on:
       - 'tools/**'
       - 'scripts/**'
       - 'packages/tools-core/**'
+      - 'packages/test-in-console/find-port.js'
       - 'npm-packages/meteor-rspack/**'
       - 'packages/rspack/lib/dependencies.js'
       - 'package.json'
