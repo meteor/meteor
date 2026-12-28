@@ -7,6 +7,14 @@ export type ObserveHandleCallbackInternal = '_added' | '_addedBefore' | '_change
 
 export type Callback<T = any> = (...args: T[]) => Promise<void> | void;
 
+declare const Meteor: {
+  bindEnvironment<T>(fn: Callback<T>, onException: (error: Error) => never): Callback<T>;
+};
+
+// Observers share drivers, so each callback must keep the environment of its own observe call.
+const bindCallback = <T>(callback: Callback<T>): Callback<T> =>
+  Meteor.bindEnvironment(callback, (error: Error) => { throw error; });
+
 /**
  * The "observe handle" returned from observeChanges.
  * Contains a reference to an ObserveMultiplexer.
@@ -32,14 +40,14 @@ export class ObserveHandle<T = any> {
 
     multiplexer.callbackNames().forEach((name: ObserveHandleCallback) => {
       if (callbacks[name]) {
-        this[`_${name}` as ObserveHandleCallbackInternal] = callbacks[name];
+        this[`_${name}` as ObserveHandleCallbackInternal] = bindCallback(callbacks[name]);
         return;
       }
 
       if (name === "addedBefore" && callbacks.added) {
-        this._addedBefore = async function (id, fields, before) {
+        this._addedBefore = bindCallback(async function (id, fields, before) {
           await callbacks.added(id, fields);
-        };
+        });
       }
     });
 
