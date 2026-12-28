@@ -170,44 +170,87 @@ selftest.define("parse url", async function () {
   });
 });
 
+// Runs fn against a local server and returns the Range header of each request.
+async function requestedRanges(handler, fn) {
+  const ranges = [];
+  const server = createServer((req, res) => {
+    ranges.push(req.headers.range);
+    handler(req, res, ranges.length);
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  try {
+    await fn(`http://127.0.0.1:${server.address().port}/`);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+  return ranges;
+}
+
+// Sends the first 100 KiB of a response, then closes the connection.
+function interrupt(res, bytes) {
+  res.writeHead(res.statusCode, { "Content-Length": bytes.length });
+  res.write(bytes.subarray(0, 100 * 1024), () => res.socket.end());
+}
+
 selftest.define("resume downloads", async function () {
   const body = randomBytes(300 * 1024);
-  const requestedRanges = [];
+  let downloaded;
 
-  // Closes the connection 100 KiB into each of the first two responses.
-  const server = createServer((req, res) => {
+  const ranges = await requestedRanges((req, res, count) => {
     const { range } = req.headers;
-    requestedRanges.push(range);
     const rest = body.subarray(range ? Number(/^bytes=(\d+)-$/.exec(range)[1]) : 0);
-    res.writeHead(range ? 206 : 200, { "Content-Length": rest.length });
-    if (requestedRanges.length <= 2) {
-      res.write(rest.subarray(0, 100 * 1024), () => res.socket.end());
+    res.statusCode = range ? 206 : 200;
+    if (count <= 2) {
+      interrupt(res, rest);
     } else {
       res.end(rest);
     }
-  });
-  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-  const url = `http://127.0.0.1:${server.address().port}/`;
-
-  try {
-    const downloaded = await httpHelpers.getUrlWithResuming({
+  }, async url => {
+    downloaded = await httpHelpers.getUrlWithResuming({
       url,
       encoding: null,
       retryDelaySecs: 0,
     });
+  });
 
-    await selftest.expectEqual(requestedRanges.length, 3);
-    selftest.expectTrue(requestedRanges[0] === undefined);
-    selftest.expectTrue(/^bytes=[1-9]\d*-$/.test(requestedRanges[1]));
-    selftest.expectTrue(/^bytes=[1-9]\d*-$/.test(requestedRanges[2]));
-    selftest.expectTrue(downloaded.equals(body));
-  } finally {
-    await new Promise(resolve => server.close(resolve));
-  }
+  await selftest.expectEqual(ranges.length, 3);
+  selftest.expectTrue(ranges[0] === undefined);
+  selftest.expectTrue(/^bytes=[1-9]\d*-$/.test(ranges[1]));
+  selftest.expectTrue(/^bytes=[1-9]\d*-$/.test(ranges[2]));
+  selftest.expectTrue(downloaded.equals(body));
+});
 
-  // Nothing listens on the port now, so every attempt fails.
-  await assert.rejects(
-    httpHelpers.getUrlWithResuming({ url, maxAttempts: 1, retryDelaySecs: 0 }),
-    files.OfflineError
-  );
+selftest.define("resume downloads - server ignores Range", async function () {
+  const body = randomBytes(300 * 1024);
+  let downloaded;
+
+  const ranges = await requestedRanges((req, res, count) => {
+    if (count === 1) {
+      interrupt(res, body);
+    } else {
+      res.end(body);
+    }
+  }, async url => {
+    downloaded = await httpHelpers.getUrlWithResuming({
+      url,
+      encoding: null,
+      retryDelaySecs: 0,
+    });
+  });
+
+  await selftest.expectEqual(ranges.length, 2);
+  selftest.expectTrue(downloaded.equals(body));
+});
+
+selftest.define("resume downloads - attempts run out", async function () {
+  const ranges = await requestedRanges(req => {
+    req.socket.destroy();
+  }, async url => {
+    await assert.rejects(
+      httpHelpers.getUrlWithResuming({ url, maxAttempts: 2, retryDelaySecs: 0 }),
+      files.OfflineError
+    );
+  });
+
+  await selftest.expectEqual(ranges.length, 2);
 });
