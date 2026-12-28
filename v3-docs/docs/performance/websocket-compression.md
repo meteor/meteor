@@ -119,18 +119,18 @@ Each connection decompresses one message at a time. Messages that arrive in the 
 
 Set each variable to a positive whole number of bytes. Any other value makes the server throw an error that names the variable when it sets up compression at startup.
 
-When a message reaches a limit, the server closes that connection with WebSocket close code `1010` and a reason that names the limit. Meteor clients then reconnect.
+When a message reaches a limit, the server closes that connection with a WebSocket close code and a reason that names the limit. A message that decompresses past `SERVER_WEBSOCKET_MAX_INFLATED_BYTES` gets code `1009` (message too big). The budget and queue limits get code `1008` (policy violation). Meteor clients then reconnect.
 
 ### Find which limit closed a connection
 
 The client receives the close code and reason in the WebSocket `close` event. Each reason names one limit:
 
-| Close reason | Limit reached |
-| --- | --- |
-| `permessage-deflate: Inflated WebSocket message exceeds the maximum size` | One message decompressed past `SERVER_WEBSOCKET_MAX_INFLATED_BYTES`. |
-| `permessage-deflate: Inflated WebSocket message exceeds the inflate budget` | The messages decompressing on all connections together passed `SERVER_WEBSOCKET_INFLATE_BUDGET_BYTES`. |
-| `permessage-deflate: WebSocket messages waiting to inflate exceed the queue message limit` | Too many messages waited on one connection. |
-| `permessage-deflate: WebSocket messages waiting to inflate exceed the queue byte limit` | The messages waiting on one connection held too many bytes. |
+| Close code | Close reason | Limit reached |
+| --- | --- | --- |
+| `1009` | `permessage-deflate: Inflated WebSocket message exceeds the maximum size` | One message decompressed past `SERVER_WEBSOCKET_MAX_INFLATED_BYTES`. |
+| `1008` | `permessage-deflate: Inflated WebSocket message exceeds the inflate budget` | The messages decompressing on all connections together passed `SERVER_WEBSOCKET_INFLATE_BUDGET_BYTES`. |
+| `1008` | `permessage-deflate: WebSocket messages waiting to inflate exceed the queue message limit` | Too many messages waited on one connection. |
+| `1008` | `permessage-deflate: WebSocket messages waiting to inflate exceed the queue byte limit` | The messages waiting on one connection held too many bytes. |
 
 The WebSocket library also rejects any message larger than 67,108,863 bytes, before or after decompression. It closes the connection with code `1009` and the reason `WebSocket frame length too large`. Raising `SERVER_WEBSOCKET_MAX_INFLATED_BYTES` does not change that limit.
 
@@ -139,6 +139,8 @@ The WebSocket library also rejects any message larger than 67,108,863 bytes, bef
 The budget is shared by all connections. The default holds four messages of about 64 MiB at once. If five clients each send a 60 MiB message at the same moment, the server closes at least one of them. The connection that pushes the total over the budget is the one that closes, and it may not be the client that sent the largest message. Small DDP messages hold the budget only while they decompress, so they rarely reach it.
 
 The queue fills when a client sends compressed messages faster than the server decompresses them, even when each message is small. A client that writes more than 65,536 messages in one burst can reach the queue message limit, because the server decompresses them one at a time.
+
+The budget counts a message only while it decompresses. Once a message is decompressed, Meteor parses it and its memory is freed later, so the server's memory is not capped at the budget. When several clients keep sending messages close to 64 MiB, memory can grow to several times the budget. Size the server for that, or lower `SERVER_WEBSOCKET_MAX_INFLATED_BYTES`.
 
 ### Change the limits
 

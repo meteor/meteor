@@ -13,8 +13,10 @@ import zlib from 'node:zlib';
 //   that one pass maxQueuedMessages or maxQueuedBytes.
 // - Per process: all sockets together hold at most inflateBudgetBytes of
 //   inflated output for the messages they are inflating.
-// A failed message reaches websocket-driver as an extension error, and the
-// driver closes the socket with 1010.
+// A failed message reaches websocket-driver as an error whose `type` names the
+// close code: 1009 (too_large) past maxInflatedBytes, the code the driver's own
+// size check sends, and 1008 (policy_violation) past the queue or budget.
+// websocket-driver before 0.8 ignores `type` and closes with 1010.
 
 // websocket-driver's default maxLength (lib/websocket/driver/base.js) is the
 // size at which the driver already rejects a decompressed payload. Capping at
@@ -62,6 +64,11 @@ function readBytes(env, name, defaultBytes) {
     );
   }
   return bytes;
+}
+
+// websocket-driver closes the socket with the code its ERRORS table gives `type`.
+function closeError(message, type) {
+  return Object.assign(new Error(message), { type });
 }
 
 // permessage-deflate2 configured with `options`, with inbound inflation bounded
@@ -114,17 +121,24 @@ function boundInflater(inflate, maxBytes, budget) {
     if (failed) return;
     messageBytes += chunk.length;
     budget.usedBytes += chunk.length;
-    let reason;
-    if (messageBytes > maxBytes) reason = 'exceeds the maximum size';
-    else if (budget.usedBytes > budget.maxBytes) reason = 'exceeds the inflate budget';
-    else return;
+    let error;
+    if (messageBytes > maxBytes) {
+      error = closeError('Inflated WebSocket message exceeds the maximum size', 'too_large');
+    } else if (budget.usedBytes > budget.maxBytes) {
+      error = closeError(
+        'Inflated WebSocket message exceeds the inflate budget',
+        'policy_violation',
+      );
+    } else {
+      return;
+    }
     failed = true;
     release();
     // Hand the failure to permessage-deflate2's own error handler, which
-    // rejects this message and leads websocket-driver to close the connection
-    // with 1010 (extension error). Emit before destroy so that handler, still
-    // attached, runs synchronously; destroy then stops further inflation.
-    inflate.emit('error', new Error('Inflated WebSocket message ' + reason));
+    // rejects this message and leads websocket-driver to close the connection.
+    // Emit before destroy so that handler, still attached, runs synchronously;
+    // destroy then stops further inflation.
+    inflate.emit('error', error);
     inflate.destroy();
   });
 
@@ -223,7 +237,10 @@ function inflateOneAtATime(session, limits) {
     else if (waitingBytes > limits.maxQueuedBytes) limit = 'byte';
     else return;
     fail(
-      new Error('WebSocket messages waiting to inflate exceed the queue ' + limit + ' limit'),
+      closeError(
+        'WebSocket messages waiting to inflate exceed the queue ' + limit + ' limit',
+        'policy_violation',
+      ),
     );
   };
 

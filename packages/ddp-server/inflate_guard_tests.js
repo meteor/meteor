@@ -263,6 +263,7 @@ Tinytest.addAsync(
         /inflate budget/.test(error.message),
         'the rejection must name the budget (got ' + error.message + ')',
       );
+      test.equal(error.type, 'policy_violation', 'the budget must close the socket with 1008');
     });
 
     // Every settled message gave its bytes back: the next message still fits.
@@ -442,8 +443,8 @@ Tinytest.add(
 
 // The server wires the guard into sockjs's WebSocket endpoint. A client that
 // negotiates client_no_context_takeover and goes past a default limit must
-// have its socket closed with 1010 (extension error). Releases without
-// transport selection run sockjs only and leave DDP_TRANSPORT unset.
+// have its socket closed with that limit's code. Releases without transport
+// selection run sockjs only and leave DDP_TRANSPORT unset.
 const compressedSockJS =
   (__meteor_runtime_config__.DDP_TRANSPORT || 'sockjs') === 'sockjs' &&
   !process.env.DISABLE_WEBSOCKETS &&
@@ -508,7 +509,8 @@ if (compressedSockJS) {
     async function (test) {
       const bomb = maskedFrame(compressBomb(80 * 1024 * 1024));
       const close = await closeAfterSending([bomb, bomb, bomb, bomb]);
-      test.equal(close.code, 1010, 'the server must close with an extension error');
+      test.equal(close.code, 1009, 'the server must close with message too big');
+      test.matches(close.reason, /maximum size/, 'the reason must name the limit');
     },
   );
 
@@ -522,7 +524,7 @@ if (compressedSockJS) {
 
       const close = await closeAfterSending([busy, ...Array(2 * 65536).fill(ping)]);
 
-      test.equal(close.code, 1010, 'the server must close with an extension error');
+      test.equal(close.code, 1008, 'the server must close with a policy violation');
       test.matches(close.reason, /queue message limit/, 'the reason must name the limit');
     },
   );
