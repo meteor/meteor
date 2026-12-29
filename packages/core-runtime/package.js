@@ -1,6 +1,6 @@
 Package.describe({
   summary: "Core runtime to load packages and the app",
-  version: '1.0.0',
+  version: '1.0.1-beta347.0',
   documentation: null
 });
 

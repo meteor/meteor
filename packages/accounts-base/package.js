@@ -1,6 +1,6 @@
 Package.describe({
   summary: "A user account system",
-  version: '3.2.3',
+  version: '3.2.4-beta347.0',
 });
 
 Package.onUse((api) => {

@@ -1,7 +1,7 @@
 Package.describe({
   name: 'static-html',
   summary: "Define static page content in .html files",
-  version: '1.5.0',
+  version: '1.5.1-beta347.0',
   git: 'https://github.com/meteor/meteor.git',
   devOnly: true,
 });

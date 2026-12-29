@@ -1,6 +1,6 @@
 Package.describe({
   name: 'standard-minifier-css',
-  version: '1.10.1_1',
+  version: '1.10.3-beta347.0',
   summary: 'Standard css minifier used with Meteor apps by default.',
   documentation: 'README.md',
   devOnly: true,
