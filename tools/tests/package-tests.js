@@ -1157,5 +1157,12 @@ selftest.define("tilde and override version constraints", [], async function () 
   setTopLevelConstraint("1.4.0!");
   await checkRestarted();
 
+  // Removing the override brings the conflict back in the running app.
+  setTopLevelConstraint("1.4.0");
+  await run.match(
+    "Constraint override-constraints@~1.4.0 is not satisfied by " +
+      "override-constraints 1.5.3"
+  );
+
   await run.stop();
 });
