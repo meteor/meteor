@@ -125,25 +125,32 @@ compiler.compile = Profile(function (packageSource, options) {
   // need to delete dependencies we used to have.
   var nodeModulesPath = null;
   var devNodeModulesPath = null;
-  if (packageSource.npmCacheDirectory) {
-    if (await meteorNpm.updateDependencies(packageSource.name,
-                                     packageSource.npmCacheDirectory,
-                                     packageSource.npmDependencies)) {
-      nodeModulesPath = files.pathJoin(
-        packageSource.npmCacheDirectory,
-        'node_modules'
-      );
+  if (packageSource.usePackageNodeModules) {
+    if (packageSource.packageNodeModulesPath &&
+        files.exists(packageSource.packageNodeModulesPath)) {
+      nodeModulesPath = packageSource.packageNodeModulesPath;
     }
-  }
-
-  if (packageSource.npmDevCacheDirectory) {
-    if (await meteorNpm.updateDependencies(packageSource.name,
-        packageSource.npmDevCacheDirectory,
-        packageSource.npmDevDependencies)) {
-      devNodeModulesPath = files.pathJoin(
-          packageSource.npmDevCacheDirectory,
+  } else {
+    if (packageSource.npmCacheDirectory) {
+      if (await meteorNpm.updateDependencies(packageSource.name,
+                                       packageSource.npmCacheDirectory,
+                                       packageSource.npmDependencies)) {
+        nodeModulesPath = files.pathJoin(
+          packageSource.npmCacheDirectory,
           'node_modules'
-      );
+        );
+      }
+    }
+
+    if (packageSource.npmDevCacheDirectory) {
+      if (await meteorNpm.updateDependencies(packageSource.name,
+          packageSource.npmDevCacheDirectory,
+          packageSource.npmDevDependencies)) {
+        devNodeModulesPath = files.pathJoin(
+            packageSource.npmDevCacheDirectory,
+            'node_modules'
+        );
+      }
     }
   }
 
@@ -208,6 +215,7 @@ compiler.compile = Profile(function (packageSource, options) {
         isopackCache: isopackCache,
         nodeModulesPath: nodeModulesPath,
         devNodeModulesPath: devNodeModulesPath,
+        packageManagedNodeModules: Boolean(packageSource.usePackageNodeModules),
       });
 
       Object.assign(pluginProviderPackageNames,
@@ -372,6 +380,10 @@ var compileUnibuild = Profile(function (options) {
   const isopackCache = options.isopackCache;
   const nodeModulesPath = options.nodeModulesPath;
   const devNodeModulesPath = options.devNodeModulesPath;
+  const packageManagedNodeModules = Boolean(
+    options.packageManagedNodeModules ||
+      (inputSourceArch.pkg && inputSourceArch.pkg.usePackageNodeModules)
+  );
   const isApp = ! inputSourceArch.pkg.name;
   const resources = [];
   const pluginProviderPackageNames = {};
@@ -436,9 +448,13 @@ var compileUnibuild = Profile(function (options) {
 
   const nodeModulesDirectories = Object.create(null);
 
+  function normalizeNodeModulesKey(p) {
+    return typeof p === "string" ? p.replace(/[\\/]+$/, "") : p;
+  }
+
   function addNodeModulesDirectory(options) {
     const nmd = new NodeModulesDirectory(options);
-    nodeModulesDirectories[nmd.sourcePath] = nmd;
+    nodeModulesDirectories[normalizeNodeModulesKey(nmd.sourcePath)] = nmd;
   }
 
   _.each(inputSourceArch.localNodeModulesDirs, (info, dir) => {
@@ -464,6 +480,7 @@ var compileUnibuild = Profile(function (options) {
       sourcePath: nodeModulesPath,
       npmDiscards: isopk.npmDiscards,
       local: false,
+      packageManaged: packageManagedNodeModules,
     });
 
     // If this slice has node modules, we should consider the shrinkwrap file
@@ -704,11 +721,10 @@ api.addAssets('${relPath}', 'client').`);
     // Make sure we've rebuilt these npm packages according to the current
     // process.{platform,arch,versions}.
     for (const nmd of Object.values(nodeModulesDirectories)) {
-      if (nmd.local) {
-        // Meteor never attempts to modify the contents of local
-        // node_modules directories (such as the one in the root directory
-        // of an application), so we call nmd.rebuildIfNonPortable() only
-        // when nmd.local is false.
+      if (nmd.local || nmd.packageManaged) {
+        // Meteor never attempts to modify the contents of local or
+        // package-manager-owned node_modules directories, so we call
+        // nmd.rebuildIfNonPortable() only when managed by Meteor (.npm).
       } else {
         await nmd.rebuildIfNonPortable();
       }

@@ -17,7 +17,7 @@ jest.mock('../fs/files', () => ({
   getSettings: () => mockSettings,
   createTarGzStream: () => ({ pipe: () => {} }),
 }));
-jest.mock('../packaging/release.js', () => ({ current: null }));
+jest.mock('../packaging/release', () => ({ current: null }));
 jest.mock('../utils/utils.js', () => ({ timeoutScaleFactor: 1 }));
 jest.mock('../utils/buildmessage.js', () => ({
   capture: async (options, fn) => {

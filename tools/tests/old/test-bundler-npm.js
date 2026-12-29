@@ -5,8 +5,8 @@ var assert = require('assert');
 var Fiber = require('fibers');
 var files = require('../../fs/files');
 var bundler = require('../../isobuild/bundler.js');
-var release = require('../../packaging/release.js');
-var catalog = require('../../packaging/catalog/catalog.js');
+var release = require('../../packaging/release');
+var catalog = require('../../packaging/catalog/catalog');
 var buildmessage = require('../../utils/buildmessage.js');
 var meteorNpm = require('../../isobuild/meteor-npm.js');
 var isopackets = require('../../tool-env/isopackets.js');
@@ -355,7 +355,7 @@ var runTest = function () {
 };
 
 
-Fiber(function () {
+Fiber(async function () {
   if (! files.inCheckout()) {
     throw Error("This old test doesn't support non-checkout");
   }
@@ -363,7 +363,7 @@ Fiber(function () {
   meteorNpm._printNpmCalls = true;
 
   try {
-    release.setCurrent(release.load(null));
+    release.setCurrent(await release.load(null));
     isopackets.ensureIsopacketsLoadable();
     runTest();
   } catch (err) {

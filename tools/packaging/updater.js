@@ -1,7 +1,7 @@
 var _ = require('underscore');
 
 var runLog = require('../runners/run-log.js');
-var catalog = require('./catalog/catalog.js');
+var catalog = require('./catalog/catalog');
 var archinfo = require('../utils/archinfo');
 var isopack = require('../isobuild/isopack.js');
 var buildmessage = require('../utils/buildmessage.js');
@@ -10,8 +10,8 @@ var auth = require('../meteor-services/auth.js');
 var files = require('../fs/files');
 
 var tropohouse = require('./tropohouse.js');
-var release = require('./release.js');
-var packageMapModule = require('./package-map.js');
+var release = require('./release');
+var packageMapModule = require('./package-map');
 
 /**
  * Check to see if an update is available. If so, download and install
@@ -36,6 +36,10 @@ exports.tryToDownloadUpdate = async function (options) {
 var firstCheck = true;
 
 var checkForUpdate = async function (showBanner, printErrors) {
+  if (!catalog.isAtmosphereEnabled()) {
+    return;
+  }
+
   // While we're doing background stuff, try to revoke any old tokens in our
   // session file.
   await auth.tryRevokeOldTokens({ timeout: 15 * 1000 });
@@ -109,7 +113,7 @@ var maybeShowBanners = async function () {
     return;
   }
 
-  const catalogUtils = require('./catalog/catalog-utils.js');
+  const catalogUtils = require('./catalog/catalog-utils');
 
   // Didn't print a banner? Maybe we have a patch release to recommend.
   var track = await release.current.getReleaseTrack();

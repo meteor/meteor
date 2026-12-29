@@ -1,4 +1,7 @@
-# Ignore everything by default
+# Ignore everything by default.
+# `npm run lint` executes `scripts/run-oxlint.js`, which expands `!` allowlist
+# entries below into explicit file paths so outer `.gitignore` files outside
+# the checkout cannot silence linting.
 
 # Root and top-level directories
 *.yml

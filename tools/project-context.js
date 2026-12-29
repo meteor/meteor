@@ -9,14 +9,19 @@ var _ = require('underscore');
 
 var archinfo = require('./utils/archinfo');
 var buildmessage = require('./utils/buildmessage.js');
-var catalog = require('./packaging/catalog/catalog.js');
-var catalogLocal = require('./packaging/catalog/catalog-local.js');
+var catalog = require('./packaging/catalog/catalog');
+var catalogLocal = require('./packaging/catalog/catalog-local');
+var catalogNpm = require('./packaging/catalog/catalog-npm');
+const {
+  getAutoActivatedNpmPackages,
+  loadReleaseManifestFromNpm,
+} = require('./packaging/npm-release');
 var Console = require('./console/console.js').Console;
 var files = require('./fs/files');
 var isopackCacheModule = require('./isobuild/isopack-cache.js');
 import { loadIsopackage } from './tool-env/isopackets.js';
-var packageMapModule = require('./packaging/package-map.js');
-var release = require('./packaging/release.js');
+var packageMapModule = require('./packaging/package-map');
+var release = require('./packaging/release');
 var tropohouse = require('./packaging/tropohouse.js');
 var utils = require('./utils/utils.js');
 var watch = require('./fs/watch');
@@ -24,7 +29,7 @@ var Profile = require('./tool-env/profile').Profile;
 
 // This variable was duplicated due to an issue on importing it.
 // The issue only happens on node 14, and is most surely related to this: https://nodejs.org/en/blog/release/v14.0.0/
-// !!! When changing this, also change on tools/packaging/catalog/catalog-local.js !!!
+// !!! When changing this, also change on tools/packaging/catalog/catalog-local.ts !!!
 const KNOWN_ISOBUILD_FEATURE_PACKAGES = {
   // This package directly calls Plugin.registerCompiler. Package authors
   // must explicitly depend on this feature package to use the API.
@@ -174,6 +179,7 @@ Object.assign(ProjectContext.prototype, {
       options.projectDir;
     self._explicitlyAddedLocalPackageDirs =
       options.explicitlyAddedLocalPackageDirs;
+    self._npmCatalogProjectDir = options.npmCatalogProjectDir;
 
     // Used to override the directory that Meteor's build process
     // writes to; used by `meteor test` so that you can test your
@@ -202,6 +208,7 @@ Object.assign(ProjectContext.prototype, {
     self._ignoreCheckoutPackages = options.ignoreCheckoutPackages;
 
     // Set by some tests to override the official catalog.
+    self._hasExplicitOfficialCatalog = Boolean(options.officialCatalog);
     self._officialCatalog = options.officialCatalog || catalog.official;
 
     if (options.alwaysWritePackageMap && options.neverWritePackageMap)
@@ -285,6 +292,7 @@ Object.assign(ProjectContext.prototype, {
     // Initialized by initializeCatalog.
     self.projectCatalog = null;
     self.localCatalog = null;
+    self.npmCatalog = null;
     // Once the catalog is read and the names of the "explicitly
     // added" packages are determined, they will be listed here.
     // (See explicitlyAddedLocalPackageDirs.)
@@ -726,7 +734,8 @@ Object.assign(ProjectContext.prototype, {
           return;
 
         self.packageMap = new packageMapModule.PackageMap(solution.answer, {
-          localCatalog: self.localCatalog
+          localCatalog: self.localCatalog,
+          npmCatalog: self.npmCatalog
         });
 
         // Provide the packageVersionMap to plugins via global scope
@@ -873,8 +882,15 @@ Object.assign(ProjectContext.prototype, {
         "scanning local packages",
         async function () {
           self.localCatalog = new catalogLocal.LocalCatalog();
-          self.projectCatalog = new catalog.LayeredCatalog(
-            self.localCatalog, self._officialCatalog);
+          self.npmCatalog = new catalogNpm.NpmCatalog();
+          const catalogLayers = [self.localCatalog, self.npmCatalog];
+          if (
+            catalog.isAtmosphereEnabled() ||
+            self._hasExplicitOfficialCatalog
+          ) {
+            catalogLayers.push(self._officialCatalog);
+          }
+          self.projectCatalog = new catalog.LayeredCatalog(catalogLayers);
 
           var searchDirs = self._localPackageSearchDirs();
           await self.localCatalog.initialize({
@@ -885,6 +901,14 @@ Object.assign(ProjectContext.prototype, {
           if (buildmessage.jobHasMessages()) {
             // Even if this fails, we want to leave self.localCatalog assigned,
             // so that it gets counted included in the projectWatchSet.
+            return;
+          }
+
+          await self.npmCatalog.initialize({
+            projectDir: self._npmCatalogProjectDir || self.projectDir
+          });
+
+          if (buildmessage.jobHasMessages()) {
             return;
           }
 
@@ -916,13 +940,37 @@ Object.assign(ProjectContext.prototype, {
     return depsAndConstraints;
   },
 
-  _addAppConstraints: function (depsAndConstraints) {
+  getEffectiveAppConstraints: function () {
+    const constraints = [];
+    const seenDeps = new Set();
+
     this.projectConstraintsFile.eachConstraint(function (constraint) {
+      seenDeps.add(constraint.package);
+      constraints.push(constraint);
+    });
+
+    const autoActivated = getAutoActivatedNpmPackages(
+      this._npmCatalogProjectDir || this.projectDir,
+      this.npmCatalog
+    );
+    for (const packageName of autoActivated) {
+      if (seenDeps.has(packageName)) {
+        continue;
+      }
+      seenDeps.add(packageName);
+      constraints.push(utils.parsePackageConstraint(packageName));
+    }
+
+    return constraints;
+  },
+
+  _addAppConstraints: function (depsAndConstraints) {
+    for (const constraint of this.getEffectiveAppConstraints()) {
       // Add a dependency ("this package must be used") and a constraint
       // ("... at this version (maybe 'any reasonable')").
       depsAndConstraints.deps.push(constraint.package);
       depsAndConstraints.constraints.push(constraint);
-    });
+    }
   },
 
   _addLocalPackageConstraints: async function (depsAndConstraints) {
@@ -935,7 +983,7 @@ Object.assign(ProjectContext.prototype, {
       // Add a constraint ("this is the only version available") but no
       // dependency (we don't automatically use all local packages!)
       depsAndConstraints.constraints.push(constraint);
-    })
+    });
   },
 
   _addReleaseConstraints: function (depsAndConstraints) {
@@ -983,6 +1031,16 @@ Object.assign(ProjectContext.prototype, {
       });
     });
 
+    // Pre-release versions installed in NpmCatalog are also anticipated.
+    if (self.npmCatalog && self.npmCatalog.initialized) {
+      for (const packageName of self.npmCatalog.getAllPackageNames()) {
+        const versionRecord = self.npmCatalog.getLatestVersion(packageName);
+        if (versionRecord) {
+          add(packageName, versionRecord.version);
+        }
+      }
+    }
+
     // Pre-release versions we decided to use in the past are anticipated.
     _.each(cachedVersions, function (version, packageName) {
       add(packageName, version);
@@ -1009,6 +1067,24 @@ Object.assign(ProjectContext.prototype, {
     if (!self.packageMap)
       throw Error("which packages to download?");
 
+    if (!catalog.isAtmosphereEnabled() && !self._hasExplicitOfficialCatalog) {
+      const missingAtmospherePackages = [];
+      await self.packageMap.eachPackage((name, info) => {
+        if (info.kind === 'versioned') {
+          missingAtmospherePackages.push(`${name}@${info.version}`);
+        }
+      });
+      if (missingAtmospherePackages.length > 0) {
+        buildmessage.error(
+          `Atmosphere is disabled, but the following packages are not available locally or in node_modules: ${missingAtmospherePackages.join(', ')}. ` +
+            `Install npm equivalents or set METEOR_ALLOW_ATMOSPHERE=1 to use the legacy catalog.`
+        );
+        return;
+      }
+      self._completedStage = STAGE.DOWNLOAD_MISSING_PACKAGES;
+      return;
+    }
+
     await catalog.runAndRetryWithRefreshIfHelpful(function () {
       return buildmessage.enterJob("downloading missing packages", async function () {
         await self.tropohouse.downloadPackagesMissingFromMap(self.packageMap, {
@@ -1028,7 +1104,9 @@ Object.assign(ProjectContext.prototype, {
 
     await self.packageMap.eachPackage((name, packageInfo) => {
       if (packageInfo.kind === 'local') {
-        addWatchRoot(packageInfo.packageSource.sourceRoot)
+        addWatchRoot(packageInfo.packageSource.sourceRoot);
+      } else if (packageInfo.kind === 'npm' && packageInfo.isWorkspaceSymlink) {
+        addWatchRoot(packageInfo.sourceRoot);
       }
     });
 
@@ -1037,6 +1115,7 @@ Object.assign(ProjectContext.prototype, {
       includeCordovaUnibuild: (self._forceIncludeCordovaUnibuild
                                || self.platformList.usesCordova()),
       cacheDir: self.getProjectLocalDirectory('isopacks'),
+      npmCacheDir: process.env.METEOR_NPM_ISOPACK_CACHE_DIR || null,
       pluginCacheDirRoot: self.getProjectLocalDirectory('plugin-cache'),
       tropohouse: self.tropohouse,
       previousIsopackCache: self._previousIsopackCache,
@@ -1733,7 +1812,7 @@ Object.assign(exports.ReleaseFile.prototype, {
 
     self.unnormalizedReleaseName = lines[0];
 
-    const catalogUtils = require('./packaging/catalog/catalog-utils.js');
+    const catalogUtils = require('./packaging/catalog/catalog-utils');
     var parts = catalogUtils.splitReleaseName(self.unnormalizedReleaseName);
     self.fullReleaseName = parts[0] + '@' + parts[1];
     self.displayReleaseName = catalogUtils.displayRelease(parts[0], parts[1]);
@@ -1751,10 +1830,17 @@ Object.assign(exports.ReleaseFile.prototype, {
     const meteorToolIndex = devBundleParts.lastIndexOf("meteor-tool");
 
     if (meteorToolIndex >= 0) {
-      const releaseVersion = await this.catalog.getReleaseVersion(
-        this.releaseTrack,
-        this.releaseVersion
-      );
+      let releaseVersion = null;
+      const appDir = files.pathDirname(files.pathDirname(this.filename));
+      const npmRelease = loadReleaseManifestFromNpm(appDir, this.fullReleaseName);
+      if (npmRelease) {
+        releaseVersion = npmRelease.manifest;
+      } else if (catalog.isAtmosphereEnabled()) {
+        releaseVersion = await this.catalog.getReleaseVersion(
+          this.releaseTrack,
+          this.releaseVersion
+        );
+      }
 
       if (releaseVersion) {
         const meteorToolVersion = releaseVersion.tool.split("@").pop();

@@ -11,7 +11,7 @@ var files = require('../fs/files');
 var config = require('../meteor-services/config.js');
 var watch = require('../fs/watch');
 var Console = require('../console/console.js').Console;
-var packageMapModule = require('../packaging/package-map.js');
+var packageMapModule = require('../packaging/package-map');
 var archinfo = require('../utils/archinfo');
 var Profile = require('./profile').Profile;
 
@@ -254,7 +254,7 @@ var newIsopacketBuildingCatalog = async function () {
     throw Error("No need to build isopackets unless in checkout!");
   }
 
-  var catalogLocal = require('../packaging/catalog/catalog-local.js');
+  var catalogLocal = require('../packaging/catalog/catalog-local');
   var isopacketCatalog = new catalogLocal.LocalCatalog;
   var messages = await buildmessage.capture(
     { title: "scanning local core packages" },

@@ -38,14 +38,8 @@ var packageJson = {
     fstream: "https://github.com/meteor/fstream/tarball/cf4ea6c175355cec7bee38311e170d08c4078a5d",
     tar: "6.1.11",
     'tar-fs': "2.1.5",
-    // Fork of kexec@3.0.0 with my Node.js 12 compatibility PR
-    // https://github.com/jprichardson/node-kexec/pull/37 applied.
-    // TODO: We should replace this with: https://github.com/jprichardson/node-kexec/pull/38
-    kexec: "https://github.com/meteor/node-kexec/tarball/f29f54037c7db6ad29e1781463b182e5929215a0",
     "source-map": "0.7.4",
     chalk: "4.1.2",
-    // TODO: maybe replace with https://www.npmjs.com/package/better-sqlite3
-    sqlite3: "5.1.7",
     inquirer: "8.2.6",
     // Live-search multi-select prompt used by `meteor add` interactive mode.
     "inquirer-checkbox-plus-prompt": "1.4.2",
@@ -63,8 +57,6 @@ var packageJson = {
     escope: "4.0.0",
     split2: "3.2.2",
     multipipe: "2.0.1",
-    pathwatcher: "8.1.2",
-    "vscode-nsfw": "2.1.8",
     "@parcel/watcher": "2.5.6",
     // The @wry/context package version must be compatible with the
     // version constraint imposed by optimism/package.json.
@@ -82,7 +74,6 @@ var packageJson = {
 if (process.platform === 'win32') {
   // Remove dependencies that do not work on Windows
   delete packageJson.dependencies.netroute;
-  delete packageJson.dependencies.kexec;
 }
 
 process.stdout.write(JSON.stringify(packageJson, null, 2) + '\n');

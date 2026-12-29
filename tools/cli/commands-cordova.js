@@ -1,7 +1,7 @@
 import _ from 'underscore';
 import main from './main.js';
 import { Console } from '../console/console.js';
-import catalog from '../packaging/catalog/catalog.js';
+import * as catalog from '../packaging/catalog/catalog';
 import buildmessage from '../utils/buildmessage.js';
 var files = require('../fs/files');
 import {

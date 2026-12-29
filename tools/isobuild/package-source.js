@@ -564,17 +564,32 @@ Object.assign(PackageSource.prototype, {
     }
 
     const packageFileHashes = Object.create(null);
-    const packageJsPath = files.pathJoin(self.sourceRoot, 'package.js');
+    const packageJsPath = options.packageJsPath
+      ? files.pathResolve(self.sourceRoot, options.packageJsPath)
+      : files.pathJoin(self.sourceRoot, 'package.js');
     const packageJsCode = optimisticReadFile(packageJsPath);
     packageFileHashes[packageJsPath] =
       optimisticHashOrNull(packageJsPath);
 
     const pkgJsonPath = files.pathJoin(self.sourceRoot, 'package.json');
     const pkgJsonStat = optimisticStatOrNull(pkgJsonPath);
+    let hasNpmMeteorManifest = false;
     if (pkgJsonStat &&
         pkgJsonStat.isFile()) {
       packageFileHashes[pkgJsonPath] =
         optimisticHashOrNull(pkgJsonPath);
+      try {
+        const parsedPkgJson = JSON.parse(
+          optimisticReadFile(pkgJsonPath).toString('utf8')
+        );
+        hasNpmMeteorManifest = Boolean(
+          parsedPkgJson &&
+            typeof parsedPkgJson.meteor === 'object' &&
+            parsedPkgJson.meteor !== null
+        );
+      } catch (e) {
+        // Ignore invalid package.json here; NpmCatalog validates it separately.
+      }
     }
 
     function watchPackageFiles(watchSet) {
@@ -685,6 +700,7 @@ Object.assign(PackageSource.prototype, {
     var api = new PackageAPI({
       buildingIsopackets: !! initFromPackageDirOptions.buildingIsopackets,
       buildingSelfTestCatalog: !! initFromPackageDirOptions.buildingSelfTestCatalog,
+      sourceRoot: self.sourceRoot,
     });
 
     if (Package._fileAndDepLoader) {
@@ -820,10 +836,62 @@ Object.assign(PackageSource.prototype, {
     // ancestor of the latter, so that a build plugin does NOT see the
     // package's node_modules.  XXX maybe there should be separate NPM
     // dirs for use vs test?
-    self.npmCacheDirectory =
-      files.pathResolve(files.pathJoin(self.sourceRoot, '.npm', 'package'));
-    self.npmDevCacheDirectory =
+    let packageNodeModulesDir =
+      files.pathResolve(files.pathJoin(self.sourceRoot, 'node_modules'));
+    const usePackageNodeModules = Boolean(
+      options.usePackageNodeModules ||
+        (hasNpmMeteorManifest && files.exists(packageNodeModulesDir))
+    );
+
+    if (usePackageNodeModules && !files.exists(packageNodeModulesDir)) {
+      // Support hoisted npm/Yarn root node_modules and pnpm sibling node_modules
+      // when deps were not nested inside <sourceRoot>/node_modules.
+      const declaredDepNames = Object.keys({
+        ...Npm._dependencies,
+        ...Npm._devDependencies,
+      });
+      let fallbackAncestorNodeModules = null;
+      let dir = files.pathDirname(files.pathResolve(self.sourceRoot));
+      while (dir) {
+        const candidate = files.pathJoin(dir, 'node_modules');
+        if (files.exists(candidate)) {
+          if (!fallbackAncestorNodeModules) {
+            fallbackAncestorNodeModules = candidate;
+          }
+          if (
+            declaredDepNames.length > 0 &&
+            declaredDepNames.some((dep) =>
+              files.exists(files.pathJoin(candidate, ...dep.split('/')))
+            )
+          ) {
+            packageNodeModulesDir = candidate;
+            break;
+          }
+        }
+        const parent = files.pathDirname(dir);
+        if (!parent || parent === dir) {
+          break;
+        }
+        dir = parent;
+      }
+      if (!files.exists(packageNodeModulesDir) && fallbackAncestorNodeModules) {
+        packageNodeModulesDir = fallbackAncestorNodeModules;
+      }
+    }
+
+    if (usePackageNodeModules) {
+      self.usePackageNodeModules = true;
+      self.npmCacheDirectory = null;
+      self.npmDevCacheDirectory = null;
+      self.packageNodeModulesPath = packageNodeModulesDir;
+    } else {
+      self.usePackageNodeModules = false;
+      self.npmCacheDirectory =
+        files.pathResolve(files.pathJoin(self.sourceRoot, '.npm', 'package'));
+      self.npmDevCacheDirectory =
         files.pathResolve(files.pathJoin(self.sourceRoot, '.npm', 'devPackage'));
+      self.packageNodeModulesPath = null;
+    }
     self.npmDependencies = Npm._dependencies;
     self.npmDevDependencies = Npm._devDependencies;
     self.npmDiscards = Npm._discards;
@@ -1079,7 +1147,17 @@ Object.assign(PackageSource.prototype, {
     // Determine used packages. Note that these are the same for all arches,
     // because there's no way to specify otherwise in .meteor/packages.
     var uses = [];
-    projectContext.projectConstraintsFile.eachConstraint(function (constraint) {
+    const effectiveConstraints =
+      typeof projectContext.getEffectiveAppConstraints === 'function'
+        ? projectContext.getEffectiveAppConstraints()
+        : (() => {
+            const list = [];
+            projectContext.projectConstraintsFile.eachConstraint((constraint) => {
+              list.push(constraint);
+            });
+            return list;
+          })();
+    effectiveConstraints.forEach(function (constraint) {
       uses.push({ package: constraint.package,
                   constraint: constraint.constraintString });
     });

@@ -2,19 +2,19 @@ var _ = require('underscore');
 
 var config = require('../meteor-services/config.js');
 var httpHelpers = require('../utils/http-helpers.js');
-var release = require('./release.js');
+var release = require('./release');
 var files = require('../fs/files');
 var utils = require('../utils/utils.js');
 var buildmessage = require('../utils/buildmessage.js');
 var compiler = require('../isobuild/compiler.js');
 var authClient = require('../meteor-services/auth-client.js');
-var catalog = require('./catalog/catalog.js');
+var catalog = require('./catalog/catalog');
 var projectContextModule = require('../project-context.js');
 var colonConverter = require('../utils/colon-converter.js');
 var Profile = require('../tool-env/profile').Profile;
 var {
   addTypeDeclarationSources
-} = require('./package-source-bundle.js');
+} = require('./package-source-bundle');
 
 import { requestGarbageCollection } from "../utils/gc.js";
 

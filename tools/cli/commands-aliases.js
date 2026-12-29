@@ -1,5 +1,5 @@
 var main = require('./main.js');
-var catalog = require('../packaging/catalog/catalog.js');
+var catalog = require('../packaging/catalog/catalog');
 var Console = require('../console/console.js').Console;
 
 ///////////////////////////////////////////////////////////////////////////////

@@ -1,5 +1,32 @@
 var _ = require('underscore');
-var sqlite3 = require('sqlite3');
+const { DatabaseSync } = require('node:sqlite');
+
+function normalizeSqliteParams(params) {
+  if (params === undefined) {
+    return [];
+  }
+  if (Array.isArray(params)) {
+    return params.map((value) => (value === undefined ? null : value));
+  }
+  return [params];
+}
+
+function isSqliteBusyError(err) {
+  if (!err) {
+    return false;
+  }
+  if (typeof err.errcode === "number" && (err.errcode & 0xff) === 5) {
+    return true;
+  }
+  return (
+    typeof err.message === "string" &&
+    (err.message === "database is locked" ||
+      err.message === "cannot commit transaction - SQL statements in progress" ||
+      err.message === "SQLITE_BUSY: database is locked" ||
+      err.message ===
+        "SQLITE_BUSY: cannot commit transaction - SQL statements in progress")
+  );
+}
 
 var files = require('../../fs/files');
 var utils = require('../../utils/utils.js');
@@ -10,7 +37,7 @@ var Console = require('../../console/console.js').Console;
 
 var tropohouse = require('../tropohouse.js');
 var packageClient = require('../package-client.js');
-var VersionParser = require('../package-version-parser.js');
+var VersionParser = require('../package-version-parser');
 var Profile = require('../../tool-env/profile').Profile;
 
 // XXX: Rationalize these flags.  Maybe use the logger?
@@ -194,9 +221,9 @@ Object.assign(Db.prototype, {
     await self._closePreparedStatements();
     var db = self._db;
     self._db = null;
-    await new Promise((resolve, reject) => {
-      db.close(err => err ? reject(err) : resolve());
-    });
+    if (db) {
+      db.close();
+    }
   },
 
   // Runs the function inside a transaction block
@@ -246,15 +273,7 @@ Object.assign(Db.prototype, {
       try {
         return await self._serialize(runOnce);
       } catch (err) {
-        var retry = false;
-        // Grr... doesn't expose error code; must string-match
-        if (err.message &&
-            (err.message === "SQLITE_BUSY: database is locked" ||
-             err.message === "SQLITE_BUSY: cannot commit transaction - SQL statements in progress")) {
-          if (attempt < BUSY_RETRY_ATTEMPTS) {
-            retry = true;
-          }
-        }
+        var retry = isSqliteBusyError(err) && attempt < BUSY_RETRY_ATTEMPTS;
         if (!retry) {
           throw err;
         }
@@ -278,7 +297,7 @@ Object.assign(Db.prototype, {
     }
 
     Console.debug("Opening db file", dbFile);
-    return new sqlite3.Database(files.convertToOSPath(dbFile));
+    return new DatabaseSync(files.convertToOSPath(dbFile));
   },
 
   // Runs a query synchronously, returning all rows
@@ -286,11 +305,11 @@ Object.assign(Db.prototype, {
   _query: async function (sql, params) {
     var self = this;
 
-    var prepared = null;
-    var prepare = self._autoPrepare && !_.isEmpty(params);
-    if (prepare) {
-      prepared = await self._prepareWithCache(sql);
-    }
+    var boundParams = normalizeSqliteParams(params);
+    var prepare = self._autoPrepare && boundParams.length > 0;
+    var stmt = prepare
+      ? await self._prepareWithCache(sql)
+      : self._db.prepare(sql);
 
     if (DEBUG_SQL) {
       var t1 = Date.now();
@@ -298,17 +317,7 @@ Object.assign(Db.prototype, {
 
     //Console.debug("Executing SQL ", sql, params);
 
-    var rows = await new Promise((resolve, reject) => {
-      function callback(err, rows) {
-        err ? reject(err) : resolve(rows);
-      }
-
-      if (prepared) {
-        prepared.all(params, callback);
-      } else {
-        self._db.all(sql, params, callback);
-      }
-    });
+    var rows = stmt.all(...boundParams);
 
     if (DEBUG_SQL) {
       var t2 = Date.now();
@@ -326,18 +335,11 @@ Object.assign(Db.prototype, {
   _execute: async function (sql, params) {
     var self = this;
 
-    var prepared = null;
-    // We don't prepare non-parametrized statements, because (a) there's not
-    // that much of a win from doing so, since we don't tend to run them in bulk
-    // and (b) doing so can trigger
-    // https://github.com/mapbox/node-sqlite3/pull/355 .  (We can avoid that bug
-    // by being careful to pass in an empty array or no argument for params to
-    // prepared.run instead of undefined, but we can also just avoid the issue
-    // entirely.)
-    var prepare = self._autoPrepare && !_.isEmpty(params);
-    if (prepare) {
-      prepared = await self._prepareWithCache(sql);
-    }
+    var boundParams = normalizeSqliteParams(params);
+    var prepare = self._autoPrepare && boundParams.length > 0;
+    var stmt = prepare
+      ? await self._prepareWithCache(sql)
+      : self._db.prepare(sql);
 
     if (DEBUG_SQL) {
       var t1 = Date.now();
@@ -345,21 +347,11 @@ Object.assign(Db.prototype, {
 
     //Console.debug("Executing SQL ", sql, params);
 
-    var ret = await new Promise(function (resolve, reject) {
-      function callback(err) {
-        err ? reject(err) : resolve({
-          // Yes, lastID & changes are on this(!)
-          lastID: this.lastID,
-          changes: this.changes
-        });
-      }
-
-      if (prepared) {
-        prepared.run(params, callback);
-      } else {
-        self._db.run(sql, params, callback);
-      }
-    });
+    var res = stmt.run(...boundParams);
+    var ret = {
+      lastID: res.lastInsertRowid,
+      changes: res.changes
+    };
 
     if (DEBUG_SQL) {
       var t2 = Date.now();
@@ -378,12 +370,7 @@ Object.assign(Db.prototype, {
     var prepared = self._prepared[sql];
     if (!prepared) {
       //Console.debug("Preparing statement: ", sql);
-      await new Promise(function (resolve, reject) {
-        prepared = self._db.prepare(sql, function (err) {
-          err ? reject(err) : resolve();
-        });
-      });
-
+      prepared = self._db.prepare(sql);
       self._prepared[sql] = prepared;
     }
 
@@ -394,21 +381,7 @@ Object.assign(Db.prototype, {
   // Close any cached prepared statements
   _closePreparedStatements: async function () {
     var self = this;
-
-    var prepared = self._prepared;
     self._prepared = {};
-
-    for (const statement of Object.values(prepared)) {
-      var err = await new Promise(function (resolve) {
-        // We resolve the promise with an error instead of rejecting it,
-        // because we don't want to throw.
-        statement.finalize(resolve);
-      });
-
-      if (err) {
-        Console.warn("Error finalizing statement ", err);
-      }
-    }
   }
 });
 
@@ -532,8 +505,10 @@ Object.assign(RemoteCatalog.prototype, {
   // after you call this method. Note that this yields.
   closePermanently: async function () {
     var self = this;
-    await self.db.closePermanently();
-    self.db = null;
+    if (self.db) {
+      await self.db.closePermanently();
+      self.db = null;
+    }
   },
 
   getVersion: async function (packageName, version) {
@@ -753,10 +728,10 @@ Object.assign(RemoteCatalog.prototype, {
   // This function empties the DB. This is called from the package-client.
   reset: function () {
     var self = this;
-    return self.db.runInTransaction(function (txn) {
-      _.each(self.allTables, function (table) {
-        txn.execute("DELETE FROM " + table.name);
-      });
+    return self.db.runInTransaction(async function (txn) {
+      for (const table of self.allTables) {
+        await txn.execute("DELETE FROM " + table.name);
+      }
     });
   },
 

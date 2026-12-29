@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { parseArgs, updatedJunitPath } = require("./run");
+const { parseArgs, updatedJunitPath, getHardTimeoutMs } = require("./run");
 
 test("parses --platform=android", () => {
   const args = parseArgs(["--platform=android"]);
@@ -32,4 +32,9 @@ test("uses a distinct JUnit artifact for updated HCP assertions", () => {
     updatedJunitPath("/tmp/junit/ios-launch.xml"),
     "/tmp/junit/ios-hcp-updated.xml"
   );
+});
+
+test("allocates 28 minutes for cold iOS runs and 8 minutes for Android", () => {
+  assert.equal(getHardTimeoutMs("ios"), 28 * 60_000);
+  assert.equal(getHardTimeoutMs("android"), 8 * 60_000);
 });

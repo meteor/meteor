@@ -16,7 +16,7 @@ jest.mock('../fs/files', () => ({
   pathJoin: jest.fn((...args) => args.join('/')),
 }));
 
-jest.mock('../packaging/package-version-parser.js', () => ({
+jest.mock('../packaging/package-version-parser', () => ({
   parsePackageConstraint: jest.fn(),
   validatePackageName: jest.fn((name) => {
     if (name === 'INVALID') {

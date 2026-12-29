@@ -9,7 +9,7 @@ jest.mock('../fs/files', () => ({
   findGitCommitHash: () => 'synthetic-commit',
 }));
 jest.mock('../fs/optimistic', () => ({ optimisticReadJsonOrNull: () => null }));
-jest.mock('../packaging/release.js', () => ({
+jest.mock('../packaging/release', () => ({
   current: { isCheckout: () => true },
 }));
 jest.mock('../tool-env/isopackets.js', () => ({

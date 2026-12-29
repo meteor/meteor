@@ -5,7 +5,7 @@ const authClient = require('../meteor-services/auth-client.js');
 const config = require('../meteor-services/config.js');
 const Console = require('../console/console.js').Console;
 const files = require('../fs/files');
-const catalog = require('../packaging/catalog/catalog.js');
+const catalog = require('../packaging/catalog/catalog');
 const httpHelpers = require('../utils/http-helpers.js');
 
 const README_PREVIEW_LINES = 18;

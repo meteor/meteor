@@ -7,6 +7,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const { DatabaseSync } = require("node:sqlite");
 const links = require("./dev-bundle-links.js");
 const rootDir = path.resolve(__dirname, "..", "..");
 
@@ -85,6 +86,37 @@ async function getDevBundleDir() {
   return DEFAULT_DEV_BUNDLE_DIR;
 }
 
+function readReleaseToolFromDb(dbPath, track, version) {
+  let db = null;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    const rows = db
+      .prepare("SELECT content FROM releaseVersions WHERE track=? AND version=?")
+      .all(track, version);
+    for (const row of rows) {
+      const parsed = JSON.parse(row.content);
+      if (
+        (parsed.track === undefined || parsed.track === track) &&
+        (parsed.version === undefined || parsed.version === version)
+      ) {
+        return parsed.tool || null;
+      }
+    }
+    return null;
+  } catch (error) {
+    console.error(error.stack || error);
+    return null;
+  } finally {
+    if (db) {
+      try {
+        db.close();
+      } catch {
+        // Ignore close errors during cleanup.
+      }
+    }
+  }
+}
+
 function getDevBundleForRelease(release) {
   const parts = release.split("@");
   if (parts.length < 2) {
@@ -125,40 +157,22 @@ function getDevBundleForRelease(release) {
     return null;
   }
 
-  const sqlite3 = require("sqlite3");
-  const db = new sqlite3.Database(dbPath);
-
-  return new Promise(function (resolve, reject) {
-    db.get(
-      "SELECT content FROM releaseVersions WHERE track=? AND version=?",
-      [track, version],
-      function (error, data) {
-        error ? reject(error) : resolve(data);
-      }
+  const tool = readReleaseToolFromDb(dbPath, track, version);
+  if (tool) {
+    const devBundleDir = path.join(
+      meteorToolDir,
+      tool.split("@").slice(1).join("@"),
+      "mt-" + getHostArch(),
+      "dev_bundle"
     );
 
-  }).then(function (data) {
-    if (data) {
-      const tool = JSON.parse(data.content).tool;
-      const devBundleDir = path.join(
-        meteorToolDir,
-        tool.split("@").slice(1).join("@"),
-        "mt-" + getHostArch(),
-        "dev_bundle"
-      );
-
-      const devBundleStat = statOrNull(devBundleDir, "isDirectory");
-      if (devBundleStat) {
-        return devBundleDir;
-      }
+    const devBundleStat = statOrNull(devBundleDir, "isDirectory");
+    if (devBundleStat) {
+      return devBundleDir;
     }
+  }
 
-    return null;
-
-  }).catch(function (error) {
-    console.error(error.stack || error);
-    return null;
-  });
+  return null;
 }
 
 function statOrNull(path, statMethod) {
@@ -227,5 +241,6 @@ function getHostArch() {
 
 module.exports = {
   getDevBundleDir,
+  readReleaseToolFromDb,
   DEFAULT_DEV_BUNDLE_DIR
 }

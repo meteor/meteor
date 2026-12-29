@@ -24,7 +24,7 @@ jest.mock("../utils/archinfo", () => ({
   mapWhereToArches: jest.fn((where) => [where]),
 }));
 
-jest.mock("../packaging/catalog/catalog.js", () => ({
+jest.mock("../packaging/catalog/catalog", () => ({
   DEFAULT_TRACK: "METEOR",
 }));
 

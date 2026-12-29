@@ -16,6 +16,39 @@ echo BUILDING DEV BUNDLE "$BUNDLE_VERSION" IN "$DIR"
 
 cd "$DIR"
 
+reuseNodeFromDir() {
+    if [ -z "${DEV_BUNDLE_REUSE_DIR:-}" ]; then
+        return 1
+    fi
+    if [ ! -x "${DEV_BUNDLE_REUSE_DIR}/bin/node" ] \
+        || [ ! -d "${DEV_BUNDLE_REUSE_DIR}/include/node" ] \
+        || [ ! -d "${DEV_BUNDLE_REUSE_DIR}/lib/node_modules/npm" ]; then
+        return 1
+    fi
+
+    local cached_node_version
+    cached_node_version=$("${DEV_BUNDLE_REUSE_DIR}/bin/node" -v 2>/dev/null || true)
+    if [ "$cached_node_version" != "v${NODE_VERSION}" ]; then
+        return 1
+    fi
+
+    mkdir -p "$DIR/bin" "$DIR/lib/node_modules"
+    cp -RPp "${DEV_BUNDLE_REUSE_DIR}/bin/node" "$DIR/bin/"
+    for cmd in npm npx corepack; do
+        if [ -e "${DEV_BUNDLE_REUSE_DIR}/bin/${cmd}" ] || [ -L "${DEV_BUNDLE_REUSE_DIR}/bin/${cmd}" ]; then
+            cp -RPp "${DEV_BUNDLE_REUSE_DIR}/bin/${cmd}" "$DIR/bin/"
+        fi
+    done
+    cp -RPp "${DEV_BUNDLE_REUSE_DIR}/include" "$DIR/"
+    if [ -d "${DEV_BUNDLE_REUSE_DIR}/share" ]; then
+        cp -RPp "${DEV_BUNDLE_REUSE_DIR}/share" "$DIR/"
+    fi
+    cp -RPp "${DEV_BUNDLE_REUSE_DIR}/lib/node_modules/npm" "$DIR/lib/node_modules/"
+
+    echo "Reusing Node v${NODE_VERSION} from ${DEV_BUNDLE_REUSE_DIR}" >&2
+    return 0
+}
+
 extractNodeFromTarGz() {
     LOCAL_TGZ="${CHECKOUT_DIR}/node_${PLATFORM}_v${NODE_VERSION}.tar.gz"
     if [ -f "$LOCAL_TGZ" ]
@@ -50,7 +83,7 @@ downloadReleaseCandidateNode() {
 }
 
 # Try each strategy in the following order:
-extractNodeFromTarGz || downloadNodeFromS3 || downloadOfficialNode || downloadReleaseCandidateNode
+reuseNodeFromDir || extractNodeFromTarGz || downloadNodeFromS3 || downloadOfficialNode || downloadReleaseCandidateNode
 
 # Download MongoDB from mongodb.com. On Linux we use official builds chosen for
 # the lowest practical glibc baseline: x86_64 uses the rhel93 build (glibc 2.34,
@@ -63,50 +96,79 @@ if [ $ARCH = "i686" ] && [ $OS = "linux" ]; then
     MONGO_VERSION=$MONGO_VERSION_32BIT
 fi
 
-case $OS in
-    macos) MONGO_BASE_URL="https://fastdl.mongodb.org/osx" ;;
-    linux) MONGO_BASE_URL="https://fastdl.mongodb.org/linux" ;;
-esac
+reuseMongoFromDir() {
+    if [ -z "${DEV_BUNDLE_REUSE_DIR:-}" ]; then
+        return 1
+    fi
+    if [ ! -x "${DEV_BUNDLE_REUSE_DIR}/mongodb/bin/mongod" ] \
+        || [ ! -x "${DEV_BUNDLE_REUSE_DIR}/mongodb/bin/mongos" ]; then
+        return 1
+    fi
 
-if [ $OS = "macos" ] && [ "$(uname -m)" = "arm64" ] ; then
-  MONGO_NAME="mongodb-macos-arm64-${MONGO_VERSION}"
-elif [ $OS = "linux" ] && [ "$ARCH" = "x86_64" ] ; then
-  MONGO_NAME="mongodb-linux-x86_64-rhel93-${MONGO_VERSION}"
-elif [ $OS = "linux" ] && [ "$ARCH" != "i686" ] ; then
-  MONGO_NAME="mongodb-linux-${ARCH}-ubuntu2204-${MONGO_VERSION}"
-else
-  MONGO_NAME="mongodb-${OS}-${ARCH}-${MONGO_VERSION}"
+    local cached_mongo_version
+    cached_mongo_version=$("${DEV_BUNDLE_REUSE_DIR}/mongodb/bin/mongod" --version 2>/dev/null || true)
+    if ! printf '%s\n' "$cached_mongo_version" | grep -Fq "db version v${MONGO_VERSION}"; then
+        return 1
+    fi
+
+    mkdir -p "$DIR/mongodb/bin"
+    cp -p "${DEV_BUNDLE_REUSE_DIR}/mongodb/bin/mongod" "${DEV_BUNDLE_REUSE_DIR}/mongodb/bin/mongos" "$DIR/mongodb/bin/"
+
+    echo "Reusing MongoDB v${MONGO_VERSION} from ${DEV_BUNDLE_REUSE_DIR}" >&2
+    return 0
+}
+
+if ! reuseMongoFromDir; then
+    case $OS in
+        macos) MONGO_BASE_URL="https://fastdl.mongodb.org/osx" ;;
+        linux) MONGO_BASE_URL="https://fastdl.mongodb.org/linux" ;;
+    esac
+
+    if [ $OS = "macos" ] && [ "$(uname -m)" = "arm64" ] ; then
+      MONGO_NAME="mongodb-macos-arm64-${MONGO_VERSION}"
+    elif [ $OS = "linux" ] && [ "$ARCH" = "x86_64" ] ; then
+      MONGO_NAME="mongodb-linux-x86_64-rhel93-${MONGO_VERSION}"
+    elif [ $OS = "linux" ] && [ "$ARCH" != "i686" ] ; then
+      MONGO_NAME="mongodb-linux-${ARCH}-ubuntu2204-${MONGO_VERSION}"
+    else
+      MONGO_NAME="mongodb-${OS}-${ARCH}-${MONGO_VERSION}"
+    fi
+
+    MONGO_TGZ="${MONGO_NAME}.tgz"
+    MONGO_URL="${MONGO_BASE_URL}/${MONGO_TGZ}"
+    echo "Downloading Mongo from ${MONGO_URL}"
+
+    # The directory inside the archive does not reliably match the archive name:
+    # macOS tarballs say "aarch64" where the URL says "arm64", and as of MongoDB 8
+    # they also carry a doubled dash ("mongodb-macos-aarch64--8.0.29"). Strip that
+    # top-level directory while unpacking so its name never has to be guessed at.
+    rm -rf mongo-download
+    mkdir mongo-download
+    curl -L "${MONGO_URL}" | tar zx -C mongo-download --strip-components 1
+
+    if [ ! -x "mongo-download/bin/mongod" ] || [ ! -x "mongo-download/bin/mongos" ] ; then
+        echo "${MONGO_TGZ} did not contain both mongod and mongos"
+        exit 1
+    fi
+
+    # Put Mongo binaries in the right spot (mongodb/bin)
+    mkdir -p "mongodb/bin"
+    mv "mongo-download/bin/mongod" "mongodb/bin"
+    mv "mongo-download/bin/mongos" "mongodb/bin"
+    rm -rf mongo-download
 fi
-
-MONGO_TGZ="${MONGO_NAME}.tgz"
-MONGO_URL="${MONGO_BASE_URL}/${MONGO_TGZ}"
-echo "Downloading Mongo from ${MONGO_URL}"
-
-# The directory inside the archive does not reliably match the archive name:
-# macOS tarballs say "aarch64" where the URL says "arm64", and as of MongoDB 8
-# they also carry a doubled dash ("mongodb-macos-aarch64--8.0.29"). Strip that
-# top-level directory while unpacking so its name never has to be guessed at.
-rm -rf mongo-download
-mkdir mongo-download
-curl -L "${MONGO_URL}" | tar zx -C mongo-download --strip-components 1
-
-if [ ! -x "mongo-download/bin/mongod" ] || [ ! -x "mongo-download/bin/mongos" ] ; then
-    echo "${MONGO_TGZ} did not contain both mongod and mongos"
-    exit 1
-fi
-
-# Put Mongo binaries in the right spot (mongodb/bin)
-mkdir -p "mongodb/bin"
-mv "mongo-download/bin/mongod" "mongodb/bin"
-mv "mongo-download/bin/mongos" "mongodb/bin"
-rm -rf mongo-download
 
 # export path so we use the downloaded node and npm
 export PATH="$DIR/bin:$PATH"
 
 cd "$DIR/lib"
-# Overwrite the bundled version with the latest version of npm.
-npm install "npm@$NPM_VERSION"
+# Overwrite the bundled version only when it differs from $NPM_VERSION.
+CURRENT_NPM_VERSION=$(node -e "console.log(JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8')).version)" "$DIR/lib/node_modules/npm/package.json" 2>/dev/null || true)
+if [ "$CURRENT_NPM_VERSION" = "$NPM_VERSION" ]; then
+    echo "Reusing bundled npm ${NPM_VERSION}" >&2
+else
+    npm install "npm@$NPM_VERSION"
+fi
 # Starting from npm v9.5.1 we can't set the python (and many others) config
 # https://github.com/npm/cli/issues/6126
 # for now we'll not set it anymore and see if it works
@@ -184,7 +246,6 @@ delete () {
     rm -rf "$1"
 }
 
-delete sqlite3/deps
 delete wordwrap/test
 delete moment/min
 
@@ -206,6 +267,44 @@ cd "$DIR"
 echo "${BUNDLE_VERSION}" > .bundle_version.txt
 rm -rf build CHANGELOG.md ChangeLog LICENSE README.md .npm
 
-tar czf "${CHECKOUT_DIR}/dev_bundle_${PLATFORM}_${BUNDLE_VERSION}.tar.gz" .
+if [ -n "${DEV_BUNDLE_OUTPUT_DIR:-}" ]; then
+    TARGET_OUTPUT_DIR=$(node -e "const path = require('path'); console.log(path.resolve(process.argv[1], process.argv[2]))" "$CHECKOUT_DIR" "$DEV_BUNDLE_OUTPUT_DIR")
+    if [ -z "$TARGET_OUTPUT_DIR" ] || [ "$TARGET_OUTPUT_DIR" = "/" ] || [ "$TARGET_OUTPUT_DIR" = "$CHECKOUT_DIR" ]; then
+        echo "Refusing unsafe DEV_BUNDLE_OUTPUT_DIR: ${DEV_BUNDLE_OUTPUT_DIR}" >&2
+        exit 1
+    fi
+    if [ -e "$TARGET_OUTPUT_DIR" ]; then
+        if [ -L "$TARGET_OUTPUT_DIR" ] || [ ! -d "$TARGET_OUTPUT_DIR" ]; then
+            echo "Refusing non-directory DEV_BUNDLE_OUTPUT_DIR: ${TARGET_OUTPUT_DIR}" >&2
+            exit 1
+        fi
+        if [ -n "$(ls -A "$TARGET_OUTPUT_DIR" 2>/dev/null || true)" ] \
+            && [ ! -f "$TARGET_OUTPUT_DIR/.bundle_version.txt" ] \
+            && [ ! -x "$TARGET_OUTPUT_DIR/bin/node" ]; then
+            echo "Refusing to overwrite unrecognized non-empty DEV_BUNDLE_OUTPUT_DIR: ${TARGET_OUTPUT_DIR}" >&2
+            exit 1
+        fi
+    fi
+
+    echo "Writing dev_bundle directly to ${TARGET_OUTPUT_DIR}"
+    cd "$CHECKOUT_DIR"
+    mkdir -p "$(dirname "${TARGET_OUTPUT_DIR}")"
+    STAGED_OUTPUT_DIR="${TARGET_OUTPUT_DIR}.new.$$"
+    BACKUP_OUTPUT_DIR="${TARGET_OUTPUT_DIR}.old.$$"
+    rm -rf -- "$STAGED_OUTPUT_DIR" "$BACKUP_OUTPUT_DIR"
+    mv "${DIR}" "$STAGED_OUTPUT_DIR"
+    if [ -e "$TARGET_OUTPUT_DIR" ]; then
+        mv "$TARGET_OUTPUT_DIR" "$BACKUP_OUTPUT_DIR"
+    fi
+    if ! mv "$STAGED_OUTPUT_DIR" "$TARGET_OUTPUT_DIR"; then
+        if [ -e "$BACKUP_OUTPUT_DIR" ] && [ ! -e "$TARGET_OUTPUT_DIR" ]; then
+            mv "$BACKUP_OUTPUT_DIR" "$TARGET_OUTPUT_DIR" || true
+        fi
+        exit 1
+    fi
+    rm -rf -- "$BACKUP_OUTPUT_DIR"
+else
+    tar czf "${CHECKOUT_DIR}/dev_bundle_${PLATFORM}_${BUNDLE_VERSION}.tar.gz" .
+fi
 
 echo DONE

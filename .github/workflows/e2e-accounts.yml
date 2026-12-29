@@ -22,6 +22,8 @@ on:
       - 'tools/e2e-tests/helpers/accounts-helpers.js'
       - '.github/workflows/e2e-accounts.yml'
       - '.github/actions/prepare-e2e/**'
+      - 'scripts/ci/ensure-dev-bundle.sh'
+      - 'scripts/ci/verify-dev-bundle-smoke.js'
   push:
     branches:
       - 'release-*'

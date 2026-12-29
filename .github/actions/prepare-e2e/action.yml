@@ -40,7 +40,7 @@ runs:
       uses: actions/cache/restore@v4
       with:
         path: ${{ steps.configure.outputs.cache-paths }}
-        key: e2e-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ci-e2e/package-lock.json', 'ci-e2e/meteor', 'ci-e2e/tools/e2e-tests/package-lock.json') }}
+        key: e2e-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ci-e2e/package-lock.json', 'ci-e2e/meteor', 'ci-e2e/tools/e2e-tests/package-lock.json', 'ci-e2e/scripts/generate-dev-bundle.sh', 'ci-e2e/scripts/build-dev-bundle-common.sh', 'ci-e2e/scripts/dev-bundle-tool-package.js', 'ci-e2e/scripts/dev-bundle-server-package.js') }}
         restore-keys: |
           e2e-${{ runner.os }}-${{ runner.arch }}-
 
@@ -50,6 +50,12 @@ runs:
       run: |
         npm install
         npm run install:e2e
+
+    - name: Ensure dev_bundle matches current build inputs
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: ci-e2e
+      run: bash ./scripts/ci/ensure-dev-bundle.sh
 
     - name: Bootstrap Meteor and refresh the package catalog
       if: steps.cache.outputs.cache-hit != 'true'

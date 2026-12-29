@@ -2,10 +2,10 @@ var selftest = require('../tool-testing/selftest.js');
 var files = require('../fs/files');
 var {
   addTypeDeclarationSources
-} = require('../packaging/package-source-bundle.js');
+} = require('../packaging/package-source-bundle');
 var {
   usePrebuiltTypeScriptDeclarations
-} = require('../packaging/typescript-declarations.js');
+} = require('../packaging/typescript-declarations');
 
 var Sandbox = selftest.Sandbox;
 

@@ -1080,6 +1080,7 @@ Object.assign(Isopack.prototype, {
     includePreCompilerPluginIsopackVersions,
     includeIsopackBuildInfo,
     isopackCache = null,
+    npmIntegrity = null,
   } = {}) {
     var self = this;
     var outputPath = outputDir;
@@ -1136,7 +1137,8 @@ Object.assign(Isopack.prototype, {
           // plugin), as well as any files making up plugins in our package.
           pluginDependencies: self.pluginWatchSet.toJSON(),
           pluginProviderPackageMap: self.pluginProviderPackageMap.toJSON(),
-          includeCordovaUnibuild: self.hasCordovaUnibuild()
+          includeCordovaUnibuild: self.hasCordovaUnibuild(),
+          ...(npmIntegrity ? { npmIntegrity } : {})
         };
       }
 
@@ -1225,10 +1227,15 @@ Object.assign(Isopack.prototype, {
       }
 
       // If unibuilds included node_modules, copy them in.
-      for (const [sourcePath, bundlePath] of Object.entries(npmDirsToCopy)) {
+      for (const [sourcePathKey, entry] of Object.entries(npmDirsToCopy)) {
+        const copySpec =
+          typeof entry === 'string'
+            ? { from: sourcePathKey, to: entry }
+            : { from: entry.sourcePath || sourcePathKey, to: entry.to, filter: entry.filter || undefined };
         await builder.copyNodeModulesDirectory({
-          from: sourcePath,
-          to: bundlePath,
+          from: copySpec.from,
+          to: copySpec.to,
+          filter: copySpec.filter,
           npmDiscards: self.npmDiscards,
           symlink: false
         });

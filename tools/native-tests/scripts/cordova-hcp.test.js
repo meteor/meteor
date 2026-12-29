@@ -5,8 +5,11 @@ const path = require("node:path");
 const fs = require("fs-extra");
 
 const {
+  SERVER_VERSION_PATH,
+  UPDATED_SERVER_VERSION,
   applyCordovaFixtureUpdate,
   readCordovaManifest,
+  readServerVersion,
   waitForCordovaManifestChange,
 } = require("./cordova-hcp");
 
@@ -184,4 +187,64 @@ test("aborts a stalled Cordova manifest request at the deadline", async () => {
     /Timed out waiting for Cordova manifest .*: request timed out/
   );
   assert.equal(requestSignal.aborted, true);
+});
+
+test("waits until both Cordova manifest and server version have updated", async () => {
+  let versionChecks = 0;
+  const result = await waitForCordovaManifestChange({
+    baseUrl: "http://127.0.0.1:3000",
+    previousVersion: "initial-v1",
+    expectedServerVersion: UPDATED_SERVER_VERSION,
+    intervalMs: 0,
+    timeoutMs: 200,
+    fetchImpl: async (url) => {
+      if (url.endsWith("/__cordova/manifest.json")) {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return { version: "updated-v2" };
+          },
+        };
+      }
+      if (url.endsWith(SERVER_VERSION_PATH)) {
+        versionChecks += 1;
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              serverVersion:
+                versionChecks < 2
+                  ? "Native server version initial"
+                  : UPDATED_SERVER_VERSION,
+            };
+          },
+        };
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    },
+  });
+
+  assert.equal(versionChecks, 2);
+  assert.equal(result.version, "updated-v2");
+});
+
+test("reads and validates the server version endpoint", async () => {
+  assert.equal(
+    await readServerVersion({
+      baseUrl: "http://127.0.0.1:3000",
+      fetchImpl: async (url) => {
+        assert.equal(url, `http://127.0.0.1:3000${SERVER_VERSION_PATH}`);
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return { serverVersion: UPDATED_SERVER_VERSION };
+          },
+        };
+      },
+    }),
+    UPDATED_SERVER_VERSION
+  );
 });

@@ -3,7 +3,7 @@ var selftest = require('../tool-testing/selftest.js');
 var Sandbox = selftest.Sandbox;
 var Run = selftest.Run;
 var files = require('../fs/files');
-var release = require('../packaging/release.js');
+var release = require('../packaging/release');
 
 // old tests don't get to test --release, and always run this release
 var maybeFixRelease = function (env) {
@@ -55,7 +55,7 @@ var runOldTest = async function (filename, extraEnv) {
 selftest.define("watch", ["slow"], async function () {
   var runFuture = runOldTest.future();
   var futures = [
-    // Run with pathwatcher (if possible)
+    // Run with native watcher (if possible)
     runFuture('test-watch'),
     // Run with fs.watchFile fallback
     runFuture('test-watch', {

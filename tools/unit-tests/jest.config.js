@@ -6,6 +6,7 @@ module.exports = {
   rootDir: repoRoot,
   testMatch: [
     "<rootDir>/tools/**/*.test.js",
+    "<rootDir>/tools/**/*.test.ts",
     "<rootDir>/scripts/**/*.test.js",
     "<rootDir>/npm-packages/meteor-rspack/**/*.test.js",
   ],

@@ -175,16 +175,26 @@ Meteor.startup(() => {
     },
   });
 
-  Meteor.call("nativeEcho", "ping", (error, result) => {
-    if (!error && result?.ok === true && result?.echo === "ping") {
-      setStatus("server-version-status", result.serverVersion);
-      ddpState.methodReady = true;
-      updateDdpStatus();
-    }
-  });
+  function refreshServerVersion() {
+    Meteor.call("nativeEcho", "ping", (error, result) => {
+      if (!error && result?.ok === true && result?.echo === "ping") {
+        setStatus("server-version-status", result.serverVersion);
+        ddpState.methodReady = true;
+        updateDdpStatus();
+      }
+    });
+  }
 
+  refreshServerVersion();
+
+  let wasConnected = false;
   Tracker.autorun(() => {
-    ddpState.connected = Meteor.status().connected;
+    const connected = Meteor.status().connected;
+    ddpState.connected = connected;
+    if (connected && !wasConnected) {
+      refreshServerVersion();
+    }
+    wasConnected = connected;
     updateDdpStatus();
   });
 });
