@@ -11,6 +11,7 @@ Full-stack JavaScript platform for modern web and mobile applications.
 ./meteor test-packages ./packages/<name>     # Package tests (browser UI at localhost:3000)
 ./packages/test-in-console/run.sh "<name>"   # Package tests (terminal output via Puppeteer)
 npm run test:unit                            # Unit tests (Jest)
+npm run bench                                # Package benchmarks (CodSpeed), see tools/benchmarks
 npm run test:e2e                             # E2E tests (Jest + Playwright)
 npm run test:e2e:groups                      # List E2E groups
 npm run test:e2e:group -- monorepo            # Run the same E2E group as CI

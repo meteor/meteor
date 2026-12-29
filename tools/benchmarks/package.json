@@ -1,0 +1,26 @@
+{
+  "name": "meteor-benchmarks",
+  "version": "1.0.0",
+  "private": true,
+  "description": "CodSpeed benchmarks for core Meteor packages",
+  "type": "module",
+  "scripts": {
+    "bench": "vitest bench --run"
+  },
+  "devDependencies": {
+    "@codspeed/vitest-plugin": "^6.1.1",
+    "lodash.groupby": "^4.6.0",
+    "lodash.has": "^4.5.2",
+    "lodash.isempty": "^4.4.0",
+    "lodash.isequal": "^4.5.0",
+    "lodash.isobject": "^3.0.2",
+    "lodash.isstring": "^4.0.1",
+    "lodash.memoize": "^4.1.2",
+    "lodash.zip": "^4.2.0",
+    "semver": "^7.5.4",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=22.15"
+  }
+}
