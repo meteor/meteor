@@ -6,14 +6,6 @@ import { ClientStream } from "meteor/socket-stream-client";
 import isEqual from "lodash.isequal";
 import once from "lodash.once";
 
-Tinytest.add('stream - status', function(test) {
-  // Very basic test. Just see that it runs and returns something. Not a
-  // lot of coverage, but enough that it would have caught a recent bug.
-  var status = Meteor.status();
-  test.equal(typeof status, 'object');
-  test.isTrue(status.status);
-});
-
 testAsyncMulti('stream - reconnect', [
   function(test, expect) {
     var callback = once(

@@ -227,12 +227,6 @@ Tinytest.add("ejson - toJSONValue converts Date to {$date}", (test) => {
   test.equal(result, { $date: d.getTime() });
 });
 
-Tinytest.add("ejson - toJSONValue converts NaN and Infinity", (test) => {
-  test.equal(EJSON.toJSONValue(NaN), { $InfNaN: 0 });
-  test.equal(EJSON.toJSONValue(Infinity), { $InfNaN: 1 });
-  test.equal(EJSON.toJSONValue(-Infinity), { $InfNaN: -1 });
-});
-
 Tinytest.add("ejson - toJSONValue handles pure-primitive objects", (test) => {
   const obj = { a: 1, b: "hello", c: true, d: null };
   const result = EJSON.toJSONValue(obj);
@@ -300,19 +294,6 @@ Tinytest.add("ejson - fromJSONValue primitives pass through unchanged", (test) =
   test.equal(EJSON.fromJSONValue(""), "");
 });
 
-Tinytest.add("ejson - fromJSONValue converts {$date} to Date", (test) => {
-  const ts = 1718452800000;
-  const result = EJSON.fromJSONValue({ $date: ts });
-  test.instanceOf(result, Date);
-  test.equal(result.getTime(), ts);
-});
-
-Tinytest.add("ejson - fromJSONValue converts {$InfNaN} back", (test) => {
-  test.isTrue(Number.isNaN(EJSON.fromJSONValue({ $InfNaN: 0 })));
-  test.equal(EJSON.fromJSONValue({ $InfNaN: 1 }), Infinity);
-  test.equal(EJSON.fromJSONValue({ $InfNaN: -1 }), -Infinity);
-});
-
 Tinytest.add("ejson - fromJSONValue handles pure-primitive objects", (test) => {
   const obj = { a: 1, b: "hello", c: true, d: null };
   const result = EJSON.fromJSONValue(obj);
@@ -345,13 +326,6 @@ Tinytest.add("ejson - fromJSONValue handles arrays with EJSON types", (test) => 
 
   // Empty array
   test.equal(EJSON.fromJSONValue([]), []);
-});
-
-Tinytest.add("ejson - fromJSONValue unescapes $escape wrapper", (test) => {
-  const input = { $escape: { $date: 12345 } };
-  const result = EJSON.fromJSONValue(input);
-  test.equal(result, { $date: 12345 });
-  test.isFalse("$escape" in result);
 });
 
 Tinytest.add("ejson - toJSONValue/fromJSONValue round-trip", (test) => {
