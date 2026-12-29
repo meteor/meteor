@@ -266,7 +266,13 @@ Tinytest.addAsync('email - reuse SMTP transport until configuration changes', as
     process.env.MAIL_URL = 'smtp://smtp.example.test?maxConnections=2';
     const first = await Email.sendAsync(message);
     test.isTrue(first.options.pool);
+    test.equal(first.options.maxRequeues, 0);
     test.equal(first.options.maxConnections, 2);
+    test.isTrue(first === await Email.sendAsync(message));
+
+    const auth = { user: 'sender', pass: 'test' };
+    const direct = await Email.sendAsync({ ...message, auth });
+    test.isFalse(!!direct.options.pool);
     test.isTrue(first === await Email.sendAsync(message));
 
     Email.customTransport = async () => 'custom';
@@ -275,7 +281,7 @@ Tinytest.addAsync('email - reuse SMTP transport until configuration changes', as
     test.isTrue(first === await Email.sendAsync(message));
 
     const sending = Email.sendAsync({ ...message, subject: 'pending' });
-    await sendingStarted;
+    await Promise.race([sendingStarted, sending]);
     process.env.MAIL_URL = 'smtp://smtp.example.test?pool=false';
     const replacement = await Email.sendAsync(message);
     test.isFalse(!!replacement.options.pool);
@@ -284,6 +290,16 @@ Tinytest.addAsync('email - reuse SMTP transport until configuration changes', as
     release();
     test.isTrue(first === await sending);
     test.isTrue(first.closed);
+
+    process.env.MAIL_URL = 'smtp://smtp.example.test?maxRequeues=2';
+    const bounded = await Email.sendAsync(message);
+    test.isTrue(bounded.options.pool);
+    test.equal(bounded.options.maxRequeues, 2);
+
+    process.env.MAIL_URL = 'smtp://smtp.example.test?pool=true';
+    const explicit = await Email.sendAsync(message);
+    test.isTrue(explicit.options.pool);
+    test.isTrue(explicit === await Email.sendAsync({ ...message, auth }));
 
     delete process.env.MAIL_URL;
     Meteor.settings.packages = { email: { service: '1und1', user: 'test', password: 'first' } };

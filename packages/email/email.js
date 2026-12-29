@@ -46,6 +46,10 @@ const makeTransport = function (mailUrlString, options) {
   // Preserve explicit opt-outs and other SMTP parameters.
   if (!mailUrl.searchParams.has('pool')) {
     mailUrl.searchParams.set('pool', 'true');
+    // A pool otherwise requeues forever if the server closes before greeting.
+    if (!mailUrl.searchParams.has('maxRequeues')) {
+      mailUrl.searchParams.set('maxRequeues', '0');
+    }
   }
 
   const transport = nodemailer.createTransport(mailUrl.href);
@@ -281,6 +285,15 @@ Email.sendAsync = async function (options) {
 
   if (mailUrlEnv || mailUrlSettings) {
     const entry = getTransport(mailUrlEnv, mailUrlSettings || {});
+    // Only direct SMTP honors per-message auth. Leave explicitly configured
+    // pools alone and keep the default pool available for ordinary messages.
+    if (email.auth && entry.transport.options.pool) {
+      const url = new URL(mailUrlEnv);
+      if (!url.searchParams.has('pool')) {
+        return nodemailer.createTransport(url.href).sendMail(email);
+      }
+    }
+
     entry.pending += 1;
     try {
       return await entry.transport.sendMail(email);
