@@ -37,9 +37,17 @@ env:
 
 jobs:
   test:
-    runs-on: windows-2019-meteor
+    # Pull requests from forks of meteor/meteor run contributor code, so they
+    # use a disposable GitHub-hosted runner, as the Linux workflows do. Pushes
+    # and Release CI calls stay on the self-hosted host.
+    runs-on: >-
+      ${{ github.repository == 'meteor/meteor'
+          && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)
+          && 'windows-2022'
+          || 'windows-2019-meteor' }}
     concurrency:
-      group: ${{ github.head_ref || github.ref }}-meteor-selftest-windows
+      # Fork PRs often share branch names such as patch-1.
+      group: ${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref }}-meteor-selftest-windows
       cancel-in-progress: true
 
     steps:
