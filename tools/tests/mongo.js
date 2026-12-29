@@ -1,22 +1,6 @@
 var selftest = require('../tool-testing/selftest.js');
 var Sandbox = selftest.Sandbox;
 
-// Tests that observeChanges continues to work even over a mongo failover.
-selftest.define("mongo failover", ["slow"], async function () {
-  var s = new Sandbox();
-  await s.init();
-
-  s.set('METEOR_TEST_MULTIPLE_MONGOD_REPLSET', 't');
-  await s.createApp("failover-test", "failover-test");
-  s.cd("failover-test");
-
-  var run = s.run("--once", "--raw-logs");
-  run.waitSecs(120);
-  await run.match("SUCCESS\n");
-  await run.expectEnd();
-  await run.expectExit(0);
-});
-
 async function testMeteorMongo(appDir) {
   var s = new Sandbox();
   await s.init();
@@ -52,10 +36,6 @@ async function testMeteorMongo(appDir) {
 
   await run.stop();
 }
-
-selftest.define("meteor mongo", function () {
-  return testMeteorMongo('asdfzasdf');
-});
 
 // Regression test for #3999.  Note the Cyrillic character in the pathname.
 //

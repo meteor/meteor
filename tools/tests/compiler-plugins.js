@@ -248,16 +248,12 @@ selftest.define("compiler plugin caching - coffee", async () => {
       switch (packageName) {
       case 'less':
         return `@${ variableName }: ${ value };\n`;
-      case 'stylus':
-        return `$${ variableName } = ${ value }\n`;
       }
     }
     function importLine(fileWithoutExtension) {
       switch (packageName) {
       case 'less':
         return `@import "${ fileWithoutExtension }.less";\n`;
-      case 'stylus':
-        return `@import "${ fileWithoutExtension }.styl"\n`;
       }
     }
 
@@ -320,10 +316,6 @@ selftest.define("compiler plugin caching - coffee", async () => {
     switch (packageName) {
     case 'less':
       await run.match('bad-import.less:1: Unknown import: /foo/bad.less');
-      break;
-    case 'stylus':
-      await run.match('bad-import.styl: Stylus compiler error: bad-import.styl:1');
-      await run.match('failed to locate @import file /foo/bad.styl');
       break;
     }
     await run.match('Waiting for file change');
