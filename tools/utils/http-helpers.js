@@ -453,12 +453,9 @@ Object.assign(exports, {
     const outputStream = new ConcatStream();
 
     async function attempt(triesRemaining = maxAttempts, startAt = 0) {
-      if (startAt > 0) {
-        options.headers = {
-          ...options.headers,
-          Range: `bytes=${startAt}-`
-        };
-      }
+      const headers = startAt > 0
+        ? { ...options.headers, Range: `bytes=${startAt}-` }
+        : options.headers;
 
       if (masterProgress &&
           masterProgress.addChildTask) {
@@ -471,6 +468,7 @@ Object.assign(exports, {
         return await httpHelpers.request({
           outputStream,
           ...options,
+          headers,
           onRequest(req) {
             // A server that ignores Range replies 200 with the whole body.
             req.on('response', response => {

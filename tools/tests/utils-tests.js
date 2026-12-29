@@ -192,14 +192,19 @@ function interrupt(res, bytes) {
   res.write(bytes.subarray(0, 100 * 1024), () => res.socket.end());
 }
 
+// The part of body that the Range header of a request asks for.
+function requestedPart(req, res, body) {
+  const { range } = req.headers;
+  res.statusCode = range ? 206 : 200;
+  return body.subarray(range ? Number(/^bytes=(\d+)-$/.exec(range)[1]) : 0);
+}
+
 selftest.define("resume downloads", async function () {
   const body = randomBytes(300 * 1024);
   let downloaded;
 
   const ranges = await requestedRanges((req, res, count) => {
-    const { range } = req.headers;
-    const rest = body.subarray(range ? Number(/^bytes=(\d+)-$/.exec(range)[1]) : 0);
-    res.statusCode = range ? 206 : 200;
+    const rest = requestedPart(req, res, body);
     if (count <= 2) {
       interrupt(res, rest);
     } else {
@@ -239,6 +244,34 @@ selftest.define("resume downloads - server ignores Range", async function () {
   });
 
   await selftest.expectEqual(ranges.length, 2);
+  selftest.expectTrue(downloaded.equals(body));
+});
+
+selftest.define("resume downloads - full-body retry drops before any byte", async function () {
+  const body = randomBytes(300 * 1024);
+  let downloaded;
+
+  const ranges = await requestedRanges((req, res, count) => {
+    if (count === 1) {
+      interrupt(res, body);
+    } else if (count === 2) {
+      res.writeHead(200, { "Content-Length": body.length });
+      res.flushHeaders();
+      res.socket.end();
+    } else {
+      res.end(requestedPart(req, res, body));
+    }
+  }, async url => {
+    downloaded = await httpHelpers.getUrlWithResuming({
+      url,
+      encoding: null,
+      retryDelaySecs: 0,
+    });
+  });
+
+  await selftest.expectEqual(ranges.length, 3);
+  selftest.expectTrue(/^bytes=[1-9]\d*-$/.test(ranges[1]));
+  selftest.expectTrue(ranges[2] === undefined);
   selftest.expectTrue(downloaded.equals(body));
 });
 
