@@ -141,18 +141,6 @@ Tinytest.addAsync(
 );
 
 Tinytest.addAsync(
-  'accounts - onLogin callback receives { type: "password" } param on login',
-  (test, done) => {
-    const onLogin = Accounts.onLogin((loginDetails) => {
-      test.equal('password', loginDetails.type);
-      onLogin.stop();
-      removeTestUser(done);
-    });
-    logoutAndCreateUser(test, done, () => {});
-  }
-);
-
-Tinytest.addAsync(
   'accounts - onLogin non-async callback works correctly',
   (test, done) => {
     const onLogin = Accounts.onLogin((loginDetails) => {

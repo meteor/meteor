@@ -789,7 +789,10 @@ exports.publishPackage = async function (options) {
       buildmessage.error("Version does not exist.");
       return;
     }
-    if (existingRecord.source.treeHash !== sourceBundleResult.treeHash) {
+    const recordedTreeHash = existingRecord.source.treeHash;
+    // Some Meteor 3 tools recorded the hash of an empty tree for every version.
+    if (recordedTreeHash !== files.blankHash &&
+        recordedTreeHash !== sourceBundleResult.treeHash) {
       buildmessage.error("Package source differs from the existing version.");
       return;
     }

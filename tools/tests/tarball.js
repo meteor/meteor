@@ -459,3 +459,34 @@ defineLinkTest("extractTarGz rejects standalone symlinks outside the relocated p
     assert.deepEqual(files.readdir(scratch), []);
   }
 });
+
+function writeTree(entries) {
+  var root = files.mkdtemp("tree-hash");
+  Object.keys(entries).forEach(function (relativePath) {
+    var file = files.pathJoin(root, relativePath);
+    files.mkdir_p(files.pathDirname(file));
+    files.writeFile(file, entries[relativePath]);
+  });
+  return root;
+}
+
+selftest.define("tree hash matches the hash recorded before Meteor 3.0", async function () {
+  // sha256 of 'dir "lib"\nfile "lib/main.js" 3 <sha256 of "one">\n'
+  await expectEqual(
+    files.treeHash(writeTree({ "lib/main.js": "one" })),
+    "OhhkDSsjKb69jFyIOZ/jc099CpdzXdi0JOjYYQ8van8=");
+});
+
+selftest.define("tree hash changes with a nested file and skips ignored paths", async function () {
+  var tree = { "package.js": "describe", "npm/package.json": '{"a":1}' };
+  var before = writeTree(tree);
+  var after = writeTree(Object.assign({}, tree, { "npm/package.json": '{"a":2}' }));
+  var ignore = function (relativePath) {
+    return relativePath === "npm/package.json";
+  };
+
+  selftest.expectTrue(files.treeHash(after) !== files.treeHash(before));
+  await expectEqual(
+    files.treeHash(after, { ignore: ignore }),
+    files.treeHash(before, { ignore: ignore }));
+});

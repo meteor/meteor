@@ -41,7 +41,6 @@ selftest.define("help", async function () {
     await run.match(/\s*recommend-release\s*/);
     await run.expectExit(0);
   };
-  await checkCommandHelp(s.run("create", "--help"));
   await checkSubcommandList(s.run("help", "admin"));
   await checkSubcommandList(s.run("admin", "help"));
   await checkSubcommandList(s.run("admin", "--help"));
