@@ -42,7 +42,7 @@ import PhantomClient from './clients/phantom/index.js';
 import PuppeteerClient from './clients/puppeteer/index.js';
 import BrowserStackClient from './clients/browserstack/index.js';
 import Builder from '../isobuild/builder.js';
-import Run from './run.js';
+import Run, { trackSandbox } from './run.js';
 import { Console } from '../console/console.js';
 import {
   getPackagesDirectoryName,
@@ -67,6 +67,7 @@ export default class Sandbox {
     this.options = options;
 
     this.root = files.mkdtemp();
+    trackSandbox(this.root);
     this.warehouse = null;
 
     this.home = files.pathJoin(this.root, 'home');

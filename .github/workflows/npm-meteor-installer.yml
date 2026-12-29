@@ -1,0 +1,27 @@
+name: NPM Meteor installer
+on:
+  pull_request:
+    paths:
+      - "npm-packages/meteor-installer/**"
+      - ".github/workflows/npm-meteor-installer.yml"
+  push:
+    branches: [devel, "release-*"]
+    paths:
+      - "npm-packages/meteor-installer/**"
+      - ".github/workflows/npm-meteor-installer.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  extract:
+    strategy:
+      matrix:
+        node: [20, 26]
+    uses: ./.github/workflows/run-linux-check-in-docker.yml
+    with:
+      image: node:${{ matrix.node }}-bookworm
+      directory: npm-packages/meteor-installer
+      command: |
+        npm ci --ignore-scripts
+        npm test
