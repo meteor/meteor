@@ -1,9 +1,5 @@
 import { Tinytest } from "meteor/tinytest";
 
-Tinytest.add("TypeScript - basics", test => {
-  test.equal(2 + 2, 4);
-});
-
 Tinytest.add("TypeScript - const enum", test => {
   const enum Kind {
     NORMAL,

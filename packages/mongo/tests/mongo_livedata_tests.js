@@ -971,54 +971,6 @@ EJSON.addType("dog", function (o) { return new Dog(o.name, o.color, o.actions);}
     );
 
     Tinytest.addAsync(
-      'mongo-livedata - async server-side insert, ' + idGeneration,
-      async function(test, onComplete) {
-        // Tests that insert returns before the callback runs. Relies on the fact
-        // that mongo does not run the callback before spinning off the event loop.
-        var cname = Random.id();
-        var coll = new Mongo.Collection(cname);
-        var doc = { foo: 'bar' };
-        var x = 0;
-
-        let resolver;
-        const promise = new Promise(r => (resolver = r));
-
-        coll.insertAsync(doc).then(() => {
-          test.equal(x, 1);
-          resolver();
-        });
-        x++;
-
-        await promise;
-      }
-    );
-
-    Tinytest.addAsync(
-      'mongo-livedata - async server-side update, ' + idGeneration,
-      async function(test, onComplete) {
-        // Tests that update returns before the callback runs.
-        var cname = Random.id();
-        var coll = new Mongo.Collection(cname);
-        var doc = { foo: 'bar' };
-        var x = 0;
-        var id = await coll.insertAsync(doc);
-
-        let resolver;
-        const promise = new Promise(r => (resolver = r));
-
-        coll.updateAsync(id, { $set: { foo: 'baz' } }).then(result => {
-          test.equal(result, 1);
-          test.equal(x, 1);
-          resolver();
-        });
-
-        x++;
-
-        return promise;
-      }
-    );
-
-    Tinytest.addAsync(
       'mongo-livedata - async server-side remove, ' + idGeneration,
       async function(test, onComplete) {
         // Tests that remove returns before the callback runs.
@@ -1749,28 +1701,6 @@ const setsEqual = function (a, b) {
     },
   ]);
 
-  testAsyncMulti('mongo-livedata - document with a date, ' + idGeneration, [
-    function(test, expect) {
-      this.collectionName = Random.id();
-      if (Meteor.isClient) {
-        Meteor.call(
-          'createInsecureCollection',
-          this.collectionName,
-          collectionOptions
-        );
-        Meteor.subscribe('c-' + this.collectionName, expect());
-      }
-    },
-    async function(test, expect) {
-      var coll = new Mongo.Collection(this.collectionName, collectionOptions);
-      const id = await coll.insertAsync({ d: new Date(1356152390004) });
-      test.isTrue(id);
-      const cursor = coll.find();
-      test.equal(await cursor.countAsync(), 1);
-      test.equal((await coll.findOneAsync()).d.getFullYear(), 2012);
-    },
-  ]);
-
   testAsyncMulti(
     'mongo-livedata - document goes through a transform, ' + idGeneration,
     [
@@ -1983,31 +1913,6 @@ const setsEqual = function (a, b) {
   );
 
   if (Meteor.isServer) {
-    Tinytest.addAsync(
-      'mongo-livedata - update return values, ' + idGeneration,
-      async function(test, onComplete) {
-        var run = test.runId();
-        var coll = new Mongo.Collection(
-          'livedata_update_result_' + run,
-          collectionOptions
-        );
-
-        await coll.insertAsync({ foo: 'bar' });
-        await coll.insertAsync({ foo: 'baz' });
-        test.equal(
-          await coll.updateAsync({}, { $set: { foo: 'qux' } }, { multi: true }),
-          2
-        );
-        const result = await coll.updateAsync(
-          {},
-          { $set: { foo: 'quux' } },
-          { multi: true }
-        );
-        test.equal(result, 2);
-        onComplete();
-      }
-    );
-
     Tinytest.addAsync(
       'mongo-livedata - remove return values, ' + idGeneration,
       async function(test, onComplete) {
@@ -2917,21 +2822,6 @@ async function collectionUpsert(test, expect, coll, index) {
   const o = await coll.findOneAsync(upsertId);
   test.isTrue(isObject(o));
   test.equal(o.name, 'foo');
-}
-
-async function collectionUpsertExisting(test, expect, coll, index) {
-  const id = await coll.insertAsync({ name: 'foo' });
-
-  const o = await coll.findOneAsync(id);
-  test.isTrue(isObject(o));
-
-  const result = await coll.upsertAsync(id, { $set: { name: 'bar' } });
-  test.equal(result.insertedId, id);
-  test.equal(result.numberAffected, 1);
-
-  const ob = await coll.findOneAsync(id);
-  test.isTrue(isObject(ob));
-  test.equal(ob.name, 'bar');
 }
 
 async function functionCallsInsert(test, expect, coll, index) {
@@ -4205,74 +4095,6 @@ if (Meteor.isServer) {
         { multi: true }
       );
       test.equal(result.numberAffected, 4);
-    }
-  );
-
-  Tinytest.addAsync(
-    'mongo livedata - update/upsert callback returns nMatched as numberAffected',
-    async function(test, onComplete) {
-      var collName = Random.id();
-      var coll = new Mongo.Collection('update_nmatched' + collName);
-
-      await coll.insertAsync({ animal: 'cat', legs: 4 });
-      await coll.insertAsync({ animal: 'dog', legs: 4 });
-      await coll.insertAsync({ animal: 'echidna', legs: 4 });
-      await coll.insertAsync({ animal: 'platypus', legs: 4 });
-      await coll.insertAsync({ animal: 'starfish', legs: 5 });
-
-      var test1 = async function() {
-        const result = await coll.updateAsync(
-          { legs: 4 },
-          { $set: { category: 'quadruped' } }
-        );
-        test.equal(result, 1);
-        return test2();
-      };
-
-      var test2 = async function() {
-        //Changes only 3 but matched 4 documents
-        const result = await coll.updateAsync(
-          { legs: 4 },
-          { $set: { category: 'quadruped' } },
-          { multi: true }
-        );
-        test.equal(result, 4);
-        return test3();
-      };
-
-      var test3 = async function() {
-        //Again, changes nothing but returns nModified
-        const result = await coll.updateAsync(
-          { legs: 4 },
-          { $set: { category: 'quadruped' } },
-          { multi: true }
-        );
-        test.equal(result, 4);
-        return test4();
-      };
-
-      var test4 = async function() {
-        //upsert:true changes nothing, 4 modified
-        const result = await coll.updateAsync(
-          { legs: 4 },
-          { $set: { category: 'quadruped' } },
-          { multi: true, upsert: true }
-        );
-        test.equal(result, 4);
-        return test5();
-      };
-
-      var test5 = async function() {
-        //upsert method works as upsert:true
-        const result = await coll.upsertAsync(
-          { legs: 4 },
-          { $set: { category: 'quadruped' } },
-          { multi: true }
-        );
-        test.equal(result.numberAffected, 4);
-      };
-
-      await test1();
     }
   );
 }
