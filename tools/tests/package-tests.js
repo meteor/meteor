@@ -278,8 +278,6 @@ selftest.define("add packages to app", [], async function () {
   run.forbidAll("Currently using accounts-base");
   run.forbidAll("will be changed to");
 
-  run = s.run("--once");
-
   run = s.run("add", "say-something@1.0.0");
   await run.match("say-something: print to console");
   await run.expectExit(0);
