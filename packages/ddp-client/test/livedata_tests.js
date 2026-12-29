@@ -7,16 +7,13 @@ const callWhenSubReady = async (subName, handle, cb = () => {}) => {
   let control = 0;
 
   while (!handle.ready()) {
-    if (!handle.ready()) {
-      // Just in case something happens with the subscription, we have this control
-      if (control++ === 1000) {
-        throw new Error(`Subscribe to ${subName} is taking too long!`);
-      }
-      await Meteor._sleepForMs(0);
-      return;
+    // Just in case something happens with the subscription, we have this control
+    if (control++ === 1000) {
+      throw new Error(`Subscribe to ${subName} is taking too long!`);
     }
-    await cb();
+    await Meteor._sleepForMs(0);
   }
+  await cb();
 };
 
 // XXX should check error codes
@@ -455,7 +452,7 @@ if (Meteor.isClient) {
   testAsyncMulti(
     'livedata - changing userid reruns subscriptions without flapping data on the wire',
     [
-      async function(test, expect) {
+      async function(test) {
         const messages = [];
         const undoEavesdrop = eavesdropOnCollection(
           Meteor.connection,
@@ -490,67 +487,52 @@ if (Meteor.isClient) {
           messages.length = 0; // clear messages without creating a new object
         };
 
-        // make sure we're not already logged in. can happen if accounts
-        // tests fail oddly.
-        Meteor.apply(
-          'setUserId',
-          [null],
-          { wait: true },
-          expect(function() {})
-        );
+        const setUserId = userId =>
+          new Promise((resolve, reject) => {
+            Meteor.apply('setUserId', [userId], { wait: true }, err =>
+              err ? reject(err) : resolve()
+            );
+          });
 
-        let afterFirstSetUserId;
-        let afterSecondSetUserId;
-        let afterThirdSetUserId;
+        let handle;
+        try {
+          // make sure we're not already logged in. can happen if accounts
+          // tests fail oddly.
+          await setUserId(null);
+          await Meteor.callAsync('resetObjectsWithUsers');
 
-        const handle = Meteor.subscribe('objectsWithUsers');
-
-        // Just make sure the subscription is ready before running the tests
-        // As everything now runs async, the tests were running before the data fully came in
-        await callWhenSubReady('objectsWithUsers', handle, () => {
+          handle = Meteor.subscribe('objectsWithUsers');
+          await callWhenSubReady('objectsWithUsers', handle);
           expectMessages(1, 0, ['owned by none']);
-          Meteor.apply('setUserId', ['1'], { wait: true }, afterFirstSetUserId);
-          afterFirstSetUserId = expect(function() {
-            expectMessages(3, 1, [
-              'owned by one - a',
-              'owned by one/two - a',
-              'owned by one/two - b',
-            ]);
-            Meteor.apply(
-              'setUserId',
-              ['2'],
-              { wait: true },
-              afterSecondSetUserId
-            );
-          });
 
-          afterSecondSetUserId = expect(function() {
-            expectMessages(2, 1, [
-              'owned by one/two - a',
-              'owned by one/two - b',
-              'owned by two - a',
-              'owned by two - b',
-            ]);
-            Meteor.apply(
-              'setUserId',
-              ['2'],
-              { wait: true },
-              afterThirdSetUserId
-            );
-          });
+          await setUserId('1');
+          expectMessages(3, 1, [
+            'owned by one - a',
+            'owned by one/two - a',
+            'owned by one/two - b',
+          ]);
 
-          afterThirdSetUserId = expect(function() {
-            // Nothing should have been sent since the results of the
-            // query are the same ("don't flap data on the wire")
-            expectMessages(0, 0, [
-              'owned by one/two - a',
-              'owned by one/two - b',
-              'owned by two - a',
-              'owned by two - b',
-            ]);
-            undoEavesdrop();
-          });
-        });
+          await setUserId('2');
+          expectMessages(2, 1, [
+            'owned by one/two - a',
+            'owned by one/two - b',
+            'owned by two - a',
+            'owned by two - b',
+          ]);
+
+          await setUserId('2');
+          // Nothing should have been sent since the results of the
+          // query are the same ("don't flap data on the wire")
+          expectMessages(0, 0, [
+            'owned by one/two - a',
+            'owned by one/two - b',
+            'owned by two - a',
+            'owned by two - b',
+          ]);
+        } finally {
+          handle && handle.stop();
+          undoEavesdrop();
+        }
       },
       function(test, expect) {
         const key = Random.id();

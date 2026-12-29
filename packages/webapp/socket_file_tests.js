@@ -45,30 +45,21 @@ const getGroupNameForGid = (gid) => {
   }
 };
 
+// chown to the primary group is a no-op on a new socket file, so try it last.
 const getWritableGroupName = () => {
   const { gid, uid } = userInfo();
-  const gidsToTry = new Set();
+  const otherGids =
+    typeof process.getgroups === 'function'
+      ? process.getgroups().filter((groupId) => groupId !== gid)
+      : [];
 
-  if (typeof gid === 'number') {
-    gidsToTry.add(gid);
-  }
-
-  if (typeof process.getgroups === 'function') {
-    process.getgroups().forEach((groupId) => gidsToTry.add(groupId));
-  }
-
-  if (typeof process.getgroups === 'function') {
-    process.getgroups().forEach((groupId) => gidsToTry.add(groupId));
-  }
-
-  for (const groupId of gidsToTry) {
+  for (const groupId of [...otherGids, gid]) {
     const groupName = getGroupNameForGid(groupId);
     if (groupName) {
       return groupName;
     }
   }
 
-  if (Boolean(process.env.TRAVIS)) return 'travis';
   if (isMacOS()) return 'staff';
   return uid === 0 ? 'root' : null;
 };
@@ -177,6 +168,7 @@ function closeServer({ httpServer, server }) {
       Meteor.bindEnvironment(() => {
         process.env.UNIX_SOCKET_PATH = "";
         process.env.UNIX_SOCKET_GROUP = "";
+        process.env.UNIX_SOCKET_PERMISSIONS = "";
         removeExistingSocketFile(testSocketFile);
         server.close();
         httpServer.close();
@@ -202,21 +194,6 @@ testAsyncMulti(
       return closeServer({ httpServer, server });
     },
     async (test) => {
-      const isLinux = platform() === 'linux';
-      const isTravis = Boolean(process.env.TRAVIS);
-
-      if (isLinux && !isTravis) {
-        /*
-         * Local Linux developers usually run Meteor as an unprivileged user.
-         * Changing the socket file's group to "root" would require elevated
-         * permissions, so we skip this assertion outside CI to avoid forcing
-         * sudo usage. The behavior is still verified on macOS and in CI.
-         */
-        test.ok();
-        return;
-      }
-
-      // use UNIX_SOCKET_PATH and UNIX_SOCKET_GROUP
       const groupToUse = getWritableGroupName();
 
       if (!groupToUse) {
@@ -229,11 +206,13 @@ testAsyncMulti(
 
       process.env.UNIX_SOCKET_PATH = testSocketFile;
       process.env.UNIX_SOCKET_GROUP = groupToUse;
-      process.env.UNIX_SOCKET_PERMISSIONS = '777';
+      // No common umask leaves a new socket file with this mode.
+      process.env.UNIX_SOCKET_PERMISSIONS = '660';
       const result = await main({ httpServer });
 
       test.equal(result, "DAEMON");
       test.equal((await getChownInfo(testSocketFile))?.gid, getGroupInfo(process.env.UNIX_SOCKET_GROUP)?.gid);
+      test.equal(statSync(testSocketFile).mode & 0o777, 0o660);
 
       return closeServer({ httpServer, server });
     },

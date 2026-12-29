@@ -1111,32 +1111,56 @@ if (Meteor.isClient) (() => {
 
 
 if (Meteor.isServer) {
-  Tinytest.add(
+  Tinytest.addAsync(
     'passwords - passwordValidator accepts passwords within default maxLength',
-    test => {
-      // A password of 256 chars (default max) should be accepted
-      const validPassword = 'a'.repeat(256);
-      test.isTrue(
-        Match.test(validPassword, Match.OneOf(
-          Match.Where(str => Match.test(str, String) && str.length <= (Meteor.settings?.packages?.accounts?.passwordMaxLength || 256)),
-          { digest: Match.Where(str => Match.test(str, String) && str.length === 64), algorithm: Match.OneOf('sha-256') }
-        )),
-        'Password of exactly 256 chars should be accepted'
+    async test => {
+      const username = Random.id();
+      const password = 'a'.repeat(256);
+      const userId = await Accounts.createUserAsync({ username, password });
+
+      const { clientConn } = await makeTestConnAsync(test);
+      const result = await clientConn.callAsync('login', {
+        user: { username },
+        password
+      });
+      clientConn.disconnect();
+      test.equal(result.id, userId);
+
+      const newPassword = 'b'.repeat(256);
+      await Accounts.setPasswordAsync(userId, newPassword);
+      const user = await Meteor.users.findOneAsync(userId);
+      test.equal(
+        await Accounts._checkPasswordAsync(user, newPassword),
+        { userId }
       );
     }
   );
 
-  Tinytest.add(
+  Tinytest.addAsync(
     'passwords - passwordValidator rejects passwords exceeding default maxLength',
-    test => {
-      // A password of 257 chars should be rejected
-      const longPassword = 'a'.repeat(257);
-      test.isFalse(
-        Match.test(longPassword, Match.OneOf(
-          Match.Where(str => Match.test(str, String) && str.length <= (Meteor.settings?.packages?.accounts?.passwordMaxLength || 256)),
-          { digest: Match.Where(str => Match.test(str, String) && str.length === 64), algorithm: Match.OneOf('sha-256') }
-        )),
-        'Password exceeding 256 chars should be rejected'
+    async test => {
+      const username = Random.id();
+      const tooLong = 'a'.repeat(257);
+      const isMatchError = error => error instanceof Match.Error;
+
+      await test.throwsAsync(
+        () => Accounts.createUserAsync({ username, password: tooLong }),
+        isMatchError
+      );
+      test.isFalse(await Meteor.users.findOneAsync({ username }));
+
+      const userId = await Accounts.createUserAsync({
+        username,
+        password: 'a'.repeat(256)
+      });
+      await test.throwsAsync(
+        () =>
+          Meteor.callAsync('login', { user: { username }, password: tooLong }),
+        isMatchError
+      );
+      await test.throwsAsync(
+        () => Accounts.setPasswordAsync(userId, tooLong),
+        isMatchError
       );
     }
   );

@@ -149,7 +149,7 @@ const upsert = async function(coll, useUpdate, query, mod, options, callback) {
     } catch (e) {
       error = e;
     }
-    callback(error, result);
+    await callback(error, result);
   };
 
   if (useUpdate) {
@@ -2051,7 +2051,7 @@ const setsEqual = function (a, b) {
 
 // This test is duplicated below (with some changes) for async upserts that go
 // over the network.
-  Meteor.isServer ? [true, false] : [true].forEach(function(minimongo) {
+  (Meteor.isServer ? [true, false] : [true]).forEach(function(minimongo) {
     [true, false].forEach(function(useUpdate) {
       [true, false].forEach(function(useDirectCollection) {
         Tinytest.addAsync(
@@ -2129,8 +2129,8 @@ const setsEqual = function (a, b) {
               { foo: t1 },
               { foo: t2 }
             );
-            test.equal(result2.numberAffected, 1);
-            if (!skipIds) test.isFalse(result2.insertedId);
+            test.equal(result4.numberAffected, 1);
+            if (!skipIds) test.isFalse(result4.insertedId);
             compareResults(test, skipIds, await coll.find().fetchAsync(), [
               { foo: t2, _id: result3.insertedId },
             ]);
@@ -2296,8 +2296,8 @@ const setsEqual = function (a, b) {
 // the Mongo.Collection and the MongoConnection.
 //
 // XXX Rewrite with testAsyncMulti, that would simplify things a lot!
-  Meteor.isServer ? [false] : [true, false].forEach(function(useNetwork) {
-    useNetwork ? [false] : [true, false].forEach(function(useDirectCollection) {
+  (Meteor.isServer ? [false] : [true, false]).forEach(function(useNetwork) {
+    (useNetwork ? [false] : [true, false]).forEach(function(useDirectCollection) {
       [true, false].forEach(function(useUpdate) {
         Tinytest.addAsync(
           asyncUpsertTestName(
@@ -2307,8 +2307,11 @@ const setsEqual = function (a, b) {
             idGeneration
           ),
           async function(test, onComplete) {
-            let resolver;
-            const promise = new Promise(r => resolver = r);
+            let resolver, rejecter;
+            const promise = new Promise((resolve, reject) => {
+              resolver = resolve;
+              rejecter = reject;
+            });
 
             var coll;
             var run = test.runId();
@@ -2337,7 +2340,7 @@ const setsEqual = function (a, b) {
                 collectionOptions
               );
               coll = new Mongo.Collection(collName, collectionOptions);
-              Meteor.subscribe('c-' + collName, next0);
+              Meteor.subscribe('c-' + collName, () => next0().catch(rejecter));
             } else {
               var opts = Object.assign({}, collectionOptions);
               if (Meteor.isClient) opts.connection = null;
@@ -2347,6 +2350,7 @@ const setsEqual = function (a, b) {
 
             var t1, t2, result2;
             var next2 = async function(err, result) {
+              if (err) throw err;
               result2 = result;
               test.equal(result2.numberAffected, 1);
               if (!useUpdate) test.isFalse(result2.insertedId);
@@ -2371,6 +2375,7 @@ const setsEqual = function (a, b) {
 
             var result1;
             var next1 = async function(err, result) {
+              if (err) throw err;
               result1 = result;
               test.equal(result1.numberAffected, 1);
               if (!useUpdate) {
@@ -2384,12 +2389,10 @@ const setsEqual = function (a, b) {
               await upsert(coll, useUpdate, { _id: 'foo' }, { foo: 'baz' }, next2);
 
             };
-            if (!useNetwork) {
-              await next0();
-            }
 
             var result3;
             var next3 = async function(err, result) {
+              if (err) throw err;
               result3 = result;
               test.equal(result3.numberAffected, 1);
               if (!useUpdate) {
@@ -2404,8 +2407,9 @@ const setsEqual = function (a, b) {
             };
 
             const next4 = async function(err, result4) {
-              test.equal(result2.numberAffected, 1);
-              if (!useUpdate) test.isFalse(result2.insertedId);
+              if (err) throw err;
+              test.equal(result4.numberAffected, 1);
+              if (!useUpdate) test.isFalse(result4.insertedId);
               compareResults(test, useUpdate, await coll.find().fetchAsync(), [
                 { foo: t2, _id: result3.insertedId },
               ]);
@@ -2424,6 +2428,7 @@ const setsEqual = function (a, b) {
 
             var result5;
             var next5 = async function(err, result) {
+              if (err) throw err;
               result5 = result;
               test.equal(result5.numberAffected, 1);
               if (!useUpdate) {
@@ -2475,6 +2480,7 @@ const setsEqual = function (a, b) {
 
             var result6;
             var next6 = async function(err, result) {
+              if (err) throw err;
               result6 = result;
               test.equal(result6.numberAffected, 1);
               if (!useUpdate) test.isFalse(result6.insertedId);
@@ -2503,6 +2509,7 @@ const setsEqual = function (a, b) {
 
             var result7;
             var next7 = async function(err, result) {
+              if (err) throw err;
               result7 = result;
               test.equal(result7.numberAffected, 1);
               if (!useUpdate) test.isFalse(result7.insertedId);
@@ -2524,6 +2531,7 @@ const setsEqual = function (a, b) {
 
             var result8;
             var next8 = async function(err, result) {
+              if (err) throw err;
               result8 = result;
 
               test.equal(result8.numberAffected, 1);
@@ -2539,6 +2547,9 @@ const setsEqual = function (a, b) {
               ]);
               resolver()
             };
+            if (!useNetwork) {
+              await next0();
+            }
             await promise;
           }
         );
@@ -2618,7 +2629,7 @@ const setsEqual = function (a, b) {
     });
   }
 
-  Meteor.isServer ? [true, false] : [true].forEach(function(minimongo) {
+  (Meteor.isServer ? [true, false] : [true]).forEach(function(minimongo) {
     [true, false].forEach(function(useUpdate) {
       Tinytest.addAsync(
         'mongo-livedata - ' +
@@ -4551,9 +4562,9 @@ Tinytest.addAsync('mongo-livedata - publish with $geoIntersects returns correct 
   if (Meteor.isClient) {
     onComplete();
   }
+});
 
-
-
+if (Meteor.isServer) {
   // ============================================================================
   // BUG REGRESSION: ObjectID fields with projection
   // When a cursor uses a projection and a document field contains a MongoDB
@@ -4569,7 +4580,6 @@ Tinytest.addAsync('mongo-livedata - publish with $geoIntersects returns correct 
   Tinytest.addAsync(
     'mongo-livedata - projection preserves ObjectID field type on initial add',
     async function (test) {
-      if (Meteor.isClient) return;
       const coll = new Mongo.Collection('projObjIdInitial' + Random.id());
 
       const refId = new Mongo.ObjectID();
@@ -4604,7 +4614,6 @@ Tinytest.addAsync('mongo-livedata - publish with $geoIntersects returns correct 
   Tinytest.addAsync(
     'mongo-livedata - projection preserves ObjectID field type on insert event',
     async function (test) {
-      if (Meteor.isClient) return;
       const coll = new Mongo.Collection('projObjIdInsert' + Random.id());
 
       const output = [];
@@ -4642,7 +4651,6 @@ Tinytest.addAsync('mongo-livedata - publish with $geoIntersects returns correct 
   Tinytest.addAsync(
     'mongo-livedata - projection preserves ObjectID field type on update event',
     async function (test) {
-      if (Meteor.isClient) return;
       const coll = new Mongo.Collection('projObjIdUpdate' + Random.id());
 
       const firstRefId = new Mongo.ObjectID();
@@ -4684,4 +4692,4 @@ Tinytest.addAsync('mongo-livedata - publish with $geoIntersects returns correct 
       handle.stop();
     }
   );
-});
+}
