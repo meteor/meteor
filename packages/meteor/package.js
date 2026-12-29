@@ -2,7 +2,7 @@
 
 Package.describe({
   summary: "Core Meteor environment",
-  version: '2.3.1_1',
+  version: '2.3.4-beta358.0',
 });
 
 Package.registerBuildPlugin({

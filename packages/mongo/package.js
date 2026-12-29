@@ -9,7 +9,7 @@
 
 Package.describe({
   summary: "Adaptor for using MongoDB and Minimongo over DDP",
-  version: '2.5.4',
+  version: '2.5.5-beta358.0',
 });
 
 Npm.depends({

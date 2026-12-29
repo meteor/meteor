@@ -1,6 +1,6 @@
 Package.describe({
   summary: "Common code for OAuth-based services",
-  version: '3.0.4_2',
+  version: '3.0.7-beta358.0',
 });
 
 Package.onUse(api => {

@@ -1,6 +1,6 @@
 Package.describe({
   summary: "Integrate rspack into the Meteor lifecycle to run the bundler independently",
-  version: '1.3.2',
+  version: '1.3.3-beta358.0',
 });
 
 Package.registerBuildPlugin({
