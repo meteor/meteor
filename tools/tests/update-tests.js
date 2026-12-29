@@ -55,7 +55,7 @@ selftest.define("'meteor update' alters constraints in `.meteor/packages`", asyn
   }
 });
 
-selftest.define("'meteor update' updates indirect dependencies with patches", async () => {
+selftest.define("'meteor update' updates indirect dependencies, to latest with --all-packages", async () => {
   const s = new Sandbox();
   await s.init();
 
@@ -74,24 +74,8 @@ selftest.define("'meteor update' updates indirect dependencies with patches", as
   // we should update to 1.0.1 (only take patches to indirect dependencies)
   await update.match(/indirect-dependency.*1.0.1/);
   await update.expectExit(0);
-});
 
-selftest.define("'meteor update --all-packages' updates indirect dependencies to latest, within constraints", async () => {
-  const s = new Sandbox();
-  await s.init();
-
-  await s.createApp("myapp", "app-with-indirect-dependencies", {
-    release: DEFAULT_RELEASE_TRACK + '@v1'
-  });
-  s.cd("myapp");
-
-  var run = s.run("--prepare-app");
-  // our .meteor/versions contains a version of this so we shouldn't change it
-  run.forbid(/indirect-dependency/);
-  await run.expectExit(0);
-
-  var update = s.run("update", "--all-packages");
-  // we have direct-dependency@=1.0.0, which depends on indirect@1.0.0
+  update = s.run("update", "--all-packages");
   // we should update to 1.1.0 but not 2.0.0
   await update.match(/indirect-dependency.*1.1.0/);
   await update.expectExit(0);
