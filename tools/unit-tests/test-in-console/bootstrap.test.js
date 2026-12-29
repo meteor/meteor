@@ -6,15 +6,20 @@ function makePage(attempts, globals = {}) {
   const page = new EventEmitter();
   page.evaluate = jest
     .fn()
-    .mockImplementation((fn) => vm.runInNewContext(`(${fn.toString()})()`, globals));
+    .mockImplementation((fn, ...args) =>
+      vm.runInNewContext(`(${fn.toString()})(...${JSON.stringify(args)})`, globals),
+    );
   page.goto = jest.fn().mockImplementation(async () => {
     const attempt = attempts[page.goto.mock.calls.length - 1] || {};
     if (attempt.failure) {
-      page.emit("requestfailed", {
-        failure: () => ({ errorText: attempt.failure }),
-        resourceType: () => attempt.resourceType || "script",
-        url: () => attempt.url || "http://127.0.0.1:3000/packages/tinytest.js",
-      });
+      const urls = attempt.urls || [attempt.url || "http://127.0.0.1:3000/packages/tinytest.js"];
+      for (const failedUrl of urls) {
+        page.emit("requestfailed", {
+          failure: () => ({ errorText: attempt.failure }),
+          resourceType: () => attempt.resourceType || "script",
+          url: () => failedUrl,
+        });
+      }
     }
     if (attempt.error) throw attempt.error;
   });
@@ -23,6 +28,12 @@ function makePage(attempts, globals = {}) {
 
 const url = "http://127.0.0.1:3000/";
 const networkChanged = "net::ERR_NETWORK_CHANGED";
+// The driver is the last package script, so it fails with the scripts around it.
+const driverAndNeighbours = [
+  `${url}packages/local-test_check.js?hash=1`,
+  `${url}packages/test-in-console.js?hash=2`,
+  `${url}global-imports.js?hash=3`,
+];
 
 test("reloads once when a network change prevents the test runtime from loading", async () => {
   const page = makePage([{ failure: networkChanged }, {}]);
@@ -47,6 +58,26 @@ test.each(["__Tinytest", "TEST_STATUS", "DONE"])(
     expect(page.goto).toHaveBeenCalledTimes(1);
   },
 );
+
+test("reloads when the network change kept the test driver from loading", async () => {
+  const page = makePage([{ failure: networkChanged, urls: driverAndNeighbours }, {}], {
+    __Tinytest: {},
+    Package: { tinytest: {} },
+  });
+  const log = jest.fn();
+  await loadTestPage(page, url, log);
+  expect(page.goto).toHaveBeenCalledTimes(2);
+  expect(log).toHaveBeenCalledWith(expect.stringContaining("before the test driver loaded"));
+});
+
+test("never reloads when the test driver ran although its request failed", async () => {
+  const page = makePage([{ failure: networkChanged, urls: driverAndNeighbours }], {
+    __Tinytest: {},
+    Package: { "test-in-console": {} },
+  });
+  await expect(loadTestPage(page, url, () => {})).rejects.toThrow("refusing to rerun tests");
+  expect(page.goto).toHaveBeenCalledTimes(1);
+});
 
 test("rethrows unrelated navigation errors without reloading", async () => {
   const error = new Error("net::ERR_CONNECTION_REFUSED");
