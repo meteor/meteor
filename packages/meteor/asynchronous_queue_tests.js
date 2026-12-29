@@ -65,6 +65,7 @@ Tinytest.addAsync('async queue - parallel batches honor the concurrency limit', 
 Tinytest.addAsync('async queue - rejected parallel tasks release tracking and allow later chunks', async test => {
   const queue = new Meteor._AsynchronousQueue({ orderMatters: false });
   queue._maxConcurrent = 2;
+  queue._batchSize = 128;
   const failure = new Error('expected task failure');
   const first = queue.runTask(async () => { throw failure; });
   const second = queue.runTask(async () => 'second');
@@ -119,6 +120,7 @@ Tinytest.addAsync('async queue - drain waits for unstarted batch chunks with con
 Tinytest.addAsync('async queue - drain waits for later chunk under default concurrency', async test => {
   await withEnv('METEOR_ASYNC_QUEUE_MAX_CONCURRENT', undefined, async () => {
     const queue = new Meteor._AsynchronousQueue({ orderMatters: false });
+    queue._batchSize = 128;
     test.equal(queue._maxConcurrent, 16);
 
     const lastGate = queueTestGate();
@@ -157,7 +159,7 @@ Tinytest.addAsync('async queue - drain waits for later chunk under default concu
 });
 
 Tinytest.addAsync('async queue - invalid concurrency env values fall back to default', async test => {
-  for (const invalidValue of ['abc', '0', '-2', '   ', '3.5', '16abc']) {
+  for (const invalidValue of ['abc', '0', '-2', '   ', '3.5', '8abc', '1e3']) {
     await withEnv('METEOR_ASYNC_QUEUE_MAX_CONCURRENT', invalidValue, async () => {
       const queue = new Meteor._AsynchronousQueue({ orderMatters: false });
       test.equal(queue._maxConcurrent, 16);
@@ -176,6 +178,7 @@ Tinytest.addAsync('async queue - invalid concurrency env values fall back to def
 Tinytest.addAsync('async queue - drain resets state after in-flight rejection', async test => {
   const queue = new Meteor._AsynchronousQueue({ orderMatters: false });
   queue._maxConcurrent = 4;
+  queue._batchSize = 128;
   const failGate = queueTestGate();
   const failure = new Error('in-flight failure');
 
@@ -235,6 +238,7 @@ Tinytest.addAsync('async queue - drain resets state after in-flight rejection', 
 Tinytest.addAsync('async queue - handles sync throws, async rejections, and continued work', async test => {
   const queue = new Meteor._AsynchronousQueue({ orderMatters: false });
   queue._maxConcurrent = 2;
+  queue._batchSize = 128;
   const syncError = new Error('sync boom');
   const asyncError = new Error('async boom');
 
@@ -256,17 +260,63 @@ Tinytest.addAsync('async queue - handles sync throws, async rejections, and cont
 
   const originalDebug = Meteor._debug;
   const debugCalls = [];
+  const detachedError = new Error('detached failure');
   Meteor._debug = (...args) => debugCalls.push(args);
   try {
-    queue.queueTask(async () => { throw new Error('detached failure'); });
+    queue.queueTask(async () => { throw detachedError; });
     const afterDetached = await queue.runTask(() => 42);
     test.equal(afterDetached, 42);
     await queue.drain();
   } finally {
     Meteor._debug = originalDebug;
   }
-  test.isTrue(debugCalls.length >= 1);
+  test.isTrue(debugCalls.some(args =>
+    typeof args[0] === 'string' &&
+    (args[0].includes('Exception in queued task') || args[0].includes('Exception from task')) &&
+    args.includes(detachedError)
+  ));
   test.equal(queue._activePromises.size, 0);
+});
+
+Tinytest.addAsync('async queue - throwing logger does not corrupt pending accounting or strand chunks', async test => {
+  const queue = new Meteor._AsynchronousQueue({ orderMatters: false });
+  queue._maxConcurrent = 2;
+  queue._batchSize = 128;
+  const siblingStarted = queueTestGate();
+  const siblingGate = queueTestGate();
+  const debugAttempted = queueTestGate();
+  const originalDebug = Meteor._debug;
+  Meteor._debug = () => {
+    debugAttempted.resolve();
+    throw new Error('logger failure');
+  };
+
+  try {
+    queue.queueTask(async () => { throw new Error('detached task failure'); });
+    const sibling = queue.runTask(async () => {
+      siblingStarted.resolve();
+      await siblingGate.promise;
+      return 'sibling';
+    });
+    const laterChunk = queue.runTask(async () => 'later-chunk');
+
+    await Promise.all([siblingStarted.promise, debugAttempted.promise]);
+    await yieldTurn();
+    siblingGate.resolve();
+
+    const [siblingResult, laterChunkResult] = await Promise.all([sibling, laterChunk]);
+    test.equal(siblingResult, 'sibling');
+    test.equal(laterChunkResult, 'later-chunk');
+
+    const followUp = await queue.runTask(async () => 'follow-up');
+    test.equal(followUp, 'follow-up');
+    await queue.drain();
+    test.equal(queue._pendingBatchTasks, 0);
+    test.equal(queue._activePromises.size, 0);
+  } finally {
+    siblingGate.resolve();
+    Meteor._debug = originalDebug;
+  }
 });
 
 Tinytest.addAsync('async queue - ordered mode preserves sequential execution after failures', async test => {

@@ -118,9 +118,10 @@ class AsynchronousQueue {
       DEFAULT_MAX_CONCURRENT
     );
     this._pendingBatchTasks += batch.length;
-    let remaining = batch.length;
+    let unstarted = batch.length;
 
     const runTask = async taskHandle => {
+      unstarted -= 1;
       let promise;
       let tracked = false;
       try {
@@ -136,12 +137,15 @@ class AsynchronousQueue {
         if (taskHandle.resolver) {
           taskHandle.resolver(null, err);
         } else {
-          Meteor._debug("Exception in queued task", err);
+          try {
+            Meteor._debug("Exception in queued task", err);
+          } catch {
+            // A failing logger must not reject runTask or strand remaining chunks.
+          }
         }
       } finally {
         if (tracked) this._activePromises.delete(promise);
         this._pendingBatchTasks -= 1;
-        remaining -= 1;
       }
     };
 
@@ -153,8 +157,8 @@ class AsynchronousQueue {
         await Promise.all(chunk);
       }
     } finally {
-      if (remaining > 0) {
-        this._pendingBatchTasks -= remaining;
+      if (unstarted > 0) {
+        this._pendingBatchTasks -= unstarted;
       }
     }
   }
