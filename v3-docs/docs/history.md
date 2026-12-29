@@ -9,6 +9,205 @@ This is a complete history of changes for Meteor releases.
 [//]: # (If you want to change something in this file)
 
 [//]: # (go to meteor/v3-docs/docs/generators/changelog/versions)
+## v3.6.5-beta.0, 2026-12-29
+
+### Highlights
+
+- **Rspack security fix.** Imports could pull server code or top-level `private/` files into browser bundles. Rspack now excludes both, including through symlinks, and keeps `client/` files out of server bundles. [PR#15124](https://github.com/meteor/meteor/pull/15124)
+- **Account recovery.** Changing or resetting a password, completing enrollment or calling `Accounts.setPasswordAsync` revokes outstanding reset, enrollment and email verification links in the same write. Rehashing the password at login preserves them.
+- **Mongo observers.** When two subscriptions shared an observer, one callback could inherit the other subscription’s Meteor environment. Each callback now runs in the environment where it was registered.
+- Upgrade the default MongoDB Node.js driver from 6.16.0 to 7.10.0.
+- **Email.** The built-in transport now refuses to send messages that request signing or encryption it cannot provide.
+- **Cordova.** The WebApp plugin update changes Hot Code Push compatibility. Plan a new mobile build.
+- Preserve approved OAuth return URLs and credentials across popup, redirect and Cordova sign-ins.
+- Reject malformed uWS upgrades on the affected connection and limit memory use during SockJS decompression.
+- Log the first 200 characters and total length of long discarded DDP messages. Short messages still appear in full.
+- Load `npm-mongo-legacy` in either package order. Refresh observers even when the collection being dropped is already missing. [PR#15108](https://github.com/meteor/meteor/pull/15108)
+- Give Change Streams a separate connection pool so waiting streams leave connections available for queries. [PR#15107](https://github.com/meteor/meteor/pull/15107)
+- Use `hello` to detect Change Streams support on Atlas Free and Flex. Fall back to the next configured driver when needed. [PR#14895](https://github.com/meteor/meteor/pull/14895) and [PR#15121](https://github.com/meteor/meteor/pull/15121)
+- Resume quiet streams from the driver's cached token and wait for all changes in a batch before confirming the write. [PR#14844](https://github.com/meteor/meteor/pull/14844) and [PR#15062](https://github.com/meteor/meteor/pull/15062)
+- Restore subscriptions after collection drops, renames, database drops and stream invalidation. [PR#15092](https://github.com/meteor/meteor/pull/15092)
+- Roll back optimistic changes after a failed replacement upsert or rejected modifier. [PR#14892](https://github.com/meteor/meteor/pull/14892)
+- Let schema packages register allow and deny rules on collections with `defineMutationMethods: false`. [PR#14888](https://github.com/meteor/meteor/pull/14888)
+- Keep local Cordova plugins linked across installs and remove invalid paths from generated npm dependencies. [PR#14894](https://github.com/meteor/meteor/pull/14894)
+- Apply the `ROOT_URL` path once to a root-relative `METEOR_APP_CUSTOM_SCRIPT_URL`. Leave absolute and protocol-relative URLs intact.
+- Respect `ROOT_URL` prefixes, asset paths and ignore rules in Rspack. Restore nested templates and styles and add opt-in native addon detection. [PR#15101](https://github.com/meteor/meteor/pull/15101)
+- Load dynamically imported Blaze templates with their routes. [PR#14805](https://github.com/meteor/meteor/pull/14805)
+- Preserve transitive dependencies in isolated pnpm installs. [PR#15053](https://github.com/meteor/meteor/pull/15053)
+- Run `meteor test` alongside `meteor run` without overwriting app files or saving temporary test dependencies. [PR#14848](https://github.com/meteor/meteor/pull/14848)
+- Exclude author-prefixed `devOnly` packages from production builds. [PR#14845](https://github.com/meteor/meteor/pull/14845)
+- Avoid embedding duplicate source maps in server builds. [PR#14749](https://github.com/meteor/meteor/pull/14749)
+- Keep startup code compatible with legacy browsers. [PR#14890](https://github.com/meteor/meteor/pull/14890)
+- Retry interrupted package downloads and validate resumed responses. [PR#14898](https://github.com/meteor/meteor/pull/14898)
+- Avoid reinstalling unchanged `file:` dependencies. Keep Windows file watchers open and detect server edits during client rebuilds.
+- Update Babel, PostCSS, Nodemailer and CLI dependencies. Bundle `qs` 6.16.3 in `meteor-node-stubs`. [PR#15100](https://github.com/meteor/meteor/pull/15100)
+
+#### Breaking Changes
+
+- **MongoDB.** The default driver requires MongoDB Server 4.4 or newer for app and oplog connections. See the legacy options below.
+- **Package constraints.** Dependencies that require `npm-mongo` 6.x or `email` 3.x can block the update.
+- **Cordova.** The WebApp plugin changes the Hot Code Push compatibility ID on Android and iOS, even without OAuth. Existing binaries cannot receive updates built for the new plugin set.
+- **Rspack.** Imports from excluded directories can fail at runtime even when the build succeeds with a warning.
+- **Email.** The built-in transport rejects OpenPGP requests with nonempty `encryptionKeys` or `shouldSign: true`. Earlier versions could send them without the requested protection.
+- **Account links.** Apps that ask users to follow a second verification link after setting a password must issue a fresh link.
+- **OAuth.** Custom post-login redirects must resolve to HTTP or HTTPS, even when the app allows another origin.
+
+#### Internal API changes
+
+- [Change Stream adapters](https://github.com/meteor/meteor/pull/14844#issuecomment-7377845604) must forward `next()` and `close()`. Use a separate [stream](https://www.mongodb.com/docs/drivers/node/current/monitoring-and-logging/change-streams/) for event listeners. Ordinary publications need no changes.
+- CSS plugins using `CssTools.parseCss` must pass `map.prev` for previous maps outside the stylesheet's directory tree.
+- Server packaging tools should keep the `.map` files referenced by `sourceMappingURL` beside their JavaScript files.
+- `tools-core` now accepts arrays of complete rules in `setMeteorAppIgnore` for root-scoped entrypoints. Strings still work.
+
+#### Migration Steps
+
+```bash
+meteor update --release 3.6.5-beta.0
+```
+
+Test on a copy of the app. Keep the previous `.meteor/release`, `.meteor/packages`, `.meteor/versions`, `package.json` and lockfile together so you can restore them as a set.
+
+Before updating, run `meteor list --tree` and check which packages bring in `email` and `npm-mongo`. For example, `quave:email-postmark@1.3.0` requires `email` 2.x or 3.x, and `ericmartin989:alternative-oplog@0.0.2` requires an older `npm-mongo`. If a dependency blocks the update, check for a compatible version first. Adding the legacy driver cannot satisfy a requirement for `npm-mongo` 6.
+
+**MongoDB driver selection**
+
+Check the servers behind `MONGO_URL` and, if set, `MONGO_OPLOG_URL` before starting the app.
+
+| MongoDB Server | Driver selection |
+| --- | --- |
+| 4.4 or newer | Use the default driver (7.10.0). |
+| 4.2 | For driver 6.22.0, run `meteor add npm-mongo-legacy@=7.0.0` once the package is published separately. |
+| 3.6 or 4.0 | Run `meteor add npm-mongo-legacy@=6.9.0` for driver 6.9.0 and plan a server upgrade. |
+
+For either legacy driver, use the provider's standard `mongodb://` connection string. Review the [SRV](https://github.com/advisories/GHSA-qmhq-mh7j-xr7c) and [OIDC](https://github.com/advisories/GHSA-c5cf-gf4q-92vj) advisories. Verify the [selected driver](https://docs.meteor.com/packages/mongo) with `MongoInternals.NpmModules.mongodb.version`.
+
+Drivers 7.10.0 and 6.22.0 ignore `timeoutMS` and `timeoutMode`. Use [stage-specific timeouts](https://github.com/advisories/GHSA-77w5-j825-v4qm) such as `serverSelectionTimeoutMS` or `socketTimeoutMS` instead. If you use raw driver APIs or BSON directly, review the [driver upgrade guide](https://www.mongodb.com/docs/drivers/node/current/reference/upgrade/).
+
+**Steps for affected apps**
+
+- **Cordova.** Check `.meteor/cordova-plugins` overrides and rebuild with `cordova-plugin-meteor-webapp@2.0.6-beta.0`. OAuth apps also pick up [InAppBrowser 6.0.1](https://cordova.apache.org/announcements/2026/06/07/inappbrowser-release-6.0.1.html). Test Hot Code Push on installed and rebuilt clients in staging. The final plugin versions may require another build.
+- **Rspack.** Check development and production builds for exclusion warnings. Review previously deployed browser bundles for private data and rotate any credentials they exposed. Move shared code to `imports/shared/` and read private files on the server with [Assets](https://docs.meteor.com/api/assets). If the lockfile still selects `@meteorjs/rspack` 3.0.0, run `meteor npm install --save-dev --save-exact @meteorjs/rspack@3.1.0-beta.0`.
+- **Signed or encrypted mail.** Configure [`Email.customTransport`](https://docs.meteor.com/api/email) with a provider that signs or encrypts messages. Verify that the recipient can validate the signature or decrypt the message.
+- **Accounts.** Test enrollment and password reset with outstanding links. Check that the app can send a new verification link when needed.
+- **Custom OAuth redirects.** Use an HTTP(S) return URL and test the sign-in flow with your provider.
+
+**Compatibility notes**
+
+- [Change Streams](https://docs.meteor.com/performance/change-streams-observer-driver) use a separate pool. Count both pools toward your server's connection limit.
+- [Rspack](https://docs.meteor.com/about/modern-build-stack/rspack-bundler-integration) may load previously skipped stylesheets. Check style order and await dynamic imports before using lazy Blaze templates.
+- [Nodemailer](https://github.com/nodemailer/nodemailer/blob/v10.6.4/CHANGELOG.md) checks TLS certificates for remote attachments and OAuth2 requests, removes the [Zimbra, OpenMailBox and Tutanota presets](https://github.com/nodemailer/nodemailer/releases/tag/v10.6.3) and defaults to 100,000 recipients per message.
+- With [SockJS compression](https://docs.meteor.com/performance/websocket-compression), bursts can exceed new queue or process limits and close connections with code 1008. The per-message limit (code 1009) and uWS defaults are unchanged.
+- Apps using older browser stubs can update with `meteor npm install meteor-node-stubs@1.2.33`.
+
+#### Bumped Meteor Packages
+
+- accounts-password@3.4.0-beta365.0
+- accounts-passwordless@3.2.0-beta365.0
+- allow-deny@2.1.4-beta365.0
+- babel-compiler@7.15.3-beta365.0
+- boilerplate-generator@2.2.1-beta365.0
+- core-runtime@1.0.1-beta365.0
+- ddp-common@1.4.7-beta365.0
+- ddp-server@3.7.0-beta365.0
+- ecmascript@0.19.4-beta365.0
+- email@4.0.0-beta365.0
+- meteor@2.3.4-beta365.0
+- meteor-tool@3.6.5-beta.0
+- minifier-css@2.1.0-beta365.0
+- minifier-js@3.3.4-beta365.0
+- mongo@2.7.0-beta365.0
+- npm-mongo@7.0.0-beta365.0
+- oauth@3.1.0-beta365.0
+- rspack@1.5.0-beta365.0
+- standard-minifier-css@1.11.0-beta365.0
+- standard-minifier-js@3.3.2-beta365.0
+- static-html@1.5.1-beta365.0
+- tools-core@1.5.0-beta365.0
+- typescript@5.11.3-beta365.0
+- webapp@2.5.0-beta365.0
+
+#### Bumped NPM Packages
+
+- @babel/core@^7.29.6
+- @babel/runtime@7.29.10
+- @cypress/request@4.0.1
+- @meteorjs/babel@7.20.3-beta.0
+- @meteorjs/rspack@3.1.0-beta.0
+- cordova-plugin-inappbrowser@6.0.1
+- cordova-plugin-meteor-webapp@2.0.6-beta.0
+- glob@14.0.8
+- ignore@7.0.5
+- inquirer@8.2.7
+- lodash@^4.18.1
+- meteor-node-stubs@1.2.33
+- moment@2.31.0
+- mongodb@7.10.0
+- node-gyp@12.4.0
+- nodemailer@10.6.4
+- npm@11.21.3
+- postcss@8.5.32
+- qs@6.16.3
+- tar-fs@2.1.6
+- underscore@1.13.8
+
+#### Special thanks to
+
+✨✨✨
+
+- [@nachocodoner](https://github.com/nachocodoner) and [@Grubba27](https://github.com/Grubba27) for implementing and testing fixes across the framework and build tools and reviewing [batched writes](https://github.com/meteor/meteor/pull/15062) and [Atlas support](https://github.com/meteor/meteor/pull/15121).
+- [@harryadel](https://github.com/harryadel) for Change Streams recovery, batched writes, collection reconciliation and dependency updates.
+- [@perbergland](https://github.com/perbergland) for [fixing legacy driver selection and collection drops](https://github.com/meteor/meteor/pull/15026), dependency reports, concurrent build changes and macOS testing.
+- [@dupontbertrand](https://github.com/dupontbertrand) for fixing development-only packages, documenting uWS limits and testing legacy browsers, source maps and subpath deployments.
+- [@tropicalseal](https://github.com/tropicalseal) for identifying and removing duplicate server source maps.
+- [@ebroder](https://github.com/ebroder) for investigating Atlas Free and keeping supported Free and Flex deployments on Change Streams.
+- [@vlasky](https://github.com/vlasky) for the original Rspack fixes, reproduction apps and follow-up testing.
+- [@italojs](https://github.com/italojs) for identifying the worker regression and diagnosing Rspack entry generation.
+- [@senad-zaimovic](https://github.com/senad-zaimovic) for testing stream recovery and batched writes, identifying the adapter change and [reporting and diagnosing failed package download retries](https://github.com/meteor/meteor/issues/14897).
+- [@moelsaka01](https://github.com/moelsaka01) for comparing MongoDB drivers, [@a4xrbj1](https://github.com/a4xrbj1) for confirming bundled dependencies and [@StorytellerCZ](https://github.com/StorytellerCZ) for identifying the allow-deny code path.
+- [@vparpoil](https://github.com/vparpoil) for [reporting and retesting Rspack directory handling](https://github.com/meteor/meteor/issues/15123), [@thomastraum](https://github.com/thomastraum) for the lazy Blaze case and [@minhna](https://forums.meteor.com/u/minhna/summary) for tracing the concurrent test loop.
+- [@podeig](https://github.com/podeig) for the Atlas Flex report and tests, [@KoenLav](https://github.com/KoenLav) for the failed-write report and [@paulincai](https://github.com/paulincai) and [@dolgarev](https://github.com/dolgarev) for the collection reports and reproduction.
+- [@brucejo75](https://github.com/brucejo75) for reproducing local Cordova plugin failures, [@Sergeant61](https://github.com/Sergeant61) for the isolated pnpm cases, [@rasheed27](https://github.com/rasheed27) for inspecting the browser stubs and [@niko-azumuta](https://github.com/niko-azumuta) for documenting the impact of uWS limits.
+- [@julio-rocketchat](https://github.com/julio-rocketchat) for documenting the mail and CSS dependency issues.
+- The teams who privately reported the account link and observer context issues and helped us reproduce them.
+
+✨✨✨
+## v3.6.4, 2026-12-17
+
+### Highlights
+
+- Update the bundled Node.js runtime from 26.15.0 to 26.15.1 to fix a critical vulnerability in `JSON.parse()` (CVE-2026-143945). [PR#15112](https://github.com/meteor/meteor/pull/15112) · [Node.js advisory](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability)
+
+#### Breaking Changes
+
+N/A
+
+#### Internal API changes
+
+N/A
+
+#### Migration Steps
+
+```bash
+meteor update --release 3.6.4
+```
+
+Rebuild and redeploy your app. If you supply your own production runtime, update Node.js in your deployment image to the version recorded in the rebuilt app’s `.node_version.txt`. Verify that the running server reports `v26.15.1`.
+
+#### Bumped Meteor Packages
+
+- meteor-tool@3.6.4
+
+#### Bumped NPM Packages
+
+N/A
+
+#### Special thanks to
+
+✨✨✨
+
+- [@nachocodoner](https://github.com/nachocodoner)
+
+✨✨✨
 ## v3.6.3, 2026-12-11
 
 ### Highlights
