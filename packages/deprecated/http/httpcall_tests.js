@@ -483,9 +483,6 @@ if (Meteor.isServer) {
         }));
       }
 
-      // existing static file
-      //do_test('/packages/local-test_http/test_static.serveme', 200, /static file serving/)
-
       // no such file, so return the default app HTML.
       const getsAppHtml = [
         // This file doesn't exist.

@@ -442,6 +442,21 @@ selftest.define(
   }
 );
 
+selftest.define("package skeleton rejects an invalid name", async function () {
+  var s = new Sandbox();
+  await s.init();
+
+  var run = s.run("create", "--package", "test:Invalid_Name");
+  await run.matchErr('Bad character in package name: "I"');
+  await run.matchErr("Meteor Developer Account username and a colon.\n");
+  await run.expectEnd();
+  await run.expectExit(1);
+
+  if (files.exists(files.pathJoin(s.cwd, "Invalid_Name"))) {
+    selftest.fail("created a directory for a rejected package name");
+  }
+});
+
 selftest.define("show unknown version of package", async function () {
   var s = new Sandbox();
   await s.init();

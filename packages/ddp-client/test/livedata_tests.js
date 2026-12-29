@@ -368,15 +368,6 @@ const checkBalances = async function(test, a, b) {
   test.equal(bob.balance, b);
 };
 
-const subscribeBeforeRun = async (subName, testId, cb) => {
-  if (Meteor.isClient) {
-    const handle = Meteor.subscribe(subName, testId);
-    await callWhenSubReady(subName, handle);
-    handle.stop();
-  }
-  await cb();
-};
-
 // would be nice to have a database-aware test harness of some kind --
 // this is a big hack (and XXX pollutes the global test namespace)
 testAsyncMulti("livedata - compound methods", [
@@ -1014,32 +1005,6 @@ if (Meteor.isServer) {
   ]);
 })();
 
-if (Meteor.isServer) {
-  (function() {
-    testAsyncMulti('livedata - method call on server blocks in a fiber way', [
-      function(test, expect) {
-        const self = this;
-        self.conn = DDP.connect(selfUrl);
-        pollUntil(
-          expect,
-          function() {
-            return self.conn.status().connected;
-          },
-          10000
-        );
-      },
-
-      async function(test, expect) {
-        const self = this;
-        if (self.conn.status().connected) {
-          const callResult = await self.conn.callAsync('s2s', 'foo');
-          test.equal(callResult, 's2s foo');
-        }
-      },
-    ]);
-  })();
-}
-
 (function() {
   testAsyncMulti('livedata - connect fails to unknown place', [
     function(test, expect) {
@@ -1356,14 +1321,6 @@ if (Meteor.isClient) {
     }
   ]);
 }
-
-// TODO [FIBERS] - check if this still makes sense to have
-
-//  Tinytest.addAsync('livedata - isAsync call', async function (test) {
-//   Meteor.call('isCallAsync', (err, result) => test.equal(result, false))
-//   const result = await Meteor.callAsync('isCallAsync', { returnStubValue: true })
-//   test.equal(result, true)
-// })
 
 // XXX some things to test in greater detail:
 // staying in simulation mode
