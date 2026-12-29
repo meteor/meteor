@@ -334,7 +334,7 @@ exports.validatePackageNameOrExit = function (packageName, options) {
     Console.error(e.message, Console.options({ bulletPoint: "Error: " }));
     // lazy-load main: old bundler tests fail if you add a circular require to
     // this file
-    var main = require('../tests/apps/app-using-stylus/main.js');
+    var main = require('../cli/main.js');
     throw new main.ExitWithCode(1);
   }
 };
