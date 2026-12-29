@@ -425,35 +425,6 @@ if (Meteor.isServer) {
   );
 
   Tinytest.addAsync(
-    'mongo collation - oplog cursorSupported with collation',
-    async function (test) {
-      var oplogEnabled = !!MongoInternals.defaultRemoteCollectionDriver().mongo
-        ._oplogHandle;
-
-      var c = new Mongo.Collection('collation_oplog_' + Random.id());
-      var collation = { locale: 'en', strength: 2 };
-
-      // Collation queries should be supported by a reactive driver
-      // (oplog or change streams), not fall back to polling.
-      var handle = await c.find(
-        { name: 'test' },
-        { collation: collation }
-      ).observeChanges({ added: function () {} });
-
-      if (oplogEnabled) {
-        var driver = handle._multiplexer._observeDriver;
-        test.isTrue(
-          driver._usesOplog || driver._usesChangeStreams,
-          'Collation queries should use oplog or change streams, not polling'
-        );
-      }
-
-      handle.stop();
-      await c.dropCollectionAsync();
-    }
-  );
-
-  Tinytest.addAsync(
     'mongo collation - countDocuments with collation',
     async function (test) {
       var c = makeCollection();

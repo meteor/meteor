@@ -278,8 +278,6 @@ selftest.define("add packages to app", [], async function () {
   run.forbidAll("Currently using accounts-base");
   run.forbidAll("will be changed to");
 
-  run = s.run("--once");
-
   run = s.run("add", "say-something@1.0.0");
   await run.match("say-something: print to console");
   await run.expectExit(0);
@@ -1201,27 +1199,6 @@ selftest.define("tilde version constraints", [], async function () {
   await run.match("tilde-dependent.js");
   await run.match("server restarted");
   run.waitSecs(10);
-
-  // TODO The rest of these tests should cause version conflicts, but it
-  // seems like version constraints between local packages are ignored,
-  // which is a larger (preexisting) problem we should investigate.
-  /*
-  setDepConstraint("=0.4.0");
-  await run.match("error: No version of tilde-constraints satisfies all constraints");
-  run.waitSecs(10);
-
-  setDepConstraint("~0.3.0");
-  await run.match("error: No version of tilde-constraints satisfies all constraints");
-  run.waitSecs(10);
-
-  setDepConstraint("0.4.3");
-  await run.match("error: No version of tilde-constraints satisfies all constraints");
-  run.waitSecs(10);
-
-  setDepConstraint("~0.4.3");
-  await run.match("error: No version of tilde-constraints satisfies all constraints");
-  run.waitSecs(10);
-  */
 
   await run.stop();
 });
