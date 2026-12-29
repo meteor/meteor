@@ -149,7 +149,7 @@ const upsert = async function(coll, useUpdate, query, mod, options, callback) {
     } catch (e) {
       error = e;
     }
-    callback(error, result);
+    await callback(error, result);
   };
 
   if (useUpdate) {
@@ -2224,8 +2224,8 @@ const setsEqual = function (a, b) {
               { foo: t1 },
               { foo: t2 }
             );
-            test.equal(result2.numberAffected, 1);
-            if (!skipIds) test.isFalse(result2.insertedId);
+            test.equal(result4.numberAffected, 1);
+            if (!skipIds) test.isFalse(result4.insertedId);
             compareResults(test, skipIds, await coll.find().fetchAsync(), [
               { foo: t2, _id: result3.insertedId },
             ]);
@@ -2402,8 +2402,11 @@ const setsEqual = function (a, b) {
             idGeneration
           ),
           async function(test, onComplete) {
-            let resolver;
-            const promise = new Promise(r => resolver = r);
+            let resolver, rejecter;
+            const promise = new Promise((resolve, reject) => {
+              resolver = resolve;
+              rejecter = reject;
+            });
 
             var coll;
             var run = test.runId();
@@ -2432,7 +2435,7 @@ const setsEqual = function (a, b) {
                 collectionOptions
               );
               coll = new Mongo.Collection(collName, collectionOptions);
-              Meteor.subscribe('c-' + collName, next0);
+              Meteor.subscribe('c-' + collName, () => next0().catch(rejecter));
             } else {
               var opts = Object.assign({}, collectionOptions);
               if (Meteor.isClient) opts.connection = null;
@@ -2442,6 +2445,7 @@ const setsEqual = function (a, b) {
 
             var t1, t2, result2;
             var next2 = async function(err, result) {
+              if (err) throw err;
               result2 = result;
               test.equal(result2.numberAffected, 1);
               if (!useUpdate) test.isFalse(result2.insertedId);
@@ -2466,6 +2470,7 @@ const setsEqual = function (a, b) {
 
             var result1;
             var next1 = async function(err, result) {
+              if (err) throw err;
               result1 = result;
               test.equal(result1.numberAffected, 1);
               if (!useUpdate) {
@@ -2479,12 +2484,10 @@ const setsEqual = function (a, b) {
               await upsert(coll, useUpdate, { _id: 'foo' }, { foo: 'baz' }, next2);
 
             };
-            if (!useNetwork) {
-              await next0();
-            }
 
             var result3;
             var next3 = async function(err, result) {
+              if (err) throw err;
               result3 = result;
               test.equal(result3.numberAffected, 1);
               if (!useUpdate) {
@@ -2499,8 +2502,9 @@ const setsEqual = function (a, b) {
             };
 
             const next4 = async function(err, result4) {
-              test.equal(result2.numberAffected, 1);
-              if (!useUpdate) test.isFalse(result2.insertedId);
+              if (err) throw err;
+              test.equal(result4.numberAffected, 1);
+              if (!useUpdate) test.isFalse(result4.insertedId);
               compareResults(test, useUpdate, await coll.find().fetchAsync(), [
                 { foo: t2, _id: result3.insertedId },
               ]);
@@ -2519,6 +2523,7 @@ const setsEqual = function (a, b) {
 
             var result5;
             var next5 = async function(err, result) {
+              if (err) throw err;
               result5 = result;
               test.equal(result5.numberAffected, 1);
               if (!useUpdate) {
@@ -2570,6 +2575,7 @@ const setsEqual = function (a, b) {
 
             var result6;
             var next6 = async function(err, result) {
+              if (err) throw err;
               result6 = result;
               test.equal(result6.numberAffected, 1);
               if (!useUpdate) test.isFalse(result6.insertedId);
@@ -2598,6 +2604,7 @@ const setsEqual = function (a, b) {
 
             var result7;
             var next7 = async function(err, result) {
+              if (err) throw err;
               result7 = result;
               test.equal(result7.numberAffected, 1);
               if (!useUpdate) test.isFalse(result7.insertedId);
@@ -2619,6 +2626,7 @@ const setsEqual = function (a, b) {
 
             var result8;
             var next8 = async function(err, result) {
+              if (err) throw err;
               result8 = result;
 
               test.equal(result8.numberAffected, 1);
@@ -2634,6 +2642,9 @@ const setsEqual = function (a, b) {
               ]);
               resolver()
             };
+            if (!useNetwork) {
+              await next0();
+            }
             await promise;
           }
         );
