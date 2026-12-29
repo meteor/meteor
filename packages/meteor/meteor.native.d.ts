@@ -286,6 +286,10 @@ export namespace Meteor {
      * (Client only) If true, exceptions thrown by method stubs will be thrown instead of logged, and the method will not be invoked on the server.
      */
     throwStubExceptions?: boolean | undefined;
+    /**
+     * (Client only) If true, the promise returned by `applyAsync` will resolve to the server's return value, rather than the stub's return value. This is useful when you want to ensure that the server's return value is used, even if the stub returns a promise. The same behavior as `callAsync`.
+     */
+    returnServerResultPromise?: boolean | undefined;
   }
 
   /**
@@ -581,7 +585,20 @@ export namespace Meteor {
   /** Connection **/
   function reconnect(): void;
 
-  function disconnect(): void;
+  /** Options accepted by `Meteor.disconnect` and passed on to the client stream. */
+  interface DisconnectOptions {
+    /**
+     * If true, permanently disconnect the stream: its status becomes `"failed"`
+     * and it can never reconnect. This is for error cases such as a DDP version
+     * mismatch, where trying again won't fix the problem.
+     */
+    _permanent?: boolean | undefined;
+    /** With `_permanent`, the `reason` reported by `Meteor.status()`. */
+    _error?: string | undefined;
+  }
+
+  /** Disconnect the client from the server. */
+  function disconnect(options?: DisconnectOptions): void;
   /** Connection **/
 
   /** Status **/
@@ -657,6 +674,42 @@ export namespace Meteor {
   ): void;
 
   function _debug(...args: unknown[]): void;
+
+  /** A publish function as registered by `Meteor.publish`. */
+  type PublishHandler = {
+    bivarianceHack(
+      this: Subscription,
+      ...args: unknown[]
+    ):
+      | void
+      | Mongo.Cursor<unknown>
+      | Mongo.Cursor<unknown>[]
+      | Promise<void | Mongo.Cursor<unknown> | Mongo.Cursor<unknown>[]>;
+  }["bivarianceHack"];
+
+  /**
+   * The DDP server that `Meteor.methods` and `Meteor.publish` register with.
+   * Only the handler registries are declared here.
+   */
+  interface Server {
+    /** Method handlers by name, as registered by `Meteor.methods`. */
+    method_handlers: Record<string, MethodHandler>;
+    /** Publish functions by name, as registered by `Meteor.publish` with a name. */
+    publish_handlers: Record<string, PublishHandler>;
+    /** Publish functions registered by `Meteor.publish` with a `null` name. */
+    universal_publish_handlers: PublishHandler[];
+  }
+
+  /** (Server only) The default DDP server. */
+  var server: Server;
+
+  /**
+   * Runs `fn` and returns its result. On the server, `fn` runs outside the
+   * current async context, so no `Meteor.EnvironmentVariable` has a value
+   * inside it (for example the current method invocation or the session of
+   * `Mongo.withTransaction`). On the client, `fn` is called directly.
+   */
+  function _runFresh<T>(fn: () => T): T;
 }
 
 export interface Subscription {

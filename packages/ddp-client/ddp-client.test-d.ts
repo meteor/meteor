@@ -1,6 +1,7 @@
 import { expectTypeOf } from "expect-type";
 import { DDP } from "meteor/ddp-client";
 import type { Meteor } from "meteor/meteor";
+import type { DDPCommon } from "meteor/ddp-common";
 
 expectTypeOf(DDP).toBeObject();
 expectTypeOf<DDP.DDPStatic>().toBeObject();
@@ -92,3 +93,34 @@ connection.onReconnect(() => {});
 connection.onReconnect = null;
 // @ts-expect-error The per-connection hook receives no connection argument.
 connection.onReconnect = (_reconnected: DDP.DDPStatic) => {};
+
+// --- applyAsync and disconnect options ---
+const applied = connection.applyAsync<string>("method", [1], {
+  returnServerResultPromise: true,
+});
+expectTypeOf(applied).toEqualTypeOf<DDP.ApplyAsyncPromise<string>>();
+expectTypeOf(applied).toMatchTypeOf<Promise<string>>();
+expectTypeOf(applied.stubPromise).toEqualTypeOf<Promise<string | undefined> | undefined>();
+expectTypeOf(applied.serverPromise).toEqualTypeOf<Promise<string> | undefined>();
+// Without returnServerResultPromise, or with a callback, the client resolves to undefined.
+expectTypeOf(connection.applyAsync<string>("method", [1])).toMatchTypeOf<Promise<string | undefined>>();
+expectTypeOf(
+  connection.applyAsync<string>("method", [1], { returnServerResultPromise: true, returnStubValue: true })
+).toMatchTypeOf<Promise<string | undefined>>();
+expectTypeOf(
+  connection.applyAsync<string>("method", [1], (_error, result) => {
+    expectTypeOf(result).toEqualTypeOf<string | undefined>();
+  })
+).toMatchTypeOf<Promise<string | undefined>>();
+// @ts-expect-error the server-result overload resolves to the result, never undefined
+const _notUndefined: Promise<string> = connection.applyAsync<string>("method", [1]);
+expectTypeOf(connection.disconnect).toBeCallableWith({ _permanent: true });
+
+// --- Current invocations ---
+expectTypeOf(DDP._CurrentMethodInvocation.get()).toEqualTypeOf<
+  DDPCommon.MethodInvocation | undefined
+>();
+expectTypeOf(DDP._CurrentInvocation).toEqualTypeOf(DDP._CurrentMethodInvocation);
+const publication = DDP._CurrentPublicationInvocation.get();
+expectTypeOf(publication?._name).toEqualTypeOf<string | undefined>();
+expectTypeOf(publication?.userId).toEqualTypeOf<string | null | undefined>();
