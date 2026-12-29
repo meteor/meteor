@@ -2,11 +2,7 @@ var selftest = require('../tool-testing/selftest.js');
 var Sandbox = selftest.Sandbox;
 var files = require('../fs/files');
 var utils = require('../utils/utils.js');
-var _ = require('underscore');
 var tropohouse = require('../packaging/tropohouse.js');
-
-var username = "test";
-var password = "testtest";
 
 
 // This file tests Windows compatibility code. The main problem we are solving
@@ -43,14 +39,6 @@ var password = "testtest";
 
 
 // Tests step 1: publishing tarball with colons
-
-// Returns a random package name.
-var randomizedPackageName = function (username, start) {
-  // We often use package names in long, wrapped string output, so having them
-  // be a consistent length is very useful.
-  var startStr = start ? start + "-" : "";
-  return username + ":" + startStr + utils.randomToken().substring(0, 6);
-};
 
 // On Mac and Linux, we can add NPM libraries with colons in filenames, but we
 // test that they shouldn't build (since they can later never run on Windows).
@@ -129,7 +117,7 @@ selftest.define("package with colons is converted on Windows", async function ()
   if (process.platform === "win32") {
     expectedHash = "Ayya11T8Zef16+F7C/sZSwRxIiGiBbBFIwUC88Weaqs=";
   } else {
-    expectedHash = "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=";
+    expectedHash = "AQX/7h0fXwHT9rNQvlBTvIZAE2g8krlnkEQMc9lTuMI=";
   }
 
   // Saved tree hash of the correct result

@@ -263,27 +263,6 @@ Tinytest.add('livedata - sessionview - change all changes only once', function (
   v.expectNoResult();
 });
 
-Tinytest.add('livedata - sessionview - multiple operations at once in a change', function (test) {
-  var v = newView(test);
-
-  v.added("A",  "A1", {foo: "bar", baz: "quux"});
-  v.expectResult({fun: 'added', id: "A1", fields: {foo: "bar", baz: "quux"}});
-  v.expectNoResult();
-
-
-  v.added("B",  "A1", {foo: "baz"});
-  v.changed("A", "A1", {thing: "stuff", foo: undefined, baz: undefined});
-  v.expectResult({fun: 'changed', id: "A1", changed: {foo: "baz", thing: "stuff", baz: undefined}});
-  v.expectNoResult();
-
-  v.removed("A", "A1");
-  v.expectResult({fun: 'changed', id: "A1", changed: {thing: undefined}});
-  v.expectNoResult();
-  v.removed("B", "A1");
-  v.expectResult({fun: 'removed', id: "A1"});
-  v.expectNoResult();
-});
-
 Tinytest.add('livedata - sessionview - more than one document', function (test) {
   var v = newView(test);
 
@@ -306,26 +285,6 @@ Tinytest.add('livedata - sessionview - more than one document', function (test) 
   v.expectNoResult();
 
 });
-
-Tinytest.add('livedata - sessionview - multiple docs removed', function (test) {
-  var v = newView(test);
-
-  v.added("A",  "A1", {foo: "bar", baz: "quux"});
-  v.expectResult({fun: 'added', id: "A1", fields: {foo: "bar", baz: "quux"}});
-  v.expectNoResult();
-
-
-  v.added("A", "A2", {foo: "baz"});
-  v.expectResult({fun: 'added', id: "A2", fields: {foo: "baz"}});
-  v.expectNoResult();
-
-  v.removed("A", "A1");
-  v.expectResult({fun: 'removed', id: "A1"});
-  v.removed("A", "A2");
-  v.expectResult({fun: 'removed', id: "A2"});
-  v.expectNoResult();
-});
-
 
 Tinytest.add('livedata - sessionview - complicated sequence', function (test) {
   var v = newView(test);

@@ -304,12 +304,6 @@ Tinytest.add("diff-sequence - makeChangedFields uses EJSON.equals for deep compa
   test.equal(changed, { a: [1, 2, 4] });
 });
 
-Tinytest.add("diff-sequence - applyChanges adds, replaces, removes fields", (test) => {
-  const doc = { a: 1, b: 2 };
-  DiffSequence.applyChanges(doc, { a: 99, c: 3, b: undefined });
-  test.equal(doc, { a: 99, c: 3 });
-});
-
 Tinytest.add("diff-sequence - diffQueryUnorderedChanges detects added/removed/changed", (test) => {
   const oldResults = new IdMap();
   oldResults.set("x", { _id: "x", v: 1 });

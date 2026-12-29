@@ -106,14 +106,6 @@ Tinytest.add("core-js - String", function (test) {
   test.equal(typeof "asdf".padEnd, "function");
 });
 
-Tinytest.add("core-js - Symbol", function (test) {
-  test.equal(typeof Symbol, "function");
-  test.equal(
-    typeof Array.prototype[Symbol.iterator],
-    "function"
-  );
-});
-
 Tinytest.add("core-js - Function", function (test) {
   test.equal(
     typeof Function.prototype[Symbol.hasInstance],

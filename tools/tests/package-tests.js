@@ -278,8 +278,6 @@ selftest.define("add packages to app", [], async function () {
   run.forbidAll("Currently using accounts-base");
   run.forbidAll("will be changed to");
 
-  run = s.run("--once");
-
   run = s.run("add", "say-something@1.0.0");
   await run.match("say-something: print to console");
   await run.expectExit(0);
@@ -443,6 +441,21 @@ selftest.define(
     }
   }
 );
+
+selftest.define("package skeleton rejects an invalid name", async function () {
+  var s = new Sandbox();
+  await s.init();
+
+  var run = s.run("create", "--package", "test:Invalid_Name");
+  await run.matchErr('Bad character in package name: "I"');
+  await run.matchErr("Meteor Developer Account username and a colon.\n");
+  await run.expectEnd();
+  await run.expectExit(1);
+
+  if (files.exists(files.pathJoin(s.cwd, "Invalid_Name"))) {
+    selftest.fail("created a directory for a rejected package name");
+  }
+});
 
 selftest.define("show unknown version of package", async function () {
   var s = new Sandbox();
@@ -1186,27 +1199,6 @@ selftest.define("tilde version constraints", [], async function () {
   await run.match("tilde-dependent.js");
   await run.match("server restarted");
   run.waitSecs(10);
-
-  // TODO The rest of these tests should cause version conflicts, but it
-  // seems like version constraints between local packages are ignored,
-  // which is a larger (preexisting) problem we should investigate.
-  /*
-  setDepConstraint("=0.4.0");
-  await run.match("error: No version of tilde-constraints satisfies all constraints");
-  run.waitSecs(10);
-
-  setDepConstraint("~0.3.0");
-  await run.match("error: No version of tilde-constraints satisfies all constraints");
-  run.waitSecs(10);
-
-  setDepConstraint("0.4.3");
-  await run.match("error: No version of tilde-constraints satisfies all constraints");
-  run.waitSecs(10);
-
-  setDepConstraint("~0.4.3");
-  await run.match("error: No version of tilde-constraints satisfies all constraints");
-  run.waitSecs(10);
-  */
 
   await run.stop();
 });
