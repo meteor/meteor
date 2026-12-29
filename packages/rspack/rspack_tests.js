@@ -1,5 +1,9 @@
+import fs from "fs";
+import os from "os";
+import path from "path";
 import { FILE_ROLE } from "./lib/constants";
 import { getBuildFileContent } from "./lib/build-context";
+import { getConfigFilePath } from "./lib/processes";
 import {
   RSPACK_EXTENSIONS_TO_IGNORE,
   getRspackFileExtensionsToIgnore,
@@ -141,5 +145,40 @@ Tinytest.add(
       content.includes("await Promise.resolve(__rspackBundle)"),
       "production server must wait for the async Rspack bundle",
     );
+  },
+);
+
+Tinytest.add(
+  "rspack - processes - missing config error names the searched folder",
+  function (test) {
+    const originalCwd = process.cwd();
+    const appDir = fs.mkdtempSync(path.join(os.tmpdir(), "rspack-config-"));
+    const getErrorMessage = () => {
+      try {
+        getConfigFilePath();
+      } catch (error) {
+        return error.message;
+      }
+      return null;
+    };
+
+    try {
+      process.chdir(appDir);
+      const packageDir = path.join(process.cwd(), "node_modules/@meteorjs/rspack");
+
+      // An install without dev dependencies leaves the package out entirely.
+      const notInstalledMessage = getErrorMessage();
+      test.include(notInstalledMessage, packageDir);
+      test.include(notInstalledMessage, "@meteorjs/rspack is not installed");
+
+      // The package is there but its config file is missing.
+      fs.mkdirSync(packageDir, { recursive: true });
+      const missingConfigMessage = getErrorMessage();
+      test.include(missingConfigMessage, packageDir);
+      test.isFalse(missingConfigMessage.includes("is not installed"));
+    } finally {
+      process.chdir(originalCwd);
+      fs.rmSync(appDir, { recursive: true, force: true });
+    }
   },
 );
