@@ -1,3 +1,21 @@
+const DEFAULT_BATCH_SIZE = 128;
+const DEFAULT_MAX_CONCURRENT = 16;
+
+function parsePositiveInt(value, fallback) {
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value) && value > 0 ? value : fallback;
+  }
+  if (typeof value !== 'string') {
+    return fallback;
+  }
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return fallback;
+  }
+  const parsed = Number.parseInt(trimmed, 10);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
 class AsynchronousQueue {
   /**
    * Creates a queue that processes tasks in parallel batches while preserving completion order
@@ -11,14 +29,14 @@ class AsynchronousQueue {
    * @param {boolean} [options.orderMatters=true] Whether task completion order should be preserved
    */
   constructor({ orderMatters = true } = {}) {
-    this._batchSize = parseInt(
-      process.env.METEOR_ASYNC_QUEUE_BATCH_SIZE ||
-      '128'
+    this._batchSize = parsePositiveInt(
+      process.env.METEOR_ASYNC_QUEUE_BATCH_SIZE,
+      DEFAULT_BATCH_SIZE
     );
     
-    this._maxConcurrent = parseInt(
-      process.env.METEOR_ASYNC_QUEUE_MAX_CONCURRENT ||
-      '16'
+    this._maxConcurrent = parsePositiveInt(
+      process.env.METEOR_ASYNC_QUEUE_MAX_CONCURRENT,
+      DEFAULT_MAX_CONCURRENT
     );
     
     this._orderMatters = orderMatters;
@@ -27,6 +45,7 @@ class AsynchronousQueue {
     this._runningOrRunScheduled = false;
     this._draining = false;
     this._activePromises = new Set();
+    this._pendingBatchTasks = 0;
   }
 
   queueTask(task) {
@@ -73,8 +92,9 @@ class AsynchronousQueue {
     }
 
     // Collect tasks for the current batch
+    const batchSize = parsePositiveInt(this._batchSize, DEFAULT_BATCH_SIZE);
     const batch = [];
-    while (batch.length < this._batchSize && !this._taskHandles.isEmpty()) {
+    while (batch.length < batchSize && !this._taskHandles.isEmpty()) {
       batch.push(this._taskHandles.shift());
     }
 
@@ -93,6 +113,13 @@ class AsynchronousQueue {
   }
 
   async _processParallelBatch(batch) {
+    const maxConcurrent = parsePositiveInt(
+      this._maxConcurrent,
+      DEFAULT_MAX_CONCURRENT
+    );
+    this._pendingBatchTasks += batch.length;
+    let remaining = batch.length;
+
     const runTask = async taskHandle => {
       let promise;
       let tracked = false;
@@ -113,14 +140,22 @@ class AsynchronousQueue {
         }
       } finally {
         if (tracked) this._activePromises.delete(promise);
+        this._pendingBatchTasks -= 1;
+        remaining -= 1;
       }
     };
 
     // Start only the current chunk; constructing all task promises first
     // would run every task before the concurrency limit can take effect.
-    for (let i = 0; i < batch.length; i += this._maxConcurrent) {
-      const chunk = batch.slice(i, i + this._maxConcurrent).map(runTask);
-      await Promise.all(chunk);
+    try {
+      for (let i = 0; i < batch.length; i += maxConcurrent) {
+        const chunk = batch.slice(i, i + maxConcurrent).map(runTask);
+        await Promise.all(chunk);
+      }
+    } finally {
+      if (remaining > 0) {
+        this._pendingBatchTasks -= remaining;
+      }
     }
   }
 
@@ -157,14 +192,20 @@ class AsynchronousQueue {
     if (this._draining) return;
     this._draining = true;
 
-    while (!this._taskHandles.isEmpty() || this._activePromises.size > 0) {
-      await this.flush();
-      if (this._activePromises.size > 0) {
-        await Promise.all(Array.from(this._activePromises));
+    try {
+      while (
+        !this._taskHandles.isEmpty() ||
+        this._activePromises.size > 0 ||
+        this._pendingBatchTasks > 0
+      ) {
+        await this.flush();
+        if (this._activePromises.size > 0) {
+          await Promise.all(Array.from(this._activePromises));
+        }
       }
+    } finally {
+      this._draining = false;
     }
-
-    this._draining = false;
   }
 }
 
