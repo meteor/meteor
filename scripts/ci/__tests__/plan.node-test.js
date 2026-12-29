@@ -188,11 +188,24 @@ test('an isopackets file without the ISOPACKETS list fails to load', () => {
   assert.throws(() => loadPackageGraph(root), /no ISOPACKETS list/);
 });
 
-test('windows runs only on full plans and changes to its own workflow', () => {
+test('windows runs only on full plans, Windows scripts, its workflow and the platform: windows label', () => {
   assert.equal(plan(['packages/meteor/server_environment.js']).suites['windows-selftest'].run, false);
   assert.equal(plan(['tools/isobuild/bundler.js']).suites['windows-selftest'].run, false);
   assert.equal(plan(['.github/workflows/windows-selftest.yml']).suites['windows-selftest'].run, true);
+  for (const file of ['scripts/windows/link-npm-bin-commands.js', 'scripts/generate-dev-bundle.ps1', 'scripts/npm.cmd', 'tools/tests/fake-mongod/fake-mongod.bat']) {
+    const result = plan([file]);
+    assert.equal(result.full, null, file);
+    assert.equal(result.suites['windows-selftest'].run, true, file);
+  }
   assert.equal(plan(['meteor.bat']).suites['windows-selftest'].run, true);
+});
+
+test('the platform: windows label adds windows to a selective plan', () => {
+  const result = plan(['tools/isobuild/bundler.js'], { labels: ['platform: windows'] });
+  assert.equal(result.full, null);
+  assert.deepEqual(result.suites['windows-selftest'], { run: true, reasons: ['label platform: windows'] });
+  assert.equal(result.suites['test-tools'].run, true);
+  assert.equal(result.suites['test-packages'].run, false);
 });
 
 test('e2e and unit suites follow their workflow path filters', () => {
