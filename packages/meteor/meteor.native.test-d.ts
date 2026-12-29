@@ -219,11 +219,3 @@ expectTypeOf(typedPublish).toMatchTypeOf<Meteor.PublishHandler>();
 // --- Async context ---
 expectTypeOf(Meteor._runFresh(() => 1)).toEqualTypeOf<number>();
 expectTypeOf(Meteor._runFresh(async () => "x")).toEqualTypeOf<Promise<string>>();
-
-// --- Assets global ---
-expectTypeOf(Assets.getTextAsync("a.txt")).toEqualTypeOf<Promise<string>>();
-expectTypeOf(Assets.getTextAsync("a.txt", (_error, _result) => {})).toBeVoid();
-expectTypeOf(Assets.getBinaryAsync("a.bin")).toEqualTypeOf<Promise<Uint8Array>>();
-expectTypeOf(Assets.getBinaryAsync("a.bin", (_error, _result) => {})).toBeVoid();
-expectTypeOf(Assets.absoluteFilePath("a.txt")).toBeString();
-expectTypeOf(Assets.getServerDir()).toBeString();

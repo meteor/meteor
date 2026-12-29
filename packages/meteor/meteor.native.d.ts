@@ -712,53 +712,6 @@ export namespace Meteor {
   function _runFresh<T>(fn: () => T): T;
 }
 
-declare global {
-  /**
-   * (Server only) Access to the application's or package's static server
-   * assets: for an app, the files in its `private` subdirectory. Read
-   * functions take the asset path relative to that directory and reject
-   * with `Error("Unknown asset: <path>")` when no such asset exists.
-   */
-  var Assets: {
-    /**
-     * Retrieve the contents of the static server asset as a UTF8-encoded string.
-     * @param assetPath The path of the asset, relative to the application's `private` subdirectory.
-     */
-    getTextAsync(assetPath: string): Promise<string>;
-    /**
-     * Retrieve the contents of the static server asset as a UTF8-encoded string.
-     * @param assetPath The path of the asset, relative to the application's `private` subdirectory.
-     * @param callback Called with an error or the asset's contents. No promise is returned when a callback is passed.
-     */
-    getTextAsync(
-      assetPath: string,
-      callback: (error: Error | null, result?: string) => void
-    ): void;
-    /**
-     * Retrieve the contents of the static server asset as an EJSON Binary.
-     * @param assetPath The path of the asset, relative to the application's `private` subdirectory.
-     */
-    getBinaryAsync(assetPath: string): Promise<Uint8Array>;
-    /**
-     * Retrieve the contents of the static server asset as an EJSON Binary.
-     * @param assetPath The path of the asset, relative to the application's `private` subdirectory.
-     * @param callback Called with an error or the asset's contents. No promise is returned when a callback is passed.
-     */
-    getBinaryAsync(
-      assetPath: string,
-      callback: (error: Error | null, result?: Uint8Array) => void
-    ): void;
-    /**
-     * Get the absolute path to the static server asset. Note that assets are read-only.
-     * @param assetPath The path of the asset, relative to the application's `private` subdirectory.
-     * @throws Error `Unknown asset: <path>` when no such asset exists.
-     */
-    absoluteFilePath(assetPath: string): string;
-    /** The directory of the running server program: the one holding its `program.json`. */
-    getServerDir(): string;
-  };
-}
-
 export interface Subscription {
   /**
    * Call inside the publish function.  Informs the subscriber that a document has been added to the record set.
