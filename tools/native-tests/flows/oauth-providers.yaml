@@ -1,0 +1,42 @@
+appId: com.meteor.accountse2e
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Sign in with github"
+    timeout: 120000
+- runFlow:
+    file: oauth-provider.yaml
+    env:
+      PROVIDER: "facebook"
+      IDENTITY: "fb-1"
+- runFlow:
+    file: oauth-provider.yaml
+    env:
+      PROVIDER: "github"
+      IDENTITY: "901"
+- runFlow:
+    file: oauth-provider.yaml
+    env:
+      PROVIDER: "google"
+      IDENTITY: "google-1"
+- runFlow:
+    file: oauth-provider.yaml
+    env:
+      PROVIDER: "meetup"
+      IDENTITY: "42"
+- runFlow:
+    file: oauth-provider.yaml
+    env:
+      PROVIDER: "meteor-developer"
+      IDENTITY: "developer-1"
+- runFlow:
+    file: oauth-provider.yaml
+    env:
+      PROVIDER: "twitter"
+      IDENTITY: "twitter-1"
+- runFlow:
+    file: oauth-provider.yaml
+    env:
+      PROVIDER: "weibo"
+      IDENTITY: "12345"

@@ -22,6 +22,8 @@ module.exports = async ({ github, context }) => {
   const REMINDER_PHRASE = 'Is this issue still relevant?';
   const STALE_LABEL = 'status: stale';
   const IN_PROGRESS_LABEL = 'status: in-progress';
+  // A fix waiting for its release is not idle either.
+  const DONE_LABEL = 'status: done';
 
   const COMMENT_60_TEMPLATE = (login) =>
     `👋 @${login} This issue has been open with no human activity for ${daysToComment} days. Is this issue still relevant? If there is no human response or activity within the next ${daysToLabel - daysToComment} days, this issue will be labeled as \`${STALE_LABEL}\`.`;
@@ -111,8 +113,8 @@ module.exports = async ({ github, context }) => {
     }
 
     const isStale = issue.labels.some((l) => l.name === STALE_LABEL);
-    const inProgress = issue.labels.some((l) => l.name === IN_PROGRESS_LABEL);
-    if (inProgress && !isStale) {
+    const notIdle = issue.labels.some((l) => l.name === IN_PROGRESS_LABEL || l.name === DONE_LABEL);
+    if (notIdle && !isStale) {
       continue;
     }
 
@@ -128,7 +130,7 @@ module.exports = async ({ github, context }) => {
 
     // Stale issues: drop the label once a human commented or someone works on it, nothing else
     if (isStale) {
-      if (inProgress || inactivityMs < idleTimeLabel) {
+      if (notIdle || inactivityMs < idleTimeLabel) {
         try {
           await github.rest.issues.removeLabel({
             owner: context.repo.owner,
