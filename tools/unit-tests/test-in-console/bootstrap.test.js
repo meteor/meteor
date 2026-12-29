@@ -44,10 +44,10 @@ test("reloads once when a network change prevents the test runtime from loading"
   expect(page.listenerCount("requestfailed")).toBe(0);
 });
 
-test("persistent network changes fail after the second navigation", async () => {
-  const page = makePage([{ failure: networkChanged }, { failure: networkChanged }]);
+test("persistent network changes fail after a bounded number of navigations", async () => {
+  const page = makePage(Array(10).fill({ failure: networkChanged }));
   await expect(loadTestPage(page, url, () => {})).rejects.toThrow(networkChanged);
-  expect(page.goto).toHaveBeenCalledTimes(2);
+  expect(page.goto).toHaveBeenCalledTimes(5);
 });
 
 test.each(["__Tinytest", "TEST_STATUS", "DONE"])(
