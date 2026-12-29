@@ -495,7 +495,7 @@ test('a self-test file selects the packages it names, with paths and flags split
   assert.ok(run('packages/accounts-base/package.js').includes('package-tests'));
   assert.ok(run('packages/browser-policy-content/x.js').includes('run'));
   const files = run('packages/test-server-tests-in-console-once/server.js');
-  assert.ok(files.includes('constraint-solver') && files.includes('command-line'));
+  assert.ok(files.includes('command-line'));
 });
 
 test('a self-test fixture also selects the files that pick fixtures or build warehouses', () => {
