@@ -1,4 +1,4 @@
-import { Email } from 'meteor/email';
+import { Email, EmailInternals } from 'meteor/email';
 import { smokeEmailTest } from './email_test_helpers';
 import { TEST_CASES } from './email_tests_data';
 
@@ -230,3 +230,76 @@ Tinytest.addAsync(
     Email.customTransport = undefined;
   }
 );
+
+Tinytest.addAsync('email - reuse SMTP transport until configuration changes', async test => {
+  const nodemailer = EmailInternals.NpmModules.nodemailer.module;
+  const createTransport = nodemailer.createTransport;
+  const previousUrl = process.env.MAIL_URL;
+  const previousPackages = Meteor.settings.packages;
+  const previousCustom = Email.customTransport;
+  const message = { from: 'from@example.test', to: 'to@example.test' };
+  let release;
+  let started;
+  const sendingStarted = new Promise(resolve => { started = resolve; });
+  const pending = new Promise(resolve => { release = resolve; });
+
+  try {
+    // Use Nodemailer's actual URL parser without opening any sockets.
+    nodemailer.createTransport = options => {
+      const transport = createTransport(options);
+      transport.sendMail = async mail => {
+        if (mail.subject === 'pending') {
+          started();
+          await pending;
+        }
+        return transport;
+      };
+      const close = transport.close.bind(transport);
+      transport.close = () => {
+        transport.closed = true;
+        close();
+      };
+      return transport;
+    };
+    Meteor.settings.packages = {};
+    Email.customTransport = undefined;
+    process.env.MAIL_URL = 'smtp://smtp.example.test?maxConnections=2';
+    const first = await Email.sendAsync(message);
+    test.isTrue(first.options.pool);
+    test.equal(first.options.maxConnections, 2);
+    test.isTrue(first === await Email.sendAsync(message));
+
+    Email.customTransport = async () => 'custom';
+    test.equal(await Email.sendAsync(message), 'custom');
+    Email.customTransport = undefined;
+    test.isTrue(first === await Email.sendAsync(message));
+
+    const sending = Email.sendAsync({ ...message, subject: 'pending' });
+    await sendingStarted;
+    process.env.MAIL_URL = 'smtp://smtp.example.test?pool=false';
+    const replacement = await Email.sendAsync(message);
+    test.isFalse(!!replacement.options.pool);
+    test.isTrue(first !== replacement);
+    test.isFalse(!!first.closed);
+    release();
+    test.isTrue(first === await sending);
+    test.isTrue(first.closed);
+
+    delete process.env.MAIL_URL;
+    Meteor.settings.packages = { email: { service: '1und1', user: 'test', password: 'first' } };
+    const service = await Email.sendAsync(message);
+    test.isTrue(service === await Email.sendAsync(message));
+    Meteor.settings.packages.email.password = 'second';
+    const rotated = await Email.sendAsync(message);
+    test.isTrue(service !== rotated);
+    test.isTrue(service.closed);
+  } finally {
+    release();
+    nodemailer.createTransport = createTransport;
+    EmailTest.clearTransport();
+    if (previousUrl === undefined) delete process.env.MAIL_URL;
+    else process.env.MAIL_URL = previousUrl;
+    Meteor.settings.packages = previousPackages;
+    Email.customTransport = previousCustom;
+  }
+});
