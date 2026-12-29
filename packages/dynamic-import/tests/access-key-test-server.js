@@ -9,9 +9,12 @@ function startServer(serverFile) {
   const requireFromServer = createRequire(serverFile);
   let handler;
   let clientKey;
+  const serverExports = {};
+  const reads = [];
 
   vm.runInNewContext(readFileSync(serverFile, "utf8"), {
     Buffer,
+    exports: serverExports,
     Math,
     console: { error() {} },
     dynamicImportInfo: {
@@ -29,7 +32,10 @@ function startServer(serverFile) {
     require(name) {
       switch (name) {
         case "fs":
-          return { readFileSync: file => file };
+          return { readFileSync(file) {
+            reads.push(file);
+            return file;
+          } };
         case "./client.js":
           return { setSecretKey(key) { clientKey = key; } };
         case "./security.js":
@@ -45,23 +51,33 @@ function startServer(serverFile) {
   });
 
   function post(tree, query) {
-    const request = Object.assign(new EventEmitter(), {
-      method: "POST",
-      headers: {},
-      query,
+    return new Promise(resolve => {
+      const request = Object.assign(new EventEmitter(), {
+        method: "POST",
+        headers: {},
+        query,
+      });
+      const response = {
+        setHeader() {},
+        writeHead(status) {
+          this.status = status;
+          this.headersSent = true;
+        },
+        end(body) {
+          this.writableEnded = true;
+          resolve({
+            status: this.status,
+            body: body && JSON.parse(body),
+          });
+        },
+      };
+      handler(request, response);
+      request.emit("data", Buffer.from(JSON.stringify(tree)));
+      request.emit("end");
     });
-    const response = {
-      setHeader() {},
-      writeHead(status) { this.status = status; },
-      end(body) { this.body = body; },
-    };
-    handler(request, response);
-    request.emit("data", Buffer.from(JSON.stringify(tree)));
-    request.emit("end");
-    return { status: response.status, body: JSON.parse(response.body) };
   }
 
-  return { key: clientKey, post };
+  return { key: clientKey, post, reads, onBeforeFetch: serverExports.onBeforeFetch };
 }
 
 module.exports = { startServer };
