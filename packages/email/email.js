@@ -2,7 +2,6 @@ import { Meteor } from 'meteor/meteor';
 import { Log } from 'meteor/logging';
 import { Hook } from 'meteor/callback-hook';
 
-import url from 'url';
 import nodemailer from 'nodemailer';
 import wellKnow from 'nodemailer/lib/well-known';
 import { openpgpEncrypt } from 'nodemailer-openpgp';
@@ -44,16 +43,16 @@ const makeTransport = function (mailUrlString, options) {
     );
   }
 
-  // Allow overriding pool setting, but default to true.
-  if (!mailUrl.query) {
-    mailUrl.query = {};
+  // Preserve explicit opt-outs and other SMTP parameters.
+  if (!mailUrl.searchParams.has('pool')) {
+    mailUrl.searchParams.set('pool', 'true');
+    // A pool otherwise requeues forever if the server closes before greeting.
+    if (!mailUrl.searchParams.has('maxRequeues')) {
+      mailUrl.searchParams.set('maxRequeues', '0');
+    }
   }
 
-  if (!mailUrl.query.pool) {
-    mailUrl.query.pool = 'true';
-  }
-
-  const transport = nodemailer.createTransport(url.format(mailUrl));
+  const transport = nodemailer.createTransport(mailUrl.href);
   if (options?.encryptionKeys || options?.shouldSign) {
     transport.use('stream', openpgpEncrypt(options));
   }
@@ -113,32 +112,41 @@ const knownHostsTransport = function (settings = undefined, url = undefined, opt
 };
 EmailTest.knowHostsTransport = knownHostsTransport;
 
-const getTransport = function (options) {
-  const packageSettings = Meteor.settings.packages?.email || {};
-  // We delay this check until the first call to Email.send, in case someone
-  // set process.env.MAIL_URL in startup code. Then we store in a cache until
-  // process.env.MAIL_URL changes.
-  const url = process.env.MAIL_URL;
+let cachedTransport;
+
+function clearTransport() {
+  const previous = cachedTransport;
+  cachedTransport = undefined;
+  // Closing a pool rejects queued messages. Let its last send close it instead.
+  if (previous && !previous.pending) previous.transport.close();
+}
+EmailTest.clearTransport = clearTransport;
+
+function getTransport(url, settings) {
+  const { service, user, password } = settings;
+  // Snapshot the fields used to build the transport. Settings can change in place.
   if (
-    globalThis.cacheKey === undefined ||
-    globalThis.cacheKey !== url ||
-    globalThis.cacheKey !== packageSettings.service ||
-    globalThis.cacheKey !== 'settings'
+    cachedTransport &&
+    cachedTransport.url === url &&
+    cachedTransport.service === service &&
+    cachedTransport.user === user &&
+    cachedTransport.password === password
   ) {
-    if (
-      (packageSettings.service && wellKnow(packageSettings.service)) ||
-      (url && wellKnow(new URL(url).hostname)) ||
-      wellKnow(url?.split(':')[0] || '')
-    ) {
-      globalThis.cacheKey = packageSettings.service || 'settings';
-      globalThis.cache = knownHostsTransport(packageSettings, url, options);
-    } else {
-      globalThis.cacheKey = url;
-      globalThis.cache = url ? makeTransport(url, options) : null;
-    }
+    return cachedTransport;
   }
-  return globalThis.cache;
-};
+
+  clearTransport();
+  const knownHost =
+    (service && wellKnow(service)) ||
+    (url && wellKnow(new URL(url).hostname)) ||
+    wellKnow(url?.split(':')[0] || '');
+  const transport = knownHost
+    ? knownHostsTransport(settings, url)
+    : makeTransport(url);
+
+  cachedTransport = { url, service, user, password, transport, pending: 0 };
+  return cachedTransport;
+}
 
 let nextDevModeMailId = 0;
 
@@ -251,6 +259,8 @@ Email.sendAsync = async function (options) {
   const mailUrlEnv = process.env.MAIL_URL;
   const mailUrlSettings = Meteor.settings.packages?.email;
 
+  if (!mailUrlEnv && !mailUrlSettings) clearTransport();
+
   if (Meteor.isProduction && !mailUrlEnv && !mailUrlSettings) {
     // This check is mostly necessary when using the flag --production when running locally.
     // And it works as a reminder to properly set the mail URL when running locally.
@@ -274,7 +284,23 @@ Email.sendAsync = async function (options) {
   }
 
   if (mailUrlEnv || mailUrlSettings) {
-    return getTransport().sendMail(email);
+    const entry = getTransport(mailUrlEnv, mailUrlSettings || {});
+    // Only direct SMTP honors per-message auth. Leave explicitly configured
+    // pools alone and keep the default pool available for ordinary messages.
+    if (email.auth && entry.transport.options.pool) {
+      const url = new URL(mailUrlEnv);
+      if (!url.searchParams.has('pool')) {
+        return nodemailer.createTransport(url.href).sendMail(email);
+      }
+    }
+
+    entry.pending += 1;
+    try {
+      return await entry.transport.sendMail(email);
+    } finally {
+      entry.pending -= 1;
+      if (entry !== cachedTransport && !entry.pending) entry.transport.close();
+    }
   }
 
   return devModeSendAsync(email, options);
