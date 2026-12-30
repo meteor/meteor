@@ -523,18 +523,12 @@ Tinytest.addAsync("constraint solver - input - fake PackageConstraint", async fu
              /Constraint foo@1.0.0 is not satisfied by foo 2.0.0/);
 });
 
-Tinytest.addAsync("constraint solver - input - stack overflow bug", async function (test) {
-  // This case is taken from the "solver-error" branch of the meteor/rectangles
-  // repo.  It's an app running from a release (new-version-solver-2) with an
-  // unsatisfiable constraint in .meteor/packages.  It caused a stack overflow
-  // before logic-solver got smarter about avoiding recursion in formula
-  // generation, and it also tests the case where an unsatisfiable constraint is
-  // in .meteor/packages.
-  //
-  // It's not actually a good test of logic-solver overflowing the stack anymore,
-  // because the constraint-solver is smarter now.
-  await doFailTest(test, STACK_OVERFLOW_BUG_INPUT,
-             /No version of follower-livedata satisfies all constraints: @0.9.0/);
+Tinytest.addAsync("constraint solver - input - unsatisfiable root dependency", async function (test) {
+  await doFailTest(test, {
+    dependencies: ["foo"],
+    constraints: ["foo@0.9.0"],
+    catalogCache: { data: { "foo 1.0.0": [], "foo 1.0.1": [] } }
+  }, /No version of foo satisfies all constraints: @0.9.0/);
 });
 
 

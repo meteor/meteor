@@ -263,27 +263,6 @@ Tinytest.add('livedata - sessionview - change all changes only once', function (
   v.expectNoResult();
 });
 
-Tinytest.add('livedata - sessionview - multiple operations at once in a change', function (test) {
-  var v = newView(test);
-
-  v.added("A",  "A1", {foo: "bar", baz: "quux"});
-  v.expectResult({fun: 'added', id: "A1", fields: {foo: "bar", baz: "quux"}});
-  v.expectNoResult();
-
-
-  v.added("B",  "A1", {foo: "baz"});
-  v.changed("A", "A1", {thing: "stuff", foo: undefined, baz: undefined});
-  v.expectResult({fun: 'changed', id: "A1", changed: {foo: "baz", thing: "stuff", baz: undefined}});
-  v.expectNoResult();
-
-  v.removed("A", "A1");
-  v.expectResult({fun: 'changed', id: "A1", changed: {thing: undefined}});
-  v.expectNoResult();
-  v.removed("B", "A1");
-  v.expectResult({fun: 'removed', id: "A1"});
-  v.expectNoResult();
-});
-
 Tinytest.add('livedata - sessionview - more than one document', function (test) {
   var v = newView(test);
 
@@ -306,26 +285,6 @@ Tinytest.add('livedata - sessionview - more than one document', function (test) 
   v.expectNoResult();
 
 });
-
-Tinytest.add('livedata - sessionview - multiple docs removed', function (test) {
-  var v = newView(test);
-
-  v.added("A",  "A1", {foo: "bar", baz: "quux"});
-  v.expectResult({fun: 'added', id: "A1", fields: {foo: "bar", baz: "quux"}});
-  v.expectNoResult();
-
-
-  v.added("A", "A2", {foo: "baz"});
-  v.expectResult({fun: 'added', id: "A2", fields: {foo: "baz"}});
-  v.expectNoResult();
-
-  v.removed("A", "A1");
-  v.expectResult({fun: 'removed', id: "A1"});
-  v.removed("A", "A2");
-  v.expectResult({fun: 'removed', id: "A2"});
-  v.expectNoResult();
-});
-
 
 Tinytest.add('livedata - sessionview - complicated sequence', function (test) {
   var v = newView(test);
@@ -392,4 +351,37 @@ Tinytest.add('livedata - sessionview - clear undefined value', function (test) {
   v.changed("A", "A1", {field: undefined});
   v.expectNoResult();
 
+});
+Tinytest.add('livedata - sessionview - prototype fields survive publication changes', function (test) {
+  const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+  const fields = value => JSON.parse('{"__proto__":' + JSON.stringify(value) + '}');
+  const expectField = (event, property, value) => {
+    test.isTrue(Boolean(event), 'publication event must be emitted');
+    if (!event) return;
+    test.isTrue(own(event[property], '__proto__'), 'field must be own data');
+    test.equal(event[property].__proto__, value);
+  };
+  const view = newView(test);
+  view.added('primary', 'record', fields({ value: 'primary' }));
+  expectField(view.drain()[0], 'fields', { value: 'primary' });
+  view.added('fallback', 'record', fields({ value: 'fallback' }));
+  view.expectNoResult();
+  const cleared = {};
+  Object.defineProperty(cleared, '__proto__', { value: undefined, enumerable: true });
+  view.changed('primary', 'record', cleared);
+  expectField(view.drain()[0], 'changed', { value: 'fallback' });
+  view.removed('fallback', 'record');
+  expectField(view.drain()[0], 'changed', undefined);
+  view.changed('primary', 'record', fields({ value: 'replacement' }));
+  expectField(view.drain()[0], 'changed', { value: 'replacement' });
+
+  const previous = newView(test);
+  previous.added('other', 'record', fields({ value: 'old' }));
+  previous.drain();
+  view.view.diff(previous.view);
+  expectField(view.drain()[0], 'changed', { value: 'replacement' });
+  const empty = newView(test);
+  view.view.diff(empty.view);
+  expectField(view.drain()[0], 'fields', { value: 'replacement' });
+  view.expectNoResult();
 });

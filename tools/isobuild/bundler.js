@@ -1221,7 +1221,8 @@ class Target {
       // resource (for os unibuilds).
       const unibuildAssets = {};
       for (const resource of resources) {
-        if (resource.type !== 'asset') {
+        if (resource.type !== 'asset' ||
+            resource.fileOptions && resource.fileOptions.nativeType) {
           continue;
         }
 
@@ -2667,6 +2668,10 @@ class JsImage {
           // will be copied to the destination directory. A little bit of
           // overcopying vastly simplifies the job of the filter.
           copyOptions.filter = prodPackagePredicate;
+          // The predicate cannot recognize a .bin symlink into another
+          // workspace by its resolved path. Builder can retain it when that
+          // target is also present in the copied production bundle.
+          copyOptions.preserveCopiedExternalLinks = true;
         }
 
         await builder.copyNodeModulesDirectory(copyOptions);
@@ -2675,9 +2680,10 @@ class JsImage {
 
     // This JSON file will be read by npm-rebuild.js, which is executed to
     // trigger rebuilds for all non-portable npm packages.
+    const npmRebuilds = Object.keys(rebuildDirs);
     await builder.write("npm-rebuilds.json", {
       data: Buffer.from(
-        JSON.stringify(Object.keys(rebuildDirs), null, 2) + "\n",
+        JSON.stringify(npmRebuilds, null, 2) + "\n",
         "utf8"
       )
     });
@@ -2690,7 +2696,8 @@ class JsImage {
     });
 
     return {
-      controlFile: "program.json"
+      controlFile: "program.json",
+      hasNpmRebuilds: npmRebuilds.length > 0
     };
   }
 
@@ -2838,6 +2845,12 @@ class ServerTarget extends JsImageTarget {
       clientArchs: self.clientArchs || undefined,
     });
 
+    var jsImage = self.toJsImage();
+    const { hasNpmRebuilds } = await jsImage.write(builder, {
+      buildMode,
+      includeNodeModules,
+    });
+
     // Write package.json and npm-shrinkwrap.json for the dependencies of
     // boot.js.
     const serverPkgJson = JSON.parse(files.readFile(
@@ -2847,11 +2860,13 @@ class ServerTarget extends JsImageTarget {
     serverPkgJson.scripts = serverPkgJson.scripts || {};
     serverPkgJson.scripts.install = "node npm-rebuild.js";
 
-    serverPkgJson.dependencies["node-gyp"] =
-      require("node-gyp/package.json").version;
-
-    serverPkgJson.dependencies["@mapbox/node-pre-gyp"] =
-      require("@mapbox/node-pre-gyp/package.json").version;
+    // Development symlinks skip the portability scan. Keep their usual tools.
+    if (hasNpmRebuilds || includeNodeModules === 'symlink') {
+      serverPkgJson.dependencies["node-gyp"] =
+        require("node-gyp/package.json").version;
+      serverPkgJson.dependencies["@mapbox/node-pre-gyp"] =
+        require("@mapbox/node-pre-gyp/package.json").version;
+    }
 
     await builder.write('package.json', {
       data: Buffer.from(
@@ -2877,14 +2892,6 @@ class ServerTarget extends JsImageTarget {
       // hard.
       throw new Error("Option includeNodeModules wasn't falsy or 'symlink'");
     }
-
-    // Linked JavaScript image (including static assets, assuming that there are
-    // any JS files at all)
-    var jsImage = self.toJsImage();
-    await jsImage.write(builder, {
-      buildMode,
-      includeNodeModules,
-    });
 
     const toolsDir = files.pathDirname(
       files.convertToStandardPath(__dirname));
@@ -3597,8 +3604,11 @@ async function bundle({
   };
 }
 
-// Used as a catch handler for pauseClient and refreshClient above.
-function ignoreHarmlessErrors(error) {
+// Used for client IPC notifications when the app may be restarting.
+export function ignoreHarmlessErrors(error) {
+  if (error && (error.code === "EPIPE" || error.code === "ERR_IPC_CHANNEL_CLOSED")) {
+    return;
+  }
   switch (error && error.message) {
   case "process exited":
   case "channel closed":

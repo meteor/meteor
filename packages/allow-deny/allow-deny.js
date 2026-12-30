@@ -343,7 +343,7 @@ CollectionPrototype._validatedUpdateAsync = async function(
   const mutatorKeys = Object.keys(mutator);
 
   // compute modified fields
-  const modifiedFields = {};
+  const modifiedFields = Object.create(null);
 
   if (mutatorKeys.length === 0) {
     throw new Meteor.Error(403, noReplaceError);
@@ -591,10 +591,11 @@ function addValidator(collection, allowOrDeny, options) {
     }
   });
 
-  // Only updateAsync the fetch fields if we're passed things that affect
-  // fetching. This way allow({}) and allow({insertAsync: f}) don't result in
+  // Only update the fetch fields if we're passed things that affect
+  // fetching. This way allow({}) and allow({insert: f}) don't result in
   // setting fetchAllFields
-  if (options.updateAsync || options.removeAsync || options.fetch) {
+  if (options.update || options.remove || options.updateAsync ||
+      options.removeAsync || options.fetch) {
     if (options.fetch && !(options.fetch instanceof Array)) {
       throw new Error(allowOrDeny + ": Value for `fetch` must be an array");
     }

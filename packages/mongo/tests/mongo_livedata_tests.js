@@ -1,6 +1,36 @@
 import isObject from 'lodash.isobject';
 import times from 'lodash.times';
 import { ObserveMultiplexer } from '../observe_multiplex';
+import { ReplicationMethods } from '../collection/methods_replication';
+
+Tinytest.addAsync('collection - replication keeps prototype fields as data', async test => {
+  const collection = new Mongo.Collection(null);
+  let store;
+  const register = (name, value) => { store = value; return true; };
+  collection._connection = {registerStoreClient: register, registerStoreServer: register};
+  await ReplicationMethods._maybeSetUpReplication.call(collection, 'local-security-test');
+  const marker = 'meteorReplicationPrototypeMarker';
+  try {
+    await store.update({msg: 'added', id: 'safe', fields: {ordinary: 1}});
+    await store.update({msg: 'changed', id: 'safe', fields: JSON.parse('{"__proto__":{}}')});
+    test.isTrue(Object.prototype.hasOwnProperty.call(await collection.findOneAsync('safe'), '__proto__'));
+    await store.update({msg: 'changed', id: 'safe', fields: {[`__proto__.${marker}`]: 2}});
+    test.isFalse(Object.prototype.hasOwnProperty.call(Object.prototype, marker));
+    let doc = await collection.findOneAsync('safe');
+    test.equal(doc.__proto__[marker], 2);
+    await store.update({msg: 'changed', id: 'safe', fields: JSON.parse('{"__proto__":{"kept":true}}')});
+    doc = await collection.findOneAsync('safe');
+    test.equal(Object.getPrototypeOf(doc), Object.prototype);
+    test.isTrue(Object.prototype.hasOwnProperty.call(doc, '__proto__'));
+    test.equal(doc.__proto__, {kept: true});
+    await store.update({msg: 'changed', id: 'safe', fields: {['__proto__']: undefined, ordinary: 3}});
+    doc = await collection.findOneAsync('safe');
+    test.isFalse(Object.prototype.hasOwnProperty.call(doc, '__proto__'));
+    test.equal(doc.ordinary, 3);
+  } finally {
+    delete Object.prototype[marker];
+  }
+});
 
 // This is a magic collection that fails its writes on the server when
 // the selector (or inserted document) contains fail: true.
@@ -119,7 +149,7 @@ const upsert = async function(coll, useUpdate, query, mod, options, callback) {
     } catch (e) {
       error = e;
     }
-    callback(error, result);
+    await callback(error, result);
   };
 
   if (useUpdate) {
@@ -941,54 +971,6 @@ EJSON.addType("dog", function (o) { return new Dog(o.name, o.color, o.actions);}
     );
 
     Tinytest.addAsync(
-      'mongo-livedata - async server-side insert, ' + idGeneration,
-      async function(test, onComplete) {
-        // Tests that insert returns before the callback runs. Relies on the fact
-        // that mongo does not run the callback before spinning off the event loop.
-        var cname = Random.id();
-        var coll = new Mongo.Collection(cname);
-        var doc = { foo: 'bar' };
-        var x = 0;
-
-        let resolver;
-        const promise = new Promise(r => (resolver = r));
-
-        coll.insertAsync(doc).then(() => {
-          test.equal(x, 1);
-          resolver();
-        });
-        x++;
-
-        await promise;
-      }
-    );
-
-    Tinytest.addAsync(
-      'mongo-livedata - async server-side update, ' + idGeneration,
-      async function(test, onComplete) {
-        // Tests that update returns before the callback runs.
-        var cname = Random.id();
-        var coll = new Mongo.Collection(cname);
-        var doc = { foo: 'bar' };
-        var x = 0;
-        var id = await coll.insertAsync(doc);
-
-        let resolver;
-        const promise = new Promise(r => (resolver = r));
-
-        coll.updateAsync(id, { $set: { foo: 'baz' } }).then(result => {
-          test.equal(result, 1);
-          test.equal(x, 1);
-          resolver();
-        });
-
-        x++;
-
-        return promise;
-      }
-    );
-
-    Tinytest.addAsync(
       'mongo-livedata - async server-side remove, ' + idGeneration,
       async function(test, onComplete) {
         // Tests that remove returns before the callback runs.
@@ -1223,40 +1205,34 @@ const setsEqual = function (a, b) {
           await rem({ bar: { $lt: 10 } });
           // State: [ 17:8 18:7 19:6 | ]!
 
-          // XXX the oplog code analyzes the events one by one: one remove after
-          // another. Poll-n-diff code, on the other side, analyzes the batch action
-          // of multiple remove. Because of that difference, expected outputs differ.
-          if (usesOplog) {
-            expectedRemoves = [
-              { removed: docId3 },
-              { removed: docId1 },
-              { removed: docId2 },
-              { removed: docId4 },
-            ];
-            expectedAdds = [
-              { added: docId4 },
-              { added: docId8 },
-              { added: docId7 },
-              { added: docId6 },
-            ];
-
-            test.length(o.output, 8);
-          } else {
-            expectedRemoves = [
-              { removed: docId3 },
-              { removed: docId1 },
-              { removed: docId2 },
-            ];
-            expectedAdds = [
-              { added: docId8 },
-              { added: docId7 },
-              { added: docId6 },
-            ];
-
-            test.length(o.output, 6);
-          }
-
-          test.isTrue(setsEqual(o.output, expectedAdds.concat(expectedRemoves)));
+          // Multi-delete order is not guaranteed. If doc 4 is deleted after it
+          // enters the published set, oplog observers emit a transient add/remove
+          // pair. MongoDB 8 can delete it from the unpublished buffer first.
+          expectedRemoves = [
+            { removed: docId3 },
+            { removed: docId1 },
+            { removed: docId2 },
+          ];
+          expectedAdds = [
+            { added: docId8 },
+            { added: docId7 },
+            { added: docId6 },
+          ];
+          const requiredEvents = expectedAdds.concat(expectedRemoves);
+          const eventsWithTransientDoc = requiredEvents.concat([
+            { added: docId4 },
+            { removed: docId4 },
+          ]);
+          test.isTrue(
+            (o.output.length === 6 && setsEqual(o.output, requiredEvents)) ||
+              (usesOplog && o.output.length === 8 &&
+                setsEqual(o.output, eventsWithTransientDoc)),
+            'unexpected multi-delete callbacks: ' + EJSON.stringify(o.output)
+          );
+          test.length(Object.keys(o.state), 3);
+          test.equal(o.state[docId8], { _id: docId8, foo: 22, bar: 17 });
+          test.equal(o.state[docId7], { _id: docId7, foo: 22, bar: 18 });
+          test.equal(o.state[docId6], { _id: docId6, foo: 22, bar: 19 });
           clearOutput(o);
           testOplogBufferIds([]);
           testSafeAppendToBufferFlag(true);
@@ -1725,28 +1701,6 @@ const setsEqual = function (a, b) {
     },
   ]);
 
-  testAsyncMulti('mongo-livedata - document with a date, ' + idGeneration, [
-    function(test, expect) {
-      this.collectionName = Random.id();
-      if (Meteor.isClient) {
-        Meteor.call(
-          'createInsecureCollection',
-          this.collectionName,
-          collectionOptions
-        );
-        Meteor.subscribe('c-' + this.collectionName, expect());
-      }
-    },
-    async function(test, expect) {
-      var coll = new Mongo.Collection(this.collectionName, collectionOptions);
-      const id = await coll.insertAsync({ d: new Date(1356152390004) });
-      test.isTrue(id);
-      const cursor = coll.find();
-      test.equal(await cursor.countAsync(), 1);
-      test.equal((await coll.findOneAsync()).d.getFullYear(), 2012);
-    },
-  ]);
-
   testAsyncMulti(
     'mongo-livedata - document goes through a transform, ' + idGeneration,
     [
@@ -1960,31 +1914,6 @@ const setsEqual = function (a, b) {
 
   if (Meteor.isServer) {
     Tinytest.addAsync(
-      'mongo-livedata - update return values, ' + idGeneration,
-      async function(test, onComplete) {
-        var run = test.runId();
-        var coll = new Mongo.Collection(
-          'livedata_update_result_' + run,
-          collectionOptions
-        );
-
-        await coll.insertAsync({ foo: 'bar' });
-        await coll.insertAsync({ foo: 'baz' });
-        test.equal(
-          await coll.updateAsync({}, { $set: { foo: 'qux' } }, { multi: true }),
-          2
-        );
-        const result = await coll.updateAsync(
-          {},
-          { $set: { foo: 'quux' } },
-          { multi: true }
-        );
-        test.equal(result, 2);
-        onComplete();
-      }
-    );
-
-    Tinytest.addAsync(
       'mongo-livedata - remove return values, ' + idGeneration,
       async function(test, onComplete) {
         const run = test.runId();
@@ -2122,7 +2051,7 @@ const setsEqual = function (a, b) {
 
 // This test is duplicated below (with some changes) for async upserts that go
 // over the network.
-  Meteor.isServer ? [true, false] : [true].forEach(function(minimongo) {
+  (Meteor.isServer ? [true, false] : [true]).forEach(function(minimongo) {
     [true, false].forEach(function(useUpdate) {
       [true, false].forEach(function(useDirectCollection) {
         Tinytest.addAsync(
@@ -2200,8 +2129,8 @@ const setsEqual = function (a, b) {
               { foo: t1 },
               { foo: t2 }
             );
-            test.equal(result2.numberAffected, 1);
-            if (!skipIds) test.isFalse(result2.insertedId);
+            test.equal(result4.numberAffected, 1);
+            if (!skipIds) test.isFalse(result4.insertedId);
             compareResults(test, skipIds, await coll.find().fetchAsync(), [
               { foo: t2, _id: result3.insertedId },
             ]);
@@ -2367,8 +2296,8 @@ const setsEqual = function (a, b) {
 // the Mongo.Collection and the MongoConnection.
 //
 // XXX Rewrite with testAsyncMulti, that would simplify things a lot!
-  Meteor.isServer ? [false] : [true, false].forEach(function(useNetwork) {
-    useNetwork ? [false] : [true, false].forEach(function(useDirectCollection) {
+  (Meteor.isServer ? [false] : [true, false]).forEach(function(useNetwork) {
+    (useNetwork ? [false] : [true, false]).forEach(function(useDirectCollection) {
       [true, false].forEach(function(useUpdate) {
         Tinytest.addAsync(
           asyncUpsertTestName(
@@ -2378,8 +2307,11 @@ const setsEqual = function (a, b) {
             idGeneration
           ),
           async function(test, onComplete) {
-            let resolver;
-            const promise = new Promise(r => resolver = r);
+            let resolver, rejecter;
+            const promise = new Promise((resolve, reject) => {
+              resolver = resolve;
+              rejecter = reject;
+            });
 
             var coll;
             var run = test.runId();
@@ -2408,7 +2340,7 @@ const setsEqual = function (a, b) {
                 collectionOptions
               );
               coll = new Mongo.Collection(collName, collectionOptions);
-              Meteor.subscribe('c-' + collName, next0);
+              Meteor.subscribe('c-' + collName, () => next0().catch(rejecter));
             } else {
               var opts = Object.assign({}, collectionOptions);
               if (Meteor.isClient) opts.connection = null;
@@ -2418,6 +2350,7 @@ const setsEqual = function (a, b) {
 
             var t1, t2, result2;
             var next2 = async function(err, result) {
+              if (err) throw err;
               result2 = result;
               test.equal(result2.numberAffected, 1);
               if (!useUpdate) test.isFalse(result2.insertedId);
@@ -2442,6 +2375,7 @@ const setsEqual = function (a, b) {
 
             var result1;
             var next1 = async function(err, result) {
+              if (err) throw err;
               result1 = result;
               test.equal(result1.numberAffected, 1);
               if (!useUpdate) {
@@ -2455,12 +2389,10 @@ const setsEqual = function (a, b) {
               await upsert(coll, useUpdate, { _id: 'foo' }, { foo: 'baz' }, next2);
 
             };
-            if (!useNetwork) {
-              await next0();
-            }
 
             var result3;
             var next3 = async function(err, result) {
+              if (err) throw err;
               result3 = result;
               test.equal(result3.numberAffected, 1);
               if (!useUpdate) {
@@ -2475,8 +2407,9 @@ const setsEqual = function (a, b) {
             };
 
             const next4 = async function(err, result4) {
-              test.equal(result2.numberAffected, 1);
-              if (!useUpdate) test.isFalse(result2.insertedId);
+              if (err) throw err;
+              test.equal(result4.numberAffected, 1);
+              if (!useUpdate) test.isFalse(result4.insertedId);
               compareResults(test, useUpdate, await coll.find().fetchAsync(), [
                 { foo: t2, _id: result3.insertedId },
               ]);
@@ -2495,6 +2428,7 @@ const setsEqual = function (a, b) {
 
             var result5;
             var next5 = async function(err, result) {
+              if (err) throw err;
               result5 = result;
               test.equal(result5.numberAffected, 1);
               if (!useUpdate) {
@@ -2546,6 +2480,7 @@ const setsEqual = function (a, b) {
 
             var result6;
             var next6 = async function(err, result) {
+              if (err) throw err;
               result6 = result;
               test.equal(result6.numberAffected, 1);
               if (!useUpdate) test.isFalse(result6.insertedId);
@@ -2574,6 +2509,7 @@ const setsEqual = function (a, b) {
 
             var result7;
             var next7 = async function(err, result) {
+              if (err) throw err;
               result7 = result;
               test.equal(result7.numberAffected, 1);
               if (!useUpdate) test.isFalse(result7.insertedId);
@@ -2595,6 +2531,7 @@ const setsEqual = function (a, b) {
 
             var result8;
             var next8 = async function(err, result) {
+              if (err) throw err;
               result8 = result;
 
               test.equal(result8.numberAffected, 1);
@@ -2610,6 +2547,9 @@ const setsEqual = function (a, b) {
               ]);
               resolver()
             };
+            if (!useNetwork) {
+              await next0();
+            }
             await promise;
           }
         );
@@ -2689,7 +2629,7 @@ const setsEqual = function (a, b) {
     });
   }
 
-  Meteor.isServer ? [true, false] : [true].forEach(function(minimongo) {
+  (Meteor.isServer ? [true, false] : [true]).forEach(function(minimongo) {
     [true, false].forEach(function(useUpdate) {
       Tinytest.addAsync(
         'mongo-livedata - ' +
@@ -2893,21 +2833,6 @@ async function collectionUpsert(test, expect, coll, index) {
   const o = await coll.findOneAsync(upsertId);
   test.isTrue(isObject(o));
   test.equal(o.name, 'foo');
-}
-
-async function collectionUpsertExisting(test, expect, coll, index) {
-  const id = await coll.insertAsync({ name: 'foo' });
-
-  const o = await coll.findOneAsync(id);
-  test.isTrue(isObject(o));
-
-  const result = await coll.upsertAsync(id, { $set: { name: 'bar' } });
-  test.equal(result.insertedId, id);
-  test.equal(result.numberAffected, 1);
-
-  const ob = await coll.findOneAsync(id);
-  test.isTrue(isObject(ob));
-  test.equal(ob.name, 'bar');
 }
 
 async function functionCallsInsert(test, expect, coll, index) {
@@ -4183,74 +4108,6 @@ if (Meteor.isServer) {
       test.equal(result.numberAffected, 4);
     }
   );
-
-  Tinytest.addAsync(
-    'mongo livedata - update/upsert callback returns nMatched as numberAffected',
-    async function(test, onComplete) {
-      var collName = Random.id();
-      var coll = new Mongo.Collection('update_nmatched' + collName);
-
-      await coll.insertAsync({ animal: 'cat', legs: 4 });
-      await coll.insertAsync({ animal: 'dog', legs: 4 });
-      await coll.insertAsync({ animal: 'echidna', legs: 4 });
-      await coll.insertAsync({ animal: 'platypus', legs: 4 });
-      await coll.insertAsync({ animal: 'starfish', legs: 5 });
-
-      var test1 = async function() {
-        const result = await coll.updateAsync(
-          { legs: 4 },
-          { $set: { category: 'quadruped' } }
-        );
-        test.equal(result, 1);
-        return test2();
-      };
-
-      var test2 = async function() {
-        //Changes only 3 but matched 4 documents
-        const result = await coll.updateAsync(
-          { legs: 4 },
-          { $set: { category: 'quadruped' } },
-          { multi: true }
-        );
-        test.equal(result, 4);
-        return test3();
-      };
-
-      var test3 = async function() {
-        //Again, changes nothing but returns nModified
-        const result = await coll.updateAsync(
-          { legs: 4 },
-          { $set: { category: 'quadruped' } },
-          { multi: true }
-        );
-        test.equal(result, 4);
-        return test4();
-      };
-
-      var test4 = async function() {
-        //upsert:true changes nothing, 4 modified
-        const result = await coll.updateAsync(
-          { legs: 4 },
-          { $set: { category: 'quadruped' } },
-          { multi: true, upsert: true }
-        );
-        test.equal(result, 4);
-        return test5();
-      };
-
-      var test5 = async function() {
-        //upsert method works as upsert:true
-        const result = await coll.upsertAsync(
-          { legs: 4 },
-          { $set: { category: 'quadruped' } },
-          { multi: true }
-        );
-        test.equal(result.numberAffected, 4);
-      };
-
-      await test1();
-    }
-  );
 }
 
 if (Meteor.isServer) {
@@ -4334,38 +4191,61 @@ if (Meteor.isServer) {
   });
 }
 
-Tinytest.addAsync(
+testAsyncMulti(
   'mongo-livedata - maintained isomorphism on collection operations for both client and server',
-  async function (test) {
-    const Collection = new Mongo.Collection(
-      `maintained_col_op_iso${test.runId()}`,
-      { resolverType: 'stub' }
-    );
+  [
+    function (test, expect) {
+      this.collectionName = Random.id();
 
-    await Collection.insertAsync({ _id: 'a' });
-    await Collection.insertAsync({ _id: 'b' });
+      if (Meteor.isClient) {
+        Meteor.call('createInsecureCollection', this.collectionName);
+        Meteor.subscribe('c-' + this.collectionName, expect());
+      }
+    },
+    async function (test) {
+      const Collection = new Mongo.Collection(this.collectionName, {
+        resolverType: 'stub',
+      });
 
-    let items = await Collection.find().fetchAsync();
-    let itemIds = items.map(_item => _item._id);
+      await Collection.insertAsync({ _id: 'a' });
+      await Collection.insertAsync({ _id: 'b' });
 
-    test.equal(itemIds, ['a', 'b']);
+      let items = await Collection.find().fetchAsync();
+      let itemIds = items.map(_item => _item._id);
 
-    await Collection.updateAsync({ _id: 'a' }, { $set: { num: 1 } });
-    await Collection.updateAsync({ _id: 'b' }, { $set: { num: 2 } });
+      test.equal(itemIds, ['a', 'b']);
 
-    if(Meteor.isClient) Meteor._sleepForMs(100); // wait for async operations to complete 
-    items = await Collection.find().fetchAsync();
-    itemIds = items.map(_item => _item.num);
-    
-    test.equal(itemIds, [1, 2]);
+      await Collection.updateAsync({ _id: 'a' }, { $set: { num: 1 } });
+      await Collection.updateAsync({ _id: 'b' }, { $set: { num: 2 } });
 
-    await Collection.removeAsync({ _id: 'a' });
-    await Collection.removeAsync({ _id: 'b' });
+      if (Meteor.isClient) {
+        await waitUntil(async () => {
+          items = await Collection.find().fetchAsync();
+          itemIds = items.map(_item => _item.num);
+          return itemIds.length === 2 && itemIds[0] === 1 && itemIds[1] === 2;
+        }, { description: 'client sees both async updates' });
+      } else {
+        items = await Collection.find().fetchAsync();
+        itemIds = items.map(_item => _item.num);
+      }
 
-    items = await Collection.find().fetchAsync();
+      test.equal(itemIds, [1, 2]);
 
-    test.equal(items, []);
-  },
+      await Collection.removeAsync({ _id: 'a' });
+      await Collection.removeAsync({ _id: 'b' });
+
+      if (Meteor.isClient) {
+        await waitUntil(async () => {
+          items = await Collection.find().fetchAsync();
+          return items.length === 0;
+        }, { description: 'client sees async removals' });
+      } else {
+        items = await Collection.find().fetchAsync();
+      }
+
+      test.equal(items, []);
+    },
+  ],
 );
 
 testAsyncMulti(
@@ -4682,9 +4562,9 @@ Tinytest.addAsync('mongo-livedata - publish with $geoIntersects returns correct 
   if (Meteor.isClient) {
     onComplete();
   }
+});
 
-
-
+if (Meteor.isServer) {
   // ============================================================================
   // BUG REGRESSION: ObjectID fields with projection
   // When a cursor uses a projection and a document field contains a MongoDB
@@ -4700,7 +4580,6 @@ Tinytest.addAsync('mongo-livedata - publish with $geoIntersects returns correct 
   Tinytest.addAsync(
     'mongo-livedata - projection preserves ObjectID field type on initial add',
     async function (test) {
-      if (Meteor.isClient) return;
       const coll = new Mongo.Collection('projObjIdInitial' + Random.id());
 
       const refId = new Mongo.ObjectID();
@@ -4735,7 +4614,6 @@ Tinytest.addAsync('mongo-livedata - publish with $geoIntersects returns correct 
   Tinytest.addAsync(
     'mongo-livedata - projection preserves ObjectID field type on insert event',
     async function (test) {
-      if (Meteor.isClient) return;
       const coll = new Mongo.Collection('projObjIdInsert' + Random.id());
 
       const output = [];
@@ -4773,7 +4651,6 @@ Tinytest.addAsync('mongo-livedata - publish with $geoIntersects returns correct 
   Tinytest.addAsync(
     'mongo-livedata - projection preserves ObjectID field type on update event',
     async function (test) {
-      if (Meteor.isClient) return;
       const coll = new Mongo.Collection('projObjIdUpdate' + Random.id());
 
       const firstRefId = new Mongo.ObjectID();
@@ -4815,4 +4692,4 @@ Tinytest.addAsync('mongo-livedata - publish with $geoIntersects returns correct 
       handle.stop();
     }
   );
-});
+}

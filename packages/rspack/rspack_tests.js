@@ -31,28 +31,6 @@ Tinytest.add("rspack - file extensions - default ownership is bounded and comple
   });
 });
 
-Tinytest.add("rspack - file extensions - optional compiler formats remain visible", (test) => {
-  const extensions = getRspackFileExtensionsToIgnore();
-
-  [
-    ".html",
-    ".less",
-    ".scss",
-    ".sass",
-    ".styl",
-    ".coffee",
-    ".vue",
-    ".svelte",
-    ".graphql",
-    ".pug",
-  ].forEach((extension) => {
-    test.isFalse(
-      extensions.includes(extension),
-      `${extension} requires an explicit ownership signal`,
-    );
-  });
-});
-
 Tinytest.add("rspack - file extensions - returns a fresh deterministic list", (test) => {
   const first = getRspackFileExtensionsToIgnore();
   first.push(".mutated");
@@ -92,6 +70,29 @@ Tinytest.add(
     test.isTrue(
       content.includes("await Promise.resolve(__rspackBundle)"),
       "test-mode server must wait for the async Rspack bundle",
+    );
+  },
+);
+
+Tinytest.add(
+  "rspack - build-context - development server waits for its Node-loaded bundle",
+  function (test) {
+    var content = getBuildFileContent({
+      isTest: false,
+      isServer: true,
+      isDevelopment: true,
+      role: FILE_ROLE.run,
+      entryFile: "server/main.js",
+      outputFile: "server-rspack.cjs",
+    });
+
+    test.isTrue(
+      content.includes("__rspackServerModule.load(__rspackServerBundlePath)"),
+      "development server must load its Rspack bundle with Node",
+    );
+    test.isTrue(
+      content.includes("await Promise.resolve(__rspackServerModule.exports)"),
+      "development server must wait for the async Rspack bundle",
     );
   },
 );

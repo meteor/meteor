@@ -65,11 +65,12 @@ const testServerTimeout = async () => {
 (async function () {
   Meteor._printReceivedDDP = true;
   Meteor._printSentDDP = true;
-  await testClientTimeout().catch((e) =>
-    console.error("Error in testClientTimeout", e)
-  );
-  await testServerTimeout().catch((e) =>
-    console.error("Error in testServerTimeout", e)
-  );
+  try {
+    await testClientTimeout();
+    await testServerTimeout();
+  } catch (e) {
+    console.error("Heartbeat test failed", e);
+    process.exit(1);
+  }
   process.exit(0);
 })();

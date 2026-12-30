@@ -12,6 +12,9 @@ var catalog = require('./catalog/catalog.js');
 var projectContextModule = require('../project-context.js');
 var colonConverter = require('../utils/colon-converter.js');
 var Profile = require('../tool-env/profile').Profile;
+var {
+  addTypeDeclarationSources
+} = require('./package-source-bundle.js');
 
 import { requestGarbageCollection } from "../utils/gc.js";
 
@@ -742,6 +745,23 @@ exports.publishPackage = async function (options) {
     sourceFiles = _.union(sourceFiles, testSourceFiles);
   }
 
+  // Directory-mode declarations are part of the package's source contract.
+  // Include them explicitly rather than relying on their incidental presence
+  // in isopack watch sets. In particular, publish-for-arch must reuse the
+  // exact .types-build output produced by the original publish.
+  var declarationSources = addTypeDeclarationSources({
+    packageDir: packageSource.sourceRoot,
+    typesDir: isopack.typesDir,
+    typesEntry: isopack.typesEntry,
+    typesModules: isopack.typesModules,
+    sourceFiles: sourceFiles
+  });
+  if (! declarationSources.ok) {
+    buildmessage.error(declarationSources.error);
+    return;
+  }
+  sourceFiles = declarationSources.sourceFiles;
+
   var sourceBundleResult;
   await buildmessage.enterJob("bundling source for " + name, async function () {
     sourceBundleResult = await bundleSource(
@@ -769,7 +789,10 @@ exports.publishPackage = async function (options) {
       buildmessage.error("Version does not exist.");
       return;
     }
-    if (existingRecord.source.treeHash !== sourceBundleResult.treeHash) {
+    const recordedTreeHash = existingRecord.source.treeHash;
+    // Some Meteor 3 tools recorded the hash of an empty tree for every version.
+    if (recordedTreeHash !== files.blankHash &&
+        recordedTreeHash !== sourceBundleResult.treeHash) {
       buildmessage.error("Package source differs from the existing version.");
       return;
     }

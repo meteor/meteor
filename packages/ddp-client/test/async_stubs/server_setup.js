@@ -11,11 +11,6 @@ Meteor.methods({
     events.push('server-only-sync');
     return 'sync-result';
   },
-  async 'server-only-async' () {
-    events.push('server-only-async');
-    await 0
-    return 'server-only-async-result';
-  },
   'sync-stub' () {
     events.push('sync-stub');
     return 'sync-server-result'
@@ -23,9 +18,6 @@ Meteor.methods({
   'async-stub' () {
     events.push('async-stub');
     return 'async-server-result'
-  },
-  'callAsyncFromSyncStub'() {
-    events.push('callAsyncFromSyncStub');
   },
   'callSyncStubFromAsyncStub'() {
     events.push('callSyncStubFromAsyncStub');

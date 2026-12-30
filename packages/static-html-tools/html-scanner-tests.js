@@ -1,4 +1,5 @@
-import { TemplatingTools } from 'meteor/templating-tools';
+import { scanHtmlForTags } from './html-scanner';
+import { CompileError, throwCompileError } from './throw-compile-error';
 
 Tinytest.add("static-html-tools - html scanner", function (test) {
   var testInString = function(actualStr, wantedContents) {
@@ -13,7 +14,7 @@ Tinytest.add("static-html-tools - html scanner", function (test) {
     try {
       f();
     } catch (e) {
-      if (! e instanceof TemplatingTools.CompileError) {
+      if (! (e instanceof CompileError)) {
         throw e;
       }
 
@@ -28,108 +29,99 @@ Tinytest.add("static-html-tools - html scanner", function (test) {
     test.fail("Parse error didn't throw exception");
   };
 
-  // returns the appropriate code to put content in the body,
-  // where content is something simple like the string "Hello"
-  // (passed in as a source string including the quotes).
-  var simpleBody = function (content) {
-    return "\nTemplate.body.addContent((function() {\n  var view = this;\n  return " + content + ";\n}));\nMeteor.startup(Template.body.renderToDocument);\n";
-  };
-
-  // arguments are quoted strings like '"hello"'
-  var simpleTemplate = function (templateName, content) {
-    // '"hello"' into '"Template.hello"'
-    var viewName = templateName.slice(0, 1) + 'Template.' + templateName.slice(1);
-
-    return '\nTemplate.__checkName(' + templateName + ');\nTemplate[' + templateName +
-      '] = new Template(' + viewName +
-      ', (function() {\n  var view = this;\n  return ' + content + ';\n}));\n';
-  };
-
-  var checkResults = function(results, expectJs, expectHead, expectBodyAttrs) {
-    test.equal(results.body, '');
-    test.equal(results.js, expectJs || '');
-    test.equal(results.head, expectHead || '');
-    test.equal(results.bodyAttrs, expectBodyAttrs || {});
-  };
-
   function scanForTest(contents) {
-    const tags = TemplatingTools.scanHtmlForTags({
+    return scanHtmlForTags({
       sourceName: "",
       contents: contents,
       tagNames: ["body", "head", "template"]
     });
-
-    return TemplatingTools.compileTagsWithSpacebars(tags);
   }
+
+  var tag = function (tagName, contents, attribs) {
+    return { tagName: tagName, contents: contents, attribs: attribs || {} };
+  };
+
+  var checkTags = function(tags, expected) {
+    test.equal(tags.map(function (scanned) {
+      return tag(scanned.tagName, scanned.contents, scanned.attribs);
+    }), expected);
+  };
 
   checkError(function() {
     return scanForTest("asdf");
   }, "Expected one of: <body>, <head>, <template>", 1);
 
   // body all on one line
-  checkResults(
+  checkTags(
     scanForTest("<body>Hello</body>"),
-    simpleBody('"Hello"'));
+    [tag("body", "Hello")]);
 
   // multi-line body, contents trimmed
-  checkResults(
+  checkTags(
     scanForTest("\n\n\n<body>\n\nHello\n\n</body>\n\n\n"),
-    simpleBody('"Hello"'));
+    [tag("body", "Hello")]);
 
   // same as previous, but with various HTML comments
-  checkResults(
+  checkTags(
     scanForTest("\n<!--\n\nfoo\n-->\n<!-- -->\n"+
       "<body>\n\nHello\n\n</body>\n\n<!----\n>\n\n"),
-    simpleBody('"Hello"'));
+    [tag("body", "Hello")]);
 
   // head and body
-  checkResults(
+  checkTags(
     scanForTest("<head>\n<title>Hello</title>\n</head>\n\n<body>World</body>\n\n"),
-    simpleBody('"World"'),
-    "<title>Hello</title>");
+    [tag("head", "<title>Hello</title>"), tag("body", "World")]);
 
   // head and body with tag whitespace
-  checkResults(
+  checkTags(
     scanForTest("<head\n>\n<title>Hello</title>\n</head  >\n\n<body>World</body\n\n>\n\n"),
-    simpleBody('"World"'),
-    "<title>Hello</title>");
+    [tag("head", "<title>Hello</title>"), tag("body", "World")]);
 
   // head, body, and template
-  checkResults(
+  checkTags(
     scanForTest("<head>\n<title>Hello</title>\n</head>\n\n<body>World</body>\n\n"+
       '<template name="favoritefood">\n  pizza\n</template>\n'),
-    simpleBody('"World"') + simpleTemplate('"favoritefood"', '"pizza"'),
-    "<title>Hello</title>");
+    [
+      tag("head", "<title>Hello</title>"),
+      tag("body", "World"),
+      tag("template", "pizza", { name: "favoritefood" })
+    ]);
 
   // one-line template
-  checkResults(
+  checkTags(
     scanForTest('<template name="favoritefood">pizza</template>'),
-    simpleTemplate('"favoritefood"', '"pizza"'));
+    [tag("template", "pizza", { name: "favoritefood" })]);
 
   // template with other attributes
-  checkResults(
+  checkTags(
     scanForTest('<template foo="bar" name="favoritefood" baz="qux">'+
       'pizza</template>'),
-    simpleTemplate('"favoritefood"', '"pizza"'));
+    [tag("template", "pizza", { foo: "bar", name: "favoritefood", baz: "qux" })]);
 
   // whitespace around '=' in attributes and at end of tag
-  checkResults(
+  checkTags(
     scanForTest('<template foo = "bar" name  ="favoritefood" baz= "qux"  >'+
       'pizza</template\n\n>'),
-    simpleTemplate('"favoritefood"', '"pizza"'));
+    [tag("template", "pizza", { foo: "bar", name: "favoritefood", baz: "qux" })]);
 
   // whitespace around template name
-  checkResults(
+  checkTags(
     scanForTest('<template name=" favoritefood  ">pizza</template>'),
-    simpleTemplate('"favoritefood"', '"pizza"'));
+    [tag("template", "pizza", { name: "favoritefood" })]);
 
   // single quotes around template name
-  checkResults(
+  checkTags(
     scanForTest('<template name=\'the "cool" template\'>'+
       'pizza</template>'),
-    simpleTemplate('"the \\"cool\\" template"', '"pizza"'));
+    [tag("template", "pizza", { name: 'the "cool" template' })]);
 
-  checkResults(scanForTest('<body foo="bar">\n  Hello\n</body>'), simpleBody('"Hello"'), "", {foo: "bar"});
+  checkTags(
+    scanForTest('<body foo="bar">\n  Hello\n</body>'),
+    [tag("body", "Hello", { foo: "bar" })]);
+
+  checkTags(
+    scanForTest('<head foo="bar">\n  Hello\n</head>'),
+    [tag("head", "Hello", { foo: "bar" })]);
 
   // error cases; exact line numbers are not critical, these just reflect
   // the current implementation
@@ -152,11 +144,11 @@ Tinytest.add("static-html-tools - html scanner", function (test) {
     return scanForTest("\n<body>Hello");
   }, "nclosed", 2);
 
-  // unnamed template
   checkError(function() {
-    return scanForTest(
+    var tags = scanForTest(
       "\n\n<template>Hi</template>\n\n<template>Hi</template>");
-  }, "name", 3);
+    throwCompileError(tags[1], "Template has no 'name' attribute");
+  }, "name", 5);
 
   // helpful doctype message
   checkError(function() {
@@ -171,11 +163,6 @@ Tinytest.add("static-html-tools - html scanner", function (test) {
     return scanForTest(
       '<!doctype html>');
   }, "DOCTYPE", 1);
-
-  // attributes on head not supported
-  checkError(function() {
-    return scanForTest('<head foo="bar">\n  Hello\n</head>');
-  }, "<head>", 1);
 
   // can't mismatch quotes
   checkError(function() {

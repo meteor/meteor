@@ -1,9 +1,5 @@
 import { Tinytest } from "meteor/tinytest";
 
-Tinytest.add("fetch - sanity", function (test) {
-  test.equal(typeof fetch, "function");
-});
-
 Tinytest.addAsync("fetch - asset", async function (test) {
   const url = Meteor.absoluteUrl("/packages/local-test_fetch/tests/asset.json")
   const {

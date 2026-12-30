@@ -4,9 +4,11 @@ import { check, Match } from 'meteor/check';
 import {
   AccountsCommon,
   EXPIRE_TOKENS_INTERVAL_MS,
+  LOGOUT_ALL_CLIENTS_FAILED,
 } from './accounts_common.js';
 import { URL } from 'meteor/url';
 export const _CurrentEndpointInvocation = new Meteor.EnvironmentVariable();
+const revokeVerifiedResumeToken = Symbol('revokeVerifiedResumeToken');
 
 
 /**
@@ -260,11 +262,18 @@ export class AccountsServer extends AccountsCommon {
     this._additionalFindUserOnExternalLogin = func;
   }
 
-  async _validateLogin(connection, attempt) {
+  async _validateLogin(connection, attempt, revokeResumeToken) {
+    let revocationRequested = false;
+    const rejectAndRevokeResumeToken = () => {
+      revocationRequested = true;
+      return false;
+    };
     await this._validateLoginHook.forEachAsync(async (callback) => {
       let ret;
       try {
-        ret = await callback(cloneAttemptWithConnection(connection, attempt));
+        const validationAttempt = cloneAttemptWithConnection(connection, attempt);
+        validationAttempt.rejectAndRevokeResumeToken = rejectAndRevokeResumeToken;
+        ret = await callback(validationAttempt);
       }
       catch (e) {
         attempt.allowed = false;
@@ -275,7 +284,7 @@ export class AccountsServer extends AccountsCommon {
         attempt.error = e;
         return true;
       }
-      if (! ret) {
+      if (!ret || revocationRequested) {
         attempt.allowed = false;
         // don't override a specific error provided by a previous
         // validator or the initial attempt (eg "incorrect password").
@@ -284,6 +293,14 @@ export class AccountsServer extends AccountsCommon {
       }
       return true;
     });
+    if (!attempt.allowed && revocationRequested && revokeResumeToken) {
+      try {
+        await revokeResumeToken();
+      } catch (error) {
+        // Report a failed database write through the usual login failure hooks.
+        attempt.error = error;
+      }
+    }
   };
 
   async _successfulLogin(connection, attempt) {
@@ -534,10 +551,7 @@ export class AccountsServer extends AccountsCommon {
       attempt.user = user;
     }
 
-    // _validateLogin may mutate `attempt` by adding an error and changing allowed
-    // to false, but that's the only change it can make (and the user's callbacks
-    // only get a clone of `attempt`).
-    await this._validateLogin(methodInvocation.connection, attempt);
+    await this._validateLogin(methodInvocation.connection, attempt, result[revokeVerifiedResumeToken]);
 
     if (attempt.allowed) {
       const o = await this._loginUser(
@@ -601,7 +615,7 @@ export class AccountsServer extends AccountsCommon {
     };
 
     if (result.userId) {
-      attempt.user = this.users.findOneAsync(result.userId, {fields: this._options.defaultFieldSelector});
+      attempt.user = await this.users.findOneAsync(result.userId, {fields: this._options.defaultFieldSelector});
     }
 
     await this._validateLogin(methodInvocation.connection, attempt);
@@ -736,9 +750,21 @@ export class AccountsServer extends AccountsCommon {
     methods.logoutAllClients = async function() {
       const logoutUserId = this.userId;
       accounts._setLoginToken(logoutUserId, this.connection, null);
-      accounts._clearAllLoginTokens(logoutUserId);
-      await accounts._successfulLogout(this.connection, logoutUserId);
-      await this.setUserId(null);
+      try {
+        try {
+          await accounts._clearAllLoginTokens(logoutUserId);
+        } finally {
+          await accounts._successfulLogout(this.connection, logoutUserId);
+        }
+      } catch (error) {
+        Meteor._debug('Exception while logging out all clients:', error);
+        throw new Meteor.Error(
+          LOGOUT_ALL_CLIENTS_FAILED,
+          'Failed to log out all clients'
+        );
+      } finally {
+        await this.setUserId(null);
+      }
     };
 
     // Generates a new login token with the same expiration as the
@@ -790,8 +816,20 @@ export class AccountsServer extends AccountsCommon {
 
     // Allow a one-time configuration for a login service. Modifications
     // to this collection are also allowed in insecure mode.
-    methods.configureLoginService = async (options) => {
+    methods.configureLoginService = async function (options) {
       check(options, Match.ObjectIncluding({service: String}));
+      // A client could claim an unconfigured service before the app owner.
+      // Server calls have no connection and remain allowed.
+      const allowClient = accounts._options.allowClientServiceConfiguration
+        ?? Meteor.isDevelopment;
+      if (this.connection && !allowClient) {
+        throw new Meteor.Error(
+          403,
+          "Configuring login services from the client is disabled. " +
+            "Use ServiceConfiguration on the server instead."
+        );
+      }
+
       // Don't let random users configure a service we haven't added yet (so
       // that when we do later add it, it's set up with their configuration
       // instead of ours).
@@ -837,7 +875,8 @@ export class AccountsServer extends AccountsCommon {
 
   _initServerPublications() {
     // Bring into lexical scope for publish callbacks that need `this`
-    const { users, _autopublishFields, _defaultPublishFields } = this;
+    const accounts = this;
+    const { _autopublishFields, _defaultPublishFields } = this;
 
     // Publish all login service configuration fields other than secret.
     this._server.publish("meteor.loginServiceConfiguration", function() {
@@ -863,7 +902,7 @@ export class AccountsServer extends AccountsCommon {
       // Publish the current user's record to the client.
       this._server.publish(null, function () {
         if (this.userId) {
-          return users.find({
+          return accounts.users.find({
             _id: this.userId
           }, {
             fields,
@@ -884,7 +923,7 @@ export class AccountsServer extends AccountsCommon {
       );
       this._server.publish(null, function () {
         if (this.userId) {
-          return users.find({ _id: this.userId }, {
+          return accounts.users.find({ _id: this.userId }, {
             fields: toFieldSelector(_autopublishFields.loggedInUser),
           })
         } else {
@@ -899,7 +938,7 @@ export class AccountsServer extends AccountsCommon {
       // function which filters out fields based on 'this.userId'.
       this._server.publish(null, function () {
         const selector = this.userId ? { _id: { $ne: this.userId } } : {};
-        return users.find(selector, {
+        return accounts.users.find(selector, {
           fields: toFieldSelector(_autopublishFields.otherUsers),
         })
       }, /*suppress autopublish warning*/{is_auto: true});
@@ -999,8 +1038,8 @@ export class AccountsServer extends AccountsCommon {
    * @private
    * @returns {Promise<void>}
    */
-  _clearAllLoginTokens(userId) {
-    this.users.updateAsync(userId, {
+  async _clearAllLoginTokens(userId) {
+    await this.users.updateAsync(userId, {
       $set: {
         'services.resume.loginTokens': [],
       },
@@ -1037,6 +1076,9 @@ export class AccountsServer extends AccountsCommon {
 
   // newToken is a hashed token.
   _setLoginToken(userId, connection, newToken) {
+    // An in-flight method can finish after the connection's close hook.
+    if (!this._accountData[connection.id]) return;
+
     this._removeTokenFromConnection(connection.id);
     this._setAccountData(connection.id, 'loginToken', newToken);
 
@@ -1173,6 +1215,35 @@ export class AccountsServer extends AccountsCommon {
     await expirePasswordToken(this, oldestValidDate, tokenFilter, userId);
   }
 
+  // Optional arguments scope expiry to a test user and cutoff.
+  async _expireEmailVerificationTokens(oldestValidDate, userId) {
+    const tokenLifetimeMs = this._getEmailVerificationTokenLifetimeMs();
+
+    if ((oldestValidDate && !userId) || (!oldestValidDate && userId)) {
+      throw new Error("Bad test. Must specify both oldestValidDate and userId.");
+    }
+
+    oldestValidDate = oldestValidDate ||
+      (new Date(new Date() - tokenLifetimeMs));
+    const userFilter = userId ? {_id: userId} : {};
+
+    await this.users.updateAsync({ ...userFilter,
+      $or: [
+        { "services.email.verificationTokens.when": { $lt: oldestValidDate } },
+        { "services.email.verificationTokens.when": { $lt: +oldestValidDate } }
+      ]
+    }, {
+      $pull: {
+        "services.email.verificationTokens": {
+          $or: [
+            { when: { $lt: oldestValidDate } },
+            { when: { $lt: +oldestValidDate } }
+          ]
+        }
+      }
+    }, { multi: true });
+  }
+
   // Deletes expired tokens from the database and closes all open connections
   // associated with these tokens.
   //
@@ -1237,6 +1308,16 @@ export class AccountsServer extends AccountsCommon {
 
     return superResult;
   };
+
+  _onUsersCollectionChanged() {
+    if (this === Accounts) {
+      Meteor.users = this.users;
+    }
+    setupUsersCollection(this.users).catch(err => {
+      console.error('Failed to setup users collection:', err);
+    });
+    super._onUsersCollectionChanged();
+  }
 
   // Called by accounts-password
   async insertUserDoc(options, user) {
@@ -1474,8 +1555,8 @@ export class AccountsServer extends AccountsCommon {
   };
 
   /**
-   * @summary Add a default rule of limiting logins, creating new users and password reset
-   * to 5 times every 10 seconds per connection.
+   * @summary Add a default rule of limiting logins, creating new users, requesting
+   * passwordless login tokens and password reset to 5 times every 10 seconds per connection.
    * @locus Server
    * @importFromPackage accounts-base
    */
@@ -1485,7 +1566,8 @@ export class AccountsServer extends AccountsCommon {
         userId: null,
         clientAddress: null,
         type: 'method',
-        name: name => ['login', 'createUser', 'resetPassword', 'forgotPassword']
+        name: name => ['login', 'createUser', 'resetPassword', 'forgotPassword',
+          'requestLoginTokenForUser']
           .includes(name),
         connectionId: (connectionId) => true,
       }, 5, 10000);
@@ -1739,6 +1821,8 @@ const defaultResumeLoginHandler = async (accounts, options) => {
 
   return {
     userId: user._id,
+    // Capture only the token authenticated by the built-in resume handler.
+    [revokeVerifiedResumeToken]: () => accounts.destroyToken(user._id, hashedToken),
     stampedLoginToken: {
       token: options.resume,
       when: token.when
@@ -1796,6 +1880,7 @@ const setExpireTokensInterval = accounts => {
    await accounts._expireTokens();
    await accounts._expirePasswordResetTokens();
    await accounts._expirePasswordEnrollTokens();
+   await accounts._expireEmailVerificationTokens();
   }, EXPIRE_TOKENS_INTERVAL_MS);
 };
 
@@ -1832,20 +1917,23 @@ function defaultValidateNewUserHook(user) {
     return true;
   }
 
-  let emailIsGood = false;
-  if (user.emails && user.emails.length > 0) {
-    emailIsGood = user.emails.reduce(
-      (prev, email) => prev || this._testEmailDomain(email.address), false
-    );
-  } else if (user.services && Object.values(user.services).length > 0) {
-    // Find any email of any service and check it
-    emailIsGood = Object.values(user.services).reduce(
-      (prev, service) => service.email && this._testEmailDomain(service.email),
-      false,
-    );
+  const hasValidEmail = (user) => {
+    // Option A: user-provided emails
+    if (user.emails?.length) {
+      return user.emails.some(email => this._testEmailDomain(email.address));
+    }
+
+    // Option B: any connected service email
+    if (user.services) {
+      return Object.values(user.services).some(
+        service => service?.email && this._testEmailDomain(service.email)
+      );
+    }
+
+    return false;
   }
 
-  if (emailIsGood) {
+  if (hasValidEmail(user)) {
     return true;
   }
 
@@ -1860,7 +1948,10 @@ const setupUsersCollection = async users => {
   ///
   /// RESTRICTING WRITES TO USER OBJECTS
   ///
-  users.allow({
+  // Collections created with `defineMutationMethods: false` have no
+  // allow/deny validators (and no client mutation methods to protect);
+  // don't let allow() throw and skip every index below.
+  if (users._validators) users.allow({
     // clients can modify the profile field of their own document, and
     // nothing else.
     update: (userId, user, fields, modifier) => {
@@ -1897,6 +1988,7 @@ const setupUsersCollection = async users => {
   // For expiring password tokens
   await users.createIndexAsync('services.password.reset.when', { sparse: true });
   await users.createIndexAsync('services.password.enroll.when', { sparse: true });
+  await users.createIndexAsync('services.email.verificationTokens.when', { sparse: true });
 };
 
 

@@ -15,6 +15,11 @@ selftest.define("ddp-heartbeat", async function () {
 
   var run = s.run("--once", "--raw-logs");
   await run.tellMongo(MONGO_LISTENING);
-  run.waitSecs(120);
+  for (const phase of ["Test client timeout", "Test server timeout"]) {
+    run.waitSecs(120);
+    await run.match(phase);
+    run.waitSecs(120);
+    await run.match("test successful");
+  }
   await run.expectExit(0);
 });
