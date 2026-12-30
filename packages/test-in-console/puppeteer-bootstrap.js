@@ -1,8 +1,15 @@
+const DRIVER_PACKAGE = "test-in-console";
+const DRIVER_SCRIPT = `/packages/${DRIVER_PACKAGE}.js`;
+
+// Address changes arrive in bursts, so a reload is often interrupted as well.
+const MAX_NAVIGATIONS = 5;
+
 // A network change can cancel initial scripts while DOMContentLoaded still
-// succeeds. Recover only before the test runtime exists, never rerun a suite.
+// succeeds. Reload only while no run can have started, never rerun a suite.
 async function loadTestPage(page, url, log = console.log) {
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let navigation = 1; ; navigation++) {
     let failedRequest;
+    let driverRequestFailed = false;
     const onRequestFailed = (request) => {
       if (
         request.failure()?.errorText === "net::ERR_NETWORK_CHANGED" &&
@@ -10,6 +17,7 @@ async function loadTestPage(page, url, log = console.log) {
         new URL(request.url()).origin === new URL(url).origin
       ) {
         failedRequest = request.url();
+        driverRequestFailed ||= new URL(failedRequest).pathname.endsWith(DRIVER_SCRIPT);
       }
     };
     page.on("requestfailed", onRequestFailed);
@@ -36,14 +44,18 @@ async function loadTestPage(page, url, log = console.log) {
     // This runs before the suite's stall timer. A blocked renderer must fail
     // closed rather than leave this safety check pending indefinitely.
     let timer;
-    let initialized;
+    let loaded;
     try {
-      initialized = await Promise.race([
+      loaded = await Promise.race([
         page.evaluate(
-          () =>
-            typeof __Tinytest !== "undefined" ||
-            typeof TEST_STATUS !== "undefined" ||
-            typeof DONE !== "undefined",
+          (driverPackage) => ({
+            runtime:
+              typeof __Tinytest !== "undefined" ||
+              typeof TEST_STATUS !== "undefined" ||
+              typeof DONE !== "undefined",
+            driver: typeof Package !== "undefined" && driverPackage in Package,
+          }),
+          DRIVER_PACKAGE,
         ),
         new Promise((_, reject) => {
           timer = setTimeout(
@@ -55,16 +67,21 @@ async function loadTestPage(page, url, log = console.log) {
     } finally {
       clearTimeout(timer);
     }
-    if (initialized) {
+    // Only the driver package starts a run, and a script whose request failed
+    // never runs in this document.
+    const driverMissing = driverRequestFailed && !loaded.driver;
+    if (loaded.runtime && !driverMissing) {
       throw new Error(
         `net::ERR_NETWORK_CHANGED loading ${failedRequest}; test runtime already initialized, refusing to rerun tests`,
       );
     }
-    if (attempt > 0) {
-      throw new Error(`net::ERR_NETWORK_CHANGED loading ${failedRequest} after bootstrap recovery`);
+    if (navigation === MAX_NAVIGATIONS) {
+      throw new Error(
+        `net::ERR_NETWORK_CHANGED loading ${failedRequest} on each of ${MAX_NAVIGATIONS} navigations`,
+      );
     }
     log(
-      `net::ERR_NETWORK_CHANGED loading ${failedRequest} before the test runtime loaded; retrying navigation once`,
+      `net::ERR_NETWORK_CHANGED loading ${failedRequest} before the test ${loaded.runtime ? "driver" : "runtime"} loaded; retrying navigation`,
     );
   }
 }
