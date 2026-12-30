@@ -97,6 +97,17 @@ test("handles an ignore file deleted after the directory was listed", () => {
 });
 
 
+test("preserves spaces and precedence in root-scoped entrypoint rules", () => {
+  const rules = optimisticReadMeteorIgnore(
+    null, "client/legacy.css", "client/*.css",
+    "!client/*.css\nclient/draft notes.css\nclient/legacy.css"
+  );
+
+  expect(rules.ignores("client/draft notes.css")).toBe(true);
+  expect(rules.ignores("client/notes.css")).toBe(false);
+  expect(rules.ignores("client/legacy.css")).toBe(true);
+});
+
 test("does not reuse a matcher after its environment patterns change", () => {
   const before = optimisticReadMeteorIgnore(null, "user.js", "root.js");
   expect(before.ignores("root.js")).toBe(true);

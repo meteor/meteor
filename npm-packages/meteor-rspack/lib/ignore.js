@@ -1,6 +1,75 @@
 var fs = require('fs');
 var path = require('path');
 
+function statOf(file) {
+  try {
+    return fs.statSync(file, { throwIfNoEntry: false });
+  } catch {
+    return undefined;
+  }
+}
+
+function resourcePath(resource) {
+  // Rspack escapes a literal # with a zero-width space and leaves a literal ? as is.
+  const file = resource.split(/(?<!\u200b)#/, 1)[0].replace(/\u200b#/g, '#');
+  const ends = [file.length];
+  for (let i = file.lastIndexOf('?'); i > 0; i = file.lastIndexOf('?', i - 1)) {
+    ends.push(i);
+  }
+  if (ends.length === 1) return file;
+  const end = ends.find(i => statOf(file.slice(0, i))?.isFile());
+  return file.slice(0, end ?? ends[ends.length - 1]);
+}
+
+// The ImportScanner.getSourceRootAbsModuleId rules that decide a bundle target.
+// Dependencies own their directory layout once we reach node_modules.
+function isExcludedAppDirectory(projectDir, directory, target) {
+  const relative = path.relative(projectDir, directory);
+  if (
+    relative === '..' ||
+    relative.startsWith('..' + path.sep) ||
+    path.isAbsolute(relative)
+  ) {
+    return false;
+  }
+
+  const folders = relative ? relative.split(path.sep) : [];
+  if (target === 'client' && folders[0] === 'private') return true;
+  const excluded = target === 'client' ? 'server' : 'client';
+  for (const folder of folders) {
+    if (folder === 'node_modules') return false;
+    if (folder === excluded) return true;
+  }
+  return false;
+}
+
+// The directory of a relative or root request as the importer wrote it,
+// before Rspack follows symlinks. Other requests return null.
+function requestDirectory(projectDir, context, request, resolveFile) {
+  const target = request.split('!').pop().split(/[?#]/, 1)[0];
+  let file;
+  if (context && /^\.\.?(?:[\\/]|$)/.test(target)) {
+    file = path.resolve(context, target);
+  } else if (path.isAbsolute(target)) {
+    const rooted = path.join(projectDir, target);
+    const fromRoot = path.relative(projectDir, target);
+    const inApp = !fromRoot.startsWith('..') && !path.isAbsolute(fromRoot);
+    file = inApp || !statOf(path.dirname(rooted)) ? target : rooted;
+  } else {
+    return null;
+  }
+  const parent = path.dirname(file);
+  if (!statOf(file)?.isDirectory()) return parent;
+  if (/[\\/]$/.test(target)) return file;
+
+  // An extensionless import can resolve to server.js beside server/.
+  // Let Rspack choose the extension and preserve the original directory for links.
+  const resource = resolveFile?.(context || projectDir, target);
+  if (!resource) return file;
+  const resolved = resourcePath(resource);
+  return resolved.startsWith(file + '.') && path.dirname(resolved) === parent ? parent : file;
+}
+
 /**
  * Splits a whitespace-delimited list of ignore patterns, as accepted by the
  * METEOR_IGNORE environment variable.
@@ -218,6 +287,9 @@ function createIgnoreMatcherSource(entries = []) {
 }
 
 module.exports = {
+  resourcePath,
+  isExcludedAppDirectory,
+  requestDirectory,
   createIgnoreGlobConfig,
   createIgnoreMatcherSource,
   createIgnoreRegex,

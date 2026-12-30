@@ -1386,6 +1386,11 @@ Object.assign(PackageSource.prototype, {
     const rootEntrypointIgnore = isApp && typeof entryModule === "string"
       ? rootIgnoresByEntrypoint[entryModule] || ""
       : "";
+    // Legacy scoped rules are space-delimited. Structured rules can contain
+    // spaces, so pass those to the ignore parser as separate lines.
+    const rootEntrypointRules = Array.isArray(rootEntrypointIgnore)
+      ? rootEntrypointIgnore.join("\n")
+      : rootEntrypointIgnore.trim().split(/\s+/).join("\n");
     const sourceReadOptions =
       sourceProcessorSet.appReadDirectoryOptions(arch);
 
@@ -1618,9 +1623,8 @@ Object.assign(PackageSource.prototype, {
           [process.env.METEOR_IGNORE, entrypointIgnore].filter(Boolean).join(" ") || undefined,
           // Apply generated rules from the app root and only to their selected
           // entrypoint. Rebasing them in nested directories can hide _build/test.
-          isApp && depth === 0
-            ? [process.env.METEOR_IGNORE_ROOT, rootEntrypointIgnore].filter(Boolean).join(" ") || undefined
-            : undefined
+          isApp && depth === 0 ? process.env.METEOR_IGNORE_ROOT : undefined,
+          isApp && depth === 0 ? rootEntrypointRules || undefined : undefined
         );
         if (ignore) {
           dotMeteorIgnoreFiles[dir] = ignore;
