@@ -23,9 +23,9 @@ Commands run from the repository root:
 ```bash
 npm run install:unit                         # Only when dependencies are needed
 npm run test:unit -- tools/path/to/file.test.js
-npm --prefix tools/unit-tests test -- tools/path/to/file.test.js -t 'scenario pattern'
+npm run test:unit -- tools/path/to/file.test.js -t 'scenario pattern'
 ```
 
-Replace the illustrative path and pattern. Use the direct `--prefix` invocation when passing Jest options: the root `test:unit` script invokes another `npm test`, which can consume flags such as `-t` before Jest receives them. Confirm the expected file and case ran: the runner uses `--passWithNoTests`, so an exit code of zero can mean no matching tests. A TypeScript transform also does not imply `.test.ts` discovery; consult the configured patterns.
+Replace the illustrative path and pattern. Confirm the expected file and case ran: the runner uses `--passWithNoTests`, so an exit code of zero can mean no matching tests. A TypeScript transform also does not imply `.test.ts` discovery; consult the configured patterns.
 
 For CI behavior, inspect [unit-tests.yml](../../../workflows/unit-tests.yml) and the workflow owning any separately run script tests. Use the [shared regression process](../SKILL.md#describe-and-verify-regressions) to establish red/green evidence and follow the shared verification limits. A unit result only establishes the exercised boundary, not successful runtime integration.
