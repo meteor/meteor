@@ -6,7 +6,7 @@ const {
   RequireExternalsPlugin,
 } = require('../../../npm-packages/meteor-rspack/plugins/RequireExtenalsPlugin');
 
-describe('RequireExternalsPlugin global polyfill', () => {
+describe('RequireExternalsPlugin', () => {
   let tempDir;
   let entryPath;
 
@@ -31,5 +31,28 @@ describe('RequireExternalsPlugin global polyfill', () => {
       /^\/\* Polyfill globalThis\.module, exports & module for legacy \*\//
     );
     expect(output.endsWith(existingEntry)).toBe(true);
+  });
+
+  test('keeps the Blaze client bridge last when the driver adds new externals', () => {
+    const filePath = path.join(tempDir, 'client-meteor.js');
+    const bridge = "import './client-rspack.js';";
+    fs.writeFileSync(filePath, `// (function lastImports() {\n${bridge}\n// })\n`);
+    const plugin = new RequireExternalsPlugin({
+      filePath,
+      enableGlobalPolyfill: false,
+      lastImports: ['./client-rspack.js'],
+    });
+    let done;
+    plugin.apply({ hooks: { done: { tap(_, callback) { done = callback; } } } });
+    const stats = {
+      hasErrors: () => false,
+      toJson: () => ({ modules: [{ name: 'external "meteor/rstest"' }] }),
+    };
+    done(stats);
+    const entry = fs.readFileSync(filePath, 'utf8');
+    expect(entry).toContain("require('meteor/rstest');");
+    expect(entry.trimEnd().endsWith(`${bridge}\n// })`)).toBe(true);
+    done(stats);
+    expect(fs.readFileSync(filePath, 'utf8')).toBe(entry);
   });
 });

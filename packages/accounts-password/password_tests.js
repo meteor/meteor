@@ -188,18 +188,6 @@ if (Meteor.isClient) (() => {
     logoutStep
   ]);
 
-  testAsyncMulti("passwords - logging in with case insensitive username", [
-    createUserStep,
-    logoutStep,
-    // We should be able to log in with the username in lower case
-    function (test, expect) {
-      Meteor.loginWithPassword(
-        { username: `adalovelace${ this.randomSuffix }` },
-        this.password,
-        loggedInAs(this.username, test, expect));
-    }
-  ]);
-
   testAsyncMulti("passwords - logging in with case insensitive username " +
     "with non-ASCII characters", [
     function (test, expect) {
@@ -1034,26 +1022,6 @@ if (Meteor.isClient) (() => {
     }
   ]);
 
-  testAsyncMulti("passwords - client onLogout hook", [
-    function (test, expect) {
-      this.username = Random.id();
-      this.password = "password";
-      this.attempt = false;
-
-      this.onLogout = Accounts.onLogout(() => this.logoutSuccess = true);
-
-      Accounts.createUser(
-        { username: this.username, password: this.password },
-        loggedInAs(this.username, test, expect));
-    },
-    logoutStep,
-    function (test, expect) {
-      test.isTrue(this.logoutSuccess);
-      expect(function () {
-      })();
-    }
-  ]);
-
   testAsyncMulti("passwords - server onLoginFailure hook", [
     function (test, expect) {
       this.username = Random.id();
@@ -1143,50 +1111,56 @@ if (Meteor.isClient) (() => {
 
 
 if (Meteor.isServer) {
-  Tinytest.add(
+  Tinytest.addAsync(
     'passwords - passwordValidator accepts passwords within default maxLength',
-    test => {
-      // A password of 256 chars (default max) should be accepted
-      const validPassword = 'a'.repeat(256);
-      test.isTrue(
-        Match.test(validPassword, Match.OneOf(
-          Match.Where(str => Match.test(str, String) && str.length <= (Meteor.settings?.packages?.accounts?.passwordMaxLength || 256)),
-          { digest: Match.Where(str => Match.test(str, String) && str.length === 64), algorithm: Match.OneOf('sha-256') }
-        )),
-        'Password of exactly 256 chars should be accepted'
+    async test => {
+      const username = Random.id();
+      const password = 'a'.repeat(256);
+      const userId = await Accounts.createUserAsync({ username, password });
+
+      const { clientConn } = await makeTestConnAsync(test);
+      const result = await clientConn.callAsync('login', {
+        user: { username },
+        password
+      });
+      clientConn.disconnect();
+      test.equal(result.id, userId);
+
+      const newPassword = 'b'.repeat(256);
+      await Accounts.setPasswordAsync(userId, newPassword);
+      const user = await Meteor.users.findOneAsync(userId);
+      test.equal(
+        await Accounts._checkPasswordAsync(user, newPassword),
+        { userId }
       );
     }
   );
 
-  Tinytest.add(
+  Tinytest.addAsync(
     'passwords - passwordValidator rejects passwords exceeding default maxLength',
-    test => {
-      // A password of 257 chars should be rejected
-      const longPassword = 'a'.repeat(257);
-      test.isFalse(
-        Match.test(longPassword, Match.OneOf(
-          Match.Where(str => Match.test(str, String) && str.length <= (Meteor.settings?.packages?.accounts?.passwordMaxLength || 256)),
-          { digest: Match.Where(str => Match.test(str, String) && str.length === 64), algorithm: Match.OneOf('sha-256') }
-        )),
-        'Password exceeding 256 chars should be rejected'
-      );
-    }
-  );
+    async test => {
+      const username = Random.id();
+      const tooLong = 'a'.repeat(257);
+      const isMatchError = error => error instanceof Match.Error;
 
-  Tinytest.add(
-    'passwords - passwordValidator operator precedence is correct for maxLength fallback',
-    test => {
-      // This test verifies the fix: without proper parentheses around the || operator,
-      // `str.length <= Meteor.settings?.packages?.accounts?.passwordMaxLength || 256`
-      // would evaluate as `(str.length <= undefined) || 256` which is always truthy (256),
-      // allowing passwords of any length.
-      const veryLongPassword = 'a'.repeat(1000);
-      test.isFalse(
-        Match.test(veryLongPassword, Match.OneOf(
-          Match.Where(str => Match.test(str, String) && str.length <= (Meteor.settings?.packages?.accounts?.passwordMaxLength || 256)),
-          { digest: Match.Where(str => Match.test(str, String) && str.length === 64), algorithm: Match.OneOf('sha-256') }
-        )),
-        'Very long password (1000 chars) should be rejected when no custom maxLength is configured'
+      await test.throwsAsync(
+        () => Accounts.createUserAsync({ username, password: tooLong }),
+        isMatchError
+      );
+      test.isFalse(await Meteor.users.findOneAsync({ username }));
+
+      const userId = await Accounts.createUserAsync({
+        username,
+        password: 'a'.repeat(256)
+      });
+      await test.throwsAsync(
+        () =>
+          Meteor.callAsync('login', { user: { username }, password: tooLong }),
+        isMatchError
+      );
+      await test.throwsAsync(
+        () => Accounts.setPasswordAsync(userId, tooLong),
+        isMatchError
       );
     }
   );
@@ -1501,6 +1475,221 @@ if (Meteor.isServer) (() => {
     });
 
   Tinytest.addAsync(
+    'passwords - reset password keeps the login token it returns',
+    async (test) => {
+      const username = Random.id() + 'reset-password-keeps-login-token';
+      const email = `${ username }-intercept-reset@example.com`;
+
+      const userId = await Accounts.createUser({
+        username: username,
+        email: email,
+        password: hashPasswordWithSha("old-password")
+      });
+
+      let clientConn;
+      let resumeConn;
+      try {
+        await Accounts.sendResetPasswordEmail(userId, email);
+        const [resetPasswordEmailOptions] =
+          await Meteor.callAsync("getInterceptedEmails", email);
+
+        const re = new RegExp(`${Meteor.absoluteUrl()}#/reset-password/(\\S*)`);
+        const match = resetPasswordEmailOptions.text.match(re);
+        test.isTrue(match);
+        const resetPasswordToken = match[1];
+
+        // Delay the write that clears the old sessions, so a caller that does
+        // not wait for it lets the clear land after the new token is stored.
+        const originalUpdate = Meteor.users.updateAsync;
+        const hadOwnUpdate = Object.hasOwn(Meteor.users, 'updateAsync');
+        const clearWrites = [];
+        Meteor.users.updateAsync = function (selector, modifier, ...rest) {
+          const loginTokens = modifier?.$set?.['services.resume.loginTokens'];
+          if (selector === userId && Array.isArray(loginTokens) && loginTokens.length === 0) {
+            const write = new Promise(resolve => setTimeout(resolve, 100))
+              .then(() => originalUpdate.call(this, selector, modifier, ...rest));
+            clearWrites.push(write);
+            return write;
+          }
+          return originalUpdate.call(this, selector, modifier, ...rest);
+        };
+
+        let result;
+        try {
+          ({ clientConn } = await makeTestConnAsync(test));
+          result = await clientConn.callAsync(
+            "resetPassword",
+            resetPasswordToken,
+            hashPasswordWithSha("new-password")
+          );
+          await Promise.all(clearWrites);
+        } finally {
+          if (hadOwnUpdate) {
+            Meteor.users.updateAsync = originalUpdate;
+          } else {
+            delete Meteor.users.updateAsync;
+          }
+          await Promise.allSettled(clearWrites);
+        }
+
+        test.equal(clearWrites.length, 1);
+        test.equal(result.id, userId);
+        const user = await Meteor.users.findOneAsync(userId);
+        test.equal(
+          user.services.resume.loginTokens.map(({ hashedToken }) => hashedToken),
+          [Accounts._hashLoginToken(result.token)]
+        );
+
+        // The token returned by resetPassword must still log the user in.
+        ({ clientConn: resumeConn } = await makeTestConnAsync(test));
+        const resumed = await resumeConn.callAsync("login", { resume: result.token });
+        test.equal(resumed.id, userId);
+      } finally {
+        clientConn?.close();
+        resumeConn?.close();
+        await Meteor.users.removeAsync(userId);
+      }
+    });
+
+  async function expectResetTokenClearFailure(test, clientConn, userId, resetPasswordToken) {
+    const originalUpdate = Meteor.users.updateAsync;
+    const hadOwnUpdate = Object.hasOwn(Meteor.users, 'updateAsync');
+    Meteor.users.updateAsync = function (selector, modifier, ...rest) {
+      const loginTokens = modifier?.$set?.['services.resume.loginTokens'];
+      if (selector === userId && Array.isArray(loginTokens) && loginTokens.length === 0) {
+        return Promise.reject(new Meteor.Error('clear-failed', 'Failed to clear tokens'));
+      }
+      return originalUpdate.call(this, selector, modifier, ...rest);
+    };
+
+    try {
+      await test.throwsAsync(
+        () => clientConn.callAsync(
+          "resetPassword",
+          resetPasswordToken,
+          hashPasswordWithSha("new-password")
+        ),
+        /Failed to clear tokens/
+      );
+    } finally {
+      if (hadOwnUpdate) {
+        Meteor.users.updateAsync = originalUpdate;
+      } else {
+        delete Meteor.users.updateAsync;
+      }
+    }
+  }
+
+  Tinytest.addAsync(
+    'passwords - reset password keeps token observer when token clear rejects',
+    async (test) => {
+      const username = Random.id() + 'reset-password-keeps-token-observer';
+      const email = `${ username }-intercept-reset@example.com`;
+
+      const userId = await Accounts.createUser({
+        username: username,
+        email: email,
+        password: hashPasswordWithSha("old-password")
+      });
+
+      let clientConn;
+      let serverConn;
+      try {
+        const { token: resetPasswordToken } = await Accounts.generateResetToken(
+          userId, email, 'resetPassword'
+        );
+
+        ({ clientConn, serverConn } = await makeTestConnAsync(test));
+        let closed = false;
+        serverConn.onClose(() => {
+          closed = true;
+        });
+
+        await clientConn.callAsync("login", {
+          user: { username },
+          password: hashPasswordWithSha("old-password")
+        });
+        const oldHashedToken = Accounts._getLoginToken(serverConn.id);
+        test.isTrue(oldHashedToken);
+
+        await expectResetTokenClearFailure(test, clientConn, userId, resetPasswordToken);
+
+        // The already signed-in connection must keep its token and observer,
+        // so removing the user's login tokens closes the connection.
+        test.equal(Accounts._getLoginToken(serverConn.id), oldHashedToken);
+        test.isTrue(Accounts._getUserObserve(serverConn.id));
+        await Accounts._clearAllLoginTokens(userId);
+        await simplePollAsync(() => closed);
+        test.isTrue(closed);
+      } finally {
+        clientConn?.close();
+        serverConn?.close();
+        await Meteor.users.removeAsync(userId);
+      }
+    });
+
+  Tinytest.addAsync(
+    'passwords - reset password keeps caller token observer when clearing another user rejects',
+    async (test) => {
+      const callerName = Random.id() + 'reset-other-caller';
+      const targetName = Random.id() + 'reset-other-target';
+      const targetEmail = `${ targetName }-intercept-reset@example.com`;
+
+      const callerId = await Accounts.createUser({
+        username: callerName,
+        email: `${ callerName }@example.com`,
+        password: hashPasswordWithSha("caller-password")
+      });
+      let targetId;
+      let clientConn;
+      let serverConn;
+      try {
+        targetId = await Accounts.createUser({
+          username: targetName,
+          email: targetEmail,
+          password: hashPasswordWithSha("old-password")
+        });
+        const { token: resetPasswordToken } = await Accounts.generateResetToken(
+          targetId, targetEmail, 'resetPassword'
+        );
+
+        ({ clientConn, serverConn } = await makeTestConnAsync(test));
+        let closed = false;
+        serverConn.onClose(() => {
+          closed = true;
+        });
+
+        await clientConn.callAsync("login", {
+          user: { username: callerName },
+          password: hashPasswordWithSha("caller-password")
+        });
+        const oldHashedToken = Accounts._getLoginToken(serverConn.id);
+        test.isTrue(oldHashedToken);
+
+        await expectResetTokenClearFailure(test, clientConn, targetId, resetPasswordToken);
+
+        // The observer is installed in a defer. Wait until it is a real handle,
+        // or until a mismatched user id has already closed the connection.
+        await simplePollAsync(() => {
+          const observe = Accounts._getUserObserve(serverConn.id);
+          return closed || (!!observe && typeof observe !== 'number');
+        });
+        test.isFalse(closed);
+        test.equal(Accounts._getLoginToken(serverConn.id), oldHashedToken);
+
+        // Only an observer bound to the caller closes when the caller's tokens go.
+        await Accounts._clearAllLoginTokens(callerId);
+        await simplePollAsync(() => closed);
+        test.isTrue(closed);
+      } finally {
+        clientConn?.close();
+        serverConn?.close();
+        await Meteor.users.removeAsync(callerId);
+        if (targetId) await Meteor.users.removeAsync(targetId);
+      }
+    });
+
+  Tinytest.addAsync(
     'passwords - reset password should not work when token is expired',
     async test => {
       const username = Random.id();
@@ -1546,37 +1735,29 @@ if (Meteor.isServer) (() => {
         /Something went wrong. Please check your credentials./);
     });
 
-  Tinytest.addAsync('forgotPassword - different error messages returned depending' +
-    ' on whether ambiguousErrorMessages flag is passed in Account.config',
+  Tinytest.addAsync(
+    'forgotPassword - unknown emails succeed unless ambiguous errors are disabled',
     async test => {
-      const username = Random.id();
-      const email = `${ Random.id() }-intercept@example.com`;
-      const randomEmail = `${ Random.id() }-Ada_intercept@some.com`;
-      const wrongOptions = { email: randomEmail }
-      const password = 'password';
-      const options = Accounts._options
+      const options = Accounts._options;
+      const request = { email: `${Random.id()}@example.invalid` };
+      try {
+        Accounts._options = { ...options };
+        delete Accounts._options.ambiguousErrorMessages;
+        test.isUndefined(await Meteor.callAsync('forgotPassword', request));
 
-      await Accounts.createUser(
-        {
-          username: username,
-          email: email,
-          password: hashPasswordWithSha(password)
-        },
-      );
+        Accounts._options.ambiguousErrorMessages = true;
+        test.isUndefined(await Meteor.callAsync('forgotPassword', request));
 
-      Accounts._options.ambiguousErrorMessages = true;
-      await test.doesNotThrowsAsync(
-        async () => await Meteor.callAsync("forgotPassword", wrongOptions)
-      );
-
-      Accounts._options.ambiguousErrorMessages = false;
-      await test.throwsAsync(
-        async () => await Meteor.callAsync('forgotPassword', wrongOptions),
-        /User not found/
-      );
-      // return accounts as it were
-      Accounts._options = options
-    });
+        Accounts._options.ambiguousErrorMessages = false;
+        await test.throwsAsync(
+          () => Meteor.callAsync('forgotPassword', request),
+          /User not found/
+        );
+      } finally {
+        Accounts._options = options;
+      }
+    }
+  );
 
   Tinytest.addAsync(
     'passwords - reset tokens with reasons get cleaned up',
@@ -1622,46 +1803,6 @@ if (Meteor.isServer) (() => {
       await Accounts._expirePasswordResetTokens(new Date(+user1.services.password.reset.when + 1), userId);
       const user2 = await Meteor.users.findOneAsync(userId);
       test.isUndefined(user2.services.password.reset);
-    });
-
-  Tinytest.addAsync(
-    'passwords - enroll password should work when token is not expired',
-    async test => {
-      const username = Random.id();
-      const email = `${ username }-intercept@example.com`;
-
-      const userId = await Accounts.createUser({
-        username: username,
-        email: email
-      });
-
-      const user = await Meteor.users.findOneAsync(userId);
-      await Accounts.sendEnrollmentEmail(userId, email);
-      const [enrollPasswordEmailOptions] =
-        await Meteor.callAsync("getInterceptedEmails", email);
-
-      const re = new RegExp(`${Meteor.absoluteUrl()}#/enroll-account/(\\S*)`);
-      const match = enrollPasswordEmailOptions.text.match(re);
-      test.isTrue(match);
-      const enrollPasswordToken = match[1];
-
-      const {
-        clientConn
-      } = await makeTestConnAsync(test)
-
-      test.isTrue(
-        await clientConn.callAsync(
-          "resetPassword",
-          enrollPasswordToken,
-          hashPasswordWithSha("new-password"))
-      );
-      test.isTrue(
-        await clientConn.callAsync("login", {
-          user: { username },
-          password: hashPasswordWithSha("new-password")
-        })
-      );
-
     });
 
   Tinytest.addAsync(

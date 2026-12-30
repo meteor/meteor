@@ -7,6 +7,7 @@ Package.registerBuildPlugin({
   name: 'rspack',
   sources: [
     'lib/constants.js',
+    'lib/build-context-files.js',
     'lib/file-extensions.js',
     'lib/dependencies.js',
     'lib/build-context.js',
@@ -15,9 +16,14 @@ Package.registerBuildPlugin({
     'rspack_plugin.js',
   ],
   use: ['modules@0.8.2', 'ecmascript', 'tools-core'],
+  npmDependencies: {
+    ignore: '7.0.5',
+  },
 });
 
 Npm.devDepends({
+  // build-context is also loaded by the package tests outside the build plugin.
+  ignore: '7.0.5',
   // Maintained, drop-in replacement for the unmaintained http-proxy that
   // http-proxy-middleware relied on, which used the deprecated util._extend and
   // legacy url.parse APIs (meteor/meteor#13491).

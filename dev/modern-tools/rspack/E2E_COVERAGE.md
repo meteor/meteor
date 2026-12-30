@@ -18,8 +18,8 @@ own phases. Check each suite's options and assertions for exceptions.
 | **Init** | Copies app, installs deps, adds rspack, generates config |
 | **Run (dev)** | `meteor run` — asserts build artifacts, app loads, client/server hot rebuild |
 | **Run (prod)** | `meteor run --production` — same checks in production mode |
-| **Test** | `meteor test` — runs mocha test driver, verifies test rebuild |
-| **Test once** | `meteor test --once` — runs tests to completion, checks exit code |
+| **Test** | `meteor test` — runs the selected test engine and verifies test rebuild |
+| **Test once** | `meteor test --once` — runs the selected engine to completion and checks exit code |
 | **Build** | `meteor build` — verifies bundle structure (main.js, programs/server, web.browser, web.browser.legacy); shared helpers also boot the built app by default when Mongo is available |
 | **Reset** | `meteor reset` — clears rspack build artifacts, caches, asset/chunk context dirs, and `.meteor/local` subdirectories |
 
@@ -79,6 +79,11 @@ Core React 19 integration with custom Meteor local directory.
 | Unplugin transform + buildDependencies tracking in production | Prod |
 | Custom rspack config (`rspack.config.cjs`) | All |
 | HMR works in dev, disabled in prod | Run, Prod |
+| `ROOT_URL=/live/` prefixes scripts, styles, images, and dynamic chunks | Run, Prod |
+| A standalone `NODE_ENV=development meteor build` served under `/live/` loads its lazy JavaScript chunk from `/live/build-chunks/` (#14744) | Build |
+| Prefixed Rspack WebSocket connects and client edits preserve browser state through HMR | Run |
+| Chunk, asset, and queried hot-update compatibility redirects preserve the prefix | Run |
+| Dynamic import chunk loads through the runtime public path | Run, Prod |
 | Rspack devserver port is released after `SIGTERM` (`regressions/port-cleanup.test.js`) | Run |
 | Rapid server edits during slow startup and shutdown preserve the dev server, apply the final edit, allow a later client refresh, and can replace an app that stops answering IPC (`regressions/rapid-server-restarts.test.js`, #14755) | Run |
 | `--port` with a host prefix derives a valid rspack devserver port (`regressions/host-prefixed-port.test.js`) | Run |
@@ -94,16 +99,23 @@ Full-featured React Router app with custom packages, Less, and advanced rspack c
 | `METEOR_PACKAGE_DIRS` custom packages dir | All (env prefix) |
 | `babel-plugin-react-compiler` configuration loads on first compilation | Init, Prod |
 | 404 page routing (renders "Page Not Found") | Run, Prod |
-| Less stylesheet support (`white-space: break-spaces`) | Run, Prod |
+| Less stylesheet support through Rspack without the Meteor `less` package (`white-space: break-spaces`) | Run, Prod |
+| Imported nested Less is Rspack-owned and absent from Meteor's merged stylesheet | Run, Prod |
 | `meteor.modules` config styles (`align-content: center`) | Run, Prod |
 | Custom HTML meta tags (`theme-color`) | Run, Prod |
 | Default + custom package loading | Run |
 | `resolve.extensions` loading (`.jsx`) | Run |
 | `rspack.config.override.js` custom plugin loading | Run, Test, Build |
 | User-level `devServer.onListening` composed with meteor-rspack default | Run |
+| Warnings identify the excluded file, importer and target bundle for both app directory rules | Init |
+| Extensionless imports keep shared `client.js` and `server.js` files beside same-named directories in both bundles without warnings | Init, Prod, Build |
+| Shared imports include nested `server/` code only in the server bundle and `client/` code only in the client bundle | Prod, Build |
+| Final modern and legacy browser programs, including lazy JavaScript, and the server program retain only the matching `Meteor.isClient` or `Meteor.isServer` block marker | Build |
 | React + TSX environment detection | Run, Prod, Test, Build |
+| Full-app tests after development exclude stale run-mode HTML and report zero client/server failures | Test once |
 | Full-app test mode (`--full-app`) | Test |
 | Static assets in bundle (png, md) | Build |
+| Native bcrypt executes after installation in the generated deployment bundle | Build |
 | HMR works in dev, disabled in prod | Run, Prod |
 
 Full-app test-once execution also checks that earlier dev/prod builds do not introduce uncaught client errors through stale generated HTML.
@@ -140,10 +152,13 @@ Blaze templating engine integration.
 |----------------|-------|
 | Blaze environment detection (`isBlazeEnabled`) | Run, Prod, Test, Build |
 | HMR disabled (incompatible with Blaze) | Run, Prod |
+| Unimported Blaze templates at one and two nested levels compile and render, including a filename with an apostrophe | Run, Prod |
+| Unimported CSS at one and two nested levels is emitted and applied | Run, Prod |
+| `.meteorignore` excludes nested HTML and CSS from eager Meteor processing | Run, Prod |
 
 ### blaze-router
 
-Focused Blaze and Galvanized Iron Router fixture that exercises the standard E2E lifecycle and reproduces the `meteor test --full-app` regression in [issue #14561](https://github.com/meteor/meteor/issues/14561). It keeps templates and styles in top-level client files; nested eager HTML/CSS coverage remains scoped to [PR #14637](https://github.com/meteor/meteor/pull/14637). FlowRouter Extra remains covered by the existing `full-blaze` fixture because the two routers are alternatives and should not share one runtime app.
+Focused Blaze and Galvanized Iron Router fixture that exercises the standard E2E lifecycle and reproduces the `meteor test --full-app` regression in [issue #14561](https://github.com/meteor/meteor/issues/14561). It keeps templates and styles in top-level client files; the basic Blaze fixture covers nested eager HTML and CSS. FlowRouter Extra remains covered by the existing `full-blaze` fixture because the two routers are alternatives and should not share one runtime app.
 
 | What is covered | Phase |
 |----------------|-------|
@@ -161,7 +176,10 @@ Focused Blaze and Galvanized Iron Router fixture that exercises the standard E2E
 | Client-side app test executes instead of reporting a false zero-test success | Test once |
 | Rspack client boot marker is packaged in the deployable browser program | Build |
 | Concurrent development and full-app test commands preserve the development `.cjs` bundle | Run, Test |
-| Normal and full-app tests use isolated `_build/test` and `_build/app-test` module directories in both startup orders | Test |
+| A concurrent regular test run preserves the rebuilt development scaffold and its lazy-package HTTP route | Run, Test once |
+| Transient test drivers leave the app's `.meteor/versions` unchanged while the development server stays responsive | Run, Test, Test once |
+| A shared source edit reruns watch-mode tests and updates the concurrent app response without rewriting `.meteor/versions` | Run, Test |
+| Normal and full-app tests use isolated `_build/test` and `_build/app-test` module directories and persistent caches in both startup orders. The full-app Blaze client renders after switching modes with warm caches. | Test |
 | Full-app tests build and execute the app client with no `testModule` or a server-only `testModule` | Test |
 
 ### full-blaze
@@ -172,8 +190,12 @@ Full Blaze app with an `imports/` structure and regular `meteor test` coverage. 
 |----------------|-------|
 | Blaze environment detection | Run, Prod, Test, Build |
 | `imports/api/` test path structure | Test |
+| Unimported nested Less is emitted by the existing Meteor `less` compiler | Run, Prod |
+| `.meteorignore` excludes nested Less from runtime output and Meteor's merged stylesheet | Run, Prod |
 | Regular test mode (`meteor test`, without `--full-app`) | Test, Test once |
 | FlowRouter Extra route renders the Blaze home template | Run, Prod |
+| FlowRouter dynamic imports defer compiled HTML download and registration until navigation, with templates ready before the controller executes (#14803); includes a default-bundler control and Rspack eager/lazy watch transitions | Run, Prod |
+| Route-lazy Blaze templates load and render in a built Rspack app | Build (boot) |
 | HMR disabled (incompatible with Blaze) | Run, Prod |
 
 ### typescript
@@ -189,6 +211,8 @@ TypeScript with SCSS, type checking, `.ts` rspack config, and `.ts` SWC config.
 | Custom asset/chunk context dirs (`assets`, `chunks`) | All |
 | Explicit `meteor types` command generates native package declarations before app startup | Init |
 | SCSS styles support (`white-space: break-spaces`) | Run, Prod |
+| Imported nested SCSS is Rspack-owned while unimported nested SCSS remains Meteor-owned | Run, Prod |
+| `.meteorignore` excludes nested SCSS from both runtime output and Meteor's merged stylesheet | Run, Prod |
 | TypeScript + TSX environment detection | Run, Prod, Test, Build |
 | Portable build (Meteor.isDevelopment/isProduction not defined) | Run, Prod, Build |
 | `Meteor.extendSwcConfig` with path aliases (`@ui/*`, `@api/*`) | All |
@@ -227,15 +251,19 @@ CoffeeScript language support.
 
 ### vue
 
-Vue.js framework with Tailwind CSS, CSS auto-delegation, and `meteor.modules` config.
+Vue.js framework with Tailwind CSS, exact CSS delegation, and `meteor.modules` config.
 
 | What is covered | Phase |
 |----------------|-------|
 | Vue single-file components | All |
 | Tailwind CSS styles (`.p-8` padding) | Run, Prod |
-| CSS auto-delegation (`client/main.css` processed by Rspack, not Meteor) | All |
-| `meteor.modules` config preserves `client/meteor.css` for Meteor processing | All |
-| Rspack CSS + Meteor CSS coexistence in same entry folder | All |
+| Deep custom client entrypoint (`client/browser/entry/main.js`) | All |
+| Nested `static-html` is loaded below the custom entrypoint | Run, Prod |
+| Exact CSS delegation keeps imported nested CSS in Rspack and unimported nested CSS in Meteor | Run, Prod |
+| Generated `merged-stylesheets.css` confirms compiler ownership without duplicate output | Run, Prod |
+| `meteor.modules` preserves an explicit CSS file for Meteor processing | Run, Prod |
+| `.meteorignore` excludes nested HTML and CSS below the custom entrypoint | Run, Prod |
+| Imported CSS updates through HMR without reloading the page | Run |
 | HMR works in dev, disabled in prod | Run, Prod |
 
 ### solid
@@ -380,6 +408,85 @@ Minimal top-level await fixture.
 | Exit-code-zero `0 passing` regression is rejected by explicit `1 passing` assertion | Test once |
 | Absolute project paths containing a `private` segment still discover eager tests ([#14688](https://github.com/meteor/meteor/issues/14688)) | Test once |
 
+### rspack-rstest
+
+Focused Rspack 2.2.7 + Rstest 1.0.1 integration fixture. Unlike framework
+fixtures, this app uses a dedicated command matrix rather than the common
+run/build lifecycle helper.
+
+- Fixture: `tools/e2e-tests/apps/rspack-rstest/`
+- Suite: `tools/e2e-tests/rstest.test.js`
+- Focused run: `tools/e2e-tests/node_modules/.bin/jest --config tools/e2e-tests/jest.config.js --runInBand --no-watchman tools/e2e-tests/rstest.test.js`
+
+Verified coverage:
+
+| What is covered | Scenario |
+|----------------|----------|
+| `meteor test` automatically selects Rstest from the Atmosphere capability | Pure/runtime server |
+| One Rspack dependency graph routes colocated tests by direct/transitive `@rstest/*` and `meteor/*` signals; global APIs and server-only Mongo use filename opt-ins without directory ownership | Smart-routing fixture lane |
+| Exact routing manifests keep native Rstest selection, Meteor server/client eager entries, and user config projects disjoint; incompatible runtime markers fail before execution | Unit characterization, smart-routing fixture lane |
+| One test-only `rstest` package owns runtime plus isolated `tooling/` provider; no second Atmosphere support package is required | Fixture init, automatic selection, runtime |
+| Local npm mirror packs `@meteorjs/rspack` and `@meteorjs/rstest` as regular app installs without global npm state or source-tree dependency leakage | Fixture init |
+| Atmosphere-owned bootstrap installs only `@meteorjs/rstest`, `@rstest/core`, and `@rstest/adapter-rspack`; fixture explicitly owns jsdom, Browser Mode, coverage, and Playwright dependencies | Fixture init, all optional lanes |
+| Optional capability preflight resolves dependencies from project, never installs them, and provides npm/browser installation guidance when selected capability is missing | Unit characterization, fixture dependency policy |
+| Dynamic `@meteorjs/rstest.defineConfig(context)` receives command, roots, server/client selection, and architecture data | Pure server/client |
+| Native Rstest uses `@rstest/adapter-rspack` with shared SWC, aliases/fallbacks, CSS/assets, Meteor compile-time defines, and compatible `tools.rspack` composition | Pure server/client, Browser Mode, unit characterization |
+| Native `rs.mock` hoisting and `rs.fn` use upstream Rstest under Meteor's projected Rspack config; supervised Rstest owns `NODE_ENV=test` instead of inheriting Meteor CLI's production environment | Pure server, process characterization |
+| Inline, committed external, and committed file snapshots; mismatch exits nonzero, `--update-snapshots` rewrites the temporary snapshot, and a clean rerun passes | Pure server, snapshot update |
+| `--coverage` instruments imported Rspack source and writes a parsed Istanbul JSON report | Pure server, native coverage |
+| One Istanbul report merges positive counters from native Rspack, Meteor-runtime server/client, a local Atmosphere package, and a Playwright-only click-triggered dynamic import on the full-app page. With `--reporters=verbose`, the dedicated worker runs the shared test exactly once on each side and the external result reaches Meteor. | Unified coverage, test once |
+| Coverage remains one report with `--runtime-workers 2`; `test-packages --once --coverage` attributes the physical local package source | Runtime-worker/package coverage, test once |
+| Passing and impossible thresholds preserve exit precedence; `reportOnFailure` writes the report, while coverage-disabled hosts expose neither report nor sentinel | Coverage policy, test once |
+| jsdom client project | Client-only |
+| Real Chromium Browser Mode with semantic locators, imported CSS, a real click/state update, auto-waiting assertions, and an inline DOM snapshot | Browser project, client-only |
+| Meteor-runtime server resolves `meteor/*`, Atmosphere packages, and MongoDB | Server runtime |
+| Tool-side provider selects Atmosphere `rstest` as its host driver adapter, so async server startup hooks settle before tests and `Meteor.isPackageTest` remains true | Runtime/package lifecycle |
+| Native `describe.concurrent` and Meteor-runtime `describe.concurrent` overlap cases, honor inherited scheduling, stop at config-derived `maxConcurrency: 2`, and wait at explicit `.sequential` barriers | Native/runtime concurrency |
+| Meteor-runtime concurrent cases retain one real Meteor process/database while hooks and structured results remain suite-owned and declaration-ordered | Runtime concurrency |
+| `--runtime-workers 2` evaluates Rstest planning once, prepares Meteor packages once, partitions exact server files, and starts two isolated Rspack/Meteor hosts on deterministic proxy/Mongo port pairs | Runtime worker pool |
+| Two hosts insert the same `_id` into the same named collection, proving distinct local Mongo databases; worker IDs and prefixed output identify each process. Repeated runs keep temporary worker paths out of `.gitignore`. | Runtime worker isolation |
+| Worker results aggregate in stable order; two passes exit `0`, while one transported assertion failure preserves its sibling and exits `1` | Runtime worker aggregation |
+| Default Meteor-runtime output reports each app-relative runtime file with colored Rstest-style status/count rows and `Test Files`/`Tests` totals; passing case names, reporter-added worker labels, and machine frames stay hidden, while failures retain name/message/stack | Runtime server/client/filter/failure |
+| Client executor submits without browser-console duplication; external E2E remains owned by native Rstest reporting | Client-only, full-app E2E |
+| `meteor test --verbose` (or persistent `meteor.verbose`) adds runtime case rows/durations and worker attribution while ownership routing and raw protocol JSON stay hidden | Runtime watch |
+| Native `-- --reporters=verbose` adds case rows/durations and parallel worker attribution without generic Meteor diagnostics, Rstest ownership chatter, or `[Meteor-Rstest]` frames | Runtime server failure and worker failure |
+| Exact `METEOR_RSTEST_DEBUG=1` opt-in exposes generation-bound `[Meteor-Rstest]` frames for protocol diagnosis | Runtime debug |
+| Runtime-worker children emit no result summary; parent prints one per-file aggregate for success or sibling-preserving failure without adding worker labels unless verbose | Runtime worker pool |
+| `--server-only` and `--client-only` exclude opposite native/runtime sides | Side selection |
+| `--test-name-pattern` reaches the Meteor-runtime executor and reports filtered cases as skipped | Runtime filter |
+| `--test-file` emits an exact runtime manifest and compiles only matching Meteor files | Runtime file filter |
+| Meteor-runtime client runs inside the real Meteor browser and returns versioned results | Client-only |
+| Client runtime with no supported desktop architecture fails instead of passing an empty result | Selection safety |
+| Full-app external E2E imports project-owned `@rstest/playwright` directly against Meteor-owned lifecycle | Full-app E2E |
+| Full-app Meteor runtime keeps ordinary `*.test.*` discovery while loading app entry | Full-app runtime |
+| Explicit `--driver-package meteortesting:mocha` preserves callback `done` and Mocha `this.timeout` semantics | Driver compatibility |
+| `meteor test-packages` auto-selects from strong `Package.onTest` dependency metadata | Package tests |
+| Package test-only unibuilds execute on server and client through Isobuild/Atmosphere resolution | Package tests |
+| Outside-app `meteor test-packages /absolute/package/path` bootstraps exact npm coordinator dependencies into the generated harness | Package tests outside app |
+| `meteor.autoInstallDeps: false` prevents Rstest/Rspack dependency installation and fails with the missing dependency | Package dependency policy |
+| Separate Rstest-owned and Tinytest-owned packages in one command fail nonzero before build; no partial or empty pass | Package ownership |
+| One package declaring both Rstest and Tinytest fails before provider installation/build, names both registries, and prints exact Rstest-migration and legacy-driver commands | Same-package migration safety |
+| Missing files, empty generated projects, project/side conflicts, and E2E without full-app fail nonzero | Selection safety |
+| Server/client/external results aggregate through authenticated versioned transports and determine process exit; diagnostic machine frames are debug-only | Runtime and E2E |
+| External JSON reporting preserves real Rstest case names, counts, durations, and errors | Full-app E2E |
+| Native Rstest watch stays supervised by Meteor and recovers after an imported dependency fails and is fixed | Native watch |
+| Runtime watch rebuild follows imported dependency changes, reports a failure, and recovers after the dependency is fixed without leaking transport payloads | Runtime watch |
+| Transported runtime assertion failure retains case name and exits nonzero | Runtime failure |
+| Native Rstest roots are excluded from Meteor eager discovery; runtime roots are excluded from native Rstest discovery | All |
+
+Deliberate non-claims keep this fixture focused:
+
+| Not covered by this app | Current boundary |
+|-------------------------|------------------|
+| Running Tinytest or Mocha cases through Rstest | Legacy registries keep their real driver semantics; no compatibility adapter or merged result stream is claimed |
+| Firefox/WebKit Browser Mode matrix | Chromium proves Browser Mode integration; upstream browser matrix belongs to Rstest/Playwright |
+| React/Vue/Svelte component matrices under Rstest | Existing framework apps cover Rspack integration; this fixture covers engine and Meteor lifecycle boundaries |
+| Runtime snapshots, runtime module-mock hoisting, and general runtime sharding | Coverage is proven across two server workers; the remaining features are not claimed yet |
+| Client/browser, watch, full-app, package-test, driver, and external-Mongo runtime worker pools | Initial `--runtime-workers` slice requires `meteor test --once --server-only` and keeps all other routes unchanged |
+| Adding, renaming, or removing test files during one native watch process | Current Rstest 0.11 collection does not rediscover changed test inventory; restart `meteor test` after inventory or ownership changes |
+| `web.browser.legacy` and `web.cordova` runtime execution | Current executor contract covers server and `web.browser` |
+| Visual screenshot baselines | DOM snapshots and real interaction are covered without platform-sensitive image baselines |
+
 ---
 
 ## Skeletons
@@ -428,7 +535,7 @@ These dependencies are installed only in the temporary variant used by `regressi
 |---------|--------|
 | `s3mini` | ESM-only package (no CJS fallback) |
 | `@modelcontextprotocol/sdk/client/streamableHttp.js` | ESM subpath export (deep path into ESM package) |
-| `bcrypt` | Native Node.js bindings (compiled C++ addon) |
+| `bcrypt` | Runs with the default server externals in development and with opt-in native addon detection in the installed production bundle |
 | `puppeteer` | Large ESM-compatible package with complex dependency tree (`server/browser-tests/browser.app-test.js`) |
 
 ### monorepo (`apps/monorepo/app/`)
@@ -484,6 +591,10 @@ Where each feature is tested across apps and skeletons.
 | Feature | Apps | Skeletons |
 |---------|------|-----------|
 | HMR (dev) | react, react-router, babel, coffeescript, vue, solid, svelte, monorepo, pnpm-monorepo, typescript | typescript |
+| `ROOT_URL` path-prefix routing | react | |
+| HMR below a `ROOT_URL` prefix without a full-page reload | react | |
+| Dynamic chunk public path | react | |
+| Compatibility redirects with query strings | react | |
 | HMR disabled (prod) | all apps with HMR | |
 | HMR incompatible | blaze, full-blaze | |
 | Custom rspack config | react (.cjs), react-router, babel (.mjs), monorepo (.cjs), typescript (.ts) | |
@@ -495,8 +606,8 @@ Where each feature is tested across apps and skeletons.
 | Custom env vars | react (METEOR_LOCAL_DIR), react-router (METEOR_PACKAGE_DIRS), server-only regression (absolute external METEOR_LOCAL_DIR) | |
 | Path-prefixed `ROOT_URL` (`ROOT_URL_PATH_PREFIX`) | | blaze |
 | Static asset bundling | react-router, monorepo (png, md, icon, manifest) | |
-| Less styles | react-router | |
-| SCSS styles | typescript | |
+| Less styles and exact nested ownership | react-router (Rspack), full-blaze (Meteor) | |
+| SCSS styles and exact nested ownership | typescript | |
 | Tailwind CSS | vue (PostCSS) | tailwind |
 | PWA (manifest, service worker, offline app shell) | | pwa |
 | Image asset loading | react | |
@@ -523,6 +634,27 @@ Where each feature is tested across apps and skeletons.
 | pnpm workspace (`workspace:*` packages, `corepack pnpm install`) | pnpm-monorepo | pnpm |
 | Transitive npm dependency resolution (pnpm store) | pnpm-monorepo | pnpm |
 | First-compilation process failure | server-only | |
+| Rstest automatic engine selection | rspack-rstest | |
+| Dynamic Meteor Rstest config context | rspack-rstest | |
+| Rstest native Node/jsdom projects | rspack-rstest | |
+| Rstest Browser Mode locators, interaction, and snapshots (Chromium) | rspack-rstest | |
+| Rstest Playwright full-app E2E | rspack-rstest | |
+| Rstest snapshots (inline, external, file) | rspack-rstest | |
+| Rstest snapshot mismatch/update/recheck lifecycle | rspack-rstest | |
+| Rstest native Istanbul coverage report | rspack-rstest | |
+| Unified Rstest Istanbul coverage across native, Meteor server/client, Atmosphere package, worker, and Playwright full-app lanes | rspack-rstest | |
+| Meteor-runtime Rstest server/client | rspack-rstest | |
+| Rstest runtime name filtering | rspack-rstest | |
+| Atmosphere package and MongoDB runtime resolution | rspack-rstest | |
+| Isolated multi-host Meteor runtime workers and result aggregation | rspack-rstest | |
+| `test-packages` Rstest capability and test-only unibuilds | rspack-rstest | |
+| Explicit real-Mocha compatibility route | rspack-rstest | |
+| Full-app ordinary Rstest runtime discovery | rspack-rstest | |
+| Exact runtime `--test-file` manifest | rspack-rstest | |
+| Empty-selection and mixed-package false-green guards | rspack-rstest | |
+| Same-package provider/legacy-registry conflict diagnostics | rspack-rstest | |
+| Rstest dependency auto-install opt-out | rspack-rstest | |
+| Per-file Rstest-style Meteor runtime reporting and `meteor.verbose` worker diagnostics | rspack-rstest | |
 | Full-app test mode | react-router, blaze-router, tla | |
 | Concurrent Rspack mode isolation | blaze-router | |
 | Full-app client without a client test module | blaze-router | |
@@ -534,7 +666,11 @@ Where each feature is tested across apps and skeletons.
 | Source-map paths, contents, exact breakpoint/step/exception locations, lazy code, and rebuilds | source-maps | |
 | Modern, legacy, and Cordova web source maps in built output | source-maps | |
 | `Meteor.extendSwcConfig` (path aliases) | typescript | |
-| CSS auto-delegation (entry folder filtering) | vue | |
+| Exact stylesheet delegation | react-router (Less), typescript (SCSS), vue (CSS) | |
+| Deep custom client entrypoint | vue | |
+| Nested eager static HTML | vue | |
+| Nested eager Blaze templates | blaze | |
+| Nested eager stylesheets | blaze (CSS), full-blaze (Less), typescript (SCSS), vue (CSS) | |
 | `meteor.modules` config (preserve files for Meteor) | react-router, vue | |
 | `meteor reset` cleanup | apps using the shared lifecycle tests | all skeletons |
 | Skeleton creation | | all 16 tested skeletons |
@@ -543,6 +679,7 @@ Where each feature is tested across apps and skeletons.
 | ESM-only packages | react-router, monorepo, babel | |
 | ESM subpath exports | react-router, babel | |
 | Native bindings (C++ addon) | react-router | |
+| Native detection false-positive override (`compileWithRspack`) | react-router | |
 | `node:` protocol imports | monorepo, typescript | |
 | Untranspiled npm deps (`compileWithRspack`) | monorepo | |
 | Worker resolution (`compileWithMeteor`) | monorepo | |
@@ -561,3 +698,5 @@ Where each feature is tested across apps and skeletons.
 | Boot built bundle (`node main.js`) to test assets | assets | |
 | Rspack static-file failures and bounded manifest state | assets | |
 | Production cleanup preserves source assets, symlinks and other output contexts under `build` ancestors (#14871) | assets | |
+
+The React Router fixture includes a JavaScript-only package with a `binding.gyp` native detection marker. It forces that package through `Meteor.compileWithRspack`, executes it in development and production, and verifies that its source marker is present in the generated server bundle. This proves that the helper changes bundling behavior rather than only changing detector output.

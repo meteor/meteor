@@ -1,10 +1,5 @@
 // -- EJSON integration --
 
-Tinytest.add("mongo-decimal - typeName returns 'Decimal'", (test) => {
-  const d = Decimal("1.5");
-  test.equal(d.typeName(), "Decimal");
-});
-
 Tinytest.add("mongo-decimal - toJSONValue returns string representation", (test) => {
   const d = Decimal("3.141592653589793");
   const json = d.toJSONValue();

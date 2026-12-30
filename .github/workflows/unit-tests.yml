@@ -1,6 +1,7 @@
 name: Unit Tests
 
 on:
+  workflow_call:
   pull_request:
     paths:
       - 'tools/**'
@@ -10,9 +11,16 @@ on:
       - 'npm-packages/meteor-rspack/**'
       - 'packages/rspack/**'
       - 'packages/tools-core/**'
-      - 'npm-packages/meteor-rspack/**'
+      - 'packages/rstest/**'
+      - 'packages/babel-compiler/**'
+      - 'npm-packages/meteor-rstest/**'
+      - 'packages/dynamic-import/**'
+      - 'packages/modules-runtime/package.js'
       - 'package.json'
+      - 'package-lock.json'
       - '.github/workflows/unit-tests.yml'
+      - '.github/workflows/cleanup-runners.yml'
+      - '.github/scripts/run-self-hosted-runner-cleanup.js'
   push:
     branches:
       - devel
@@ -21,22 +29,33 @@ concurrency:
   group: unit-tests-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Unit Tests
-    runs-on: ubuntu-latest
+    uses: ./.github/workflows/run-linux-check-in-docker.yml
+    with:
+      image: node:26-bookworm
+      command: |
+        npm run test:self-hosted-runner-cleanup
+        npm run test:dynamic-import
+        npm run install:unit
+        npm run test:unit
+        npm install --prefix npm-packages/meteor-rspack --ignore-scripts --omit=peer --package-lock=false
+        node --test npm-packages/meteor-rspack/test/*.test.js
 
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 26.x
-
-      - name: Install unit test deps
-        run: npm run install:unit
-
-      - name: Run unit tests
-        run: npm run test:unit
+  rstest:
+    name: Rstest and Rspack unit tests
+    uses: ./.github/workflows/run-linux-check-in-docker.yml
+    with:
+      image: node:24-bookworm
+      command: |
+        npm ci
+        npm ci --prefix npm-packages/meteor-rspack
+        npm ci --prefix npm-packages/meteor-rstest --legacy-peer-deps
+        npm install --prefix npm-packages/meteor-rstest --no-save --package-lock=false --install-links=false ./npm-packages/meteor-rspack
+        npm run install:unit
+        npm ci --prefix tools/e2e-tests
+        npm run test:rstest

@@ -1,4 +1,9 @@
 const EXPLICIT_TEST_GROUPS = Object.freeze({
+  // The CI matrix follows this order. Put the longest group in the first batch.
+  regressions: {
+    label: 'Regressions',
+    pattern: '^(?:Regressions / (?!Server Runtime)|Regression /|Rspack bundle probe)',
+  },
   cli: {
     label: 'CLI',
     pattern: '^CLI /',
@@ -51,9 +56,17 @@ const EXPLICIT_TEST_GROUPS = Object.freeze({
     label: 'Server Runtime',
     pattern: '^Regressions / Server Runtime',
   },
-  regressions: {
-    label: 'Regressions',
-    pattern: '^(?:Regressions / (?!Server Runtime)|Regression /|Rspack bundle probe)',
+  rstest: {
+    label: 'Rstest',
+    pattern: '^Meteor \\+ Rstest integration (?!.*(?:coverage|test-packages))',
+  },
+  rstest_coverage: {
+    label: 'Rstest Coverage',
+    pattern: '^Meteor \\+ Rstest integration .*coverage',
+  },
+  rstest_packages: {
+    label: 'Rstest Packages',
+    pattern: '^Meteor \\+ Rstest integration (?!.*coverage).*test-packages',
   },
   solid_svelte: {
     label: 'Solid & Svelte',
@@ -65,11 +78,17 @@ const EXPLICIT_TEST_GROUPS = Object.freeze({
   },
 });
 
-// Passing this through Jest's CLI replaces the config-level ignore list, so
-// preserve the existing apps/ fixture exclusion while also leaving Accounts
-// to its dedicated workflow.
+// Jest CLI ignore patterns replace the config list. Share these exclusions
+// with the direct runner so grouped CI jobs keep fixtures and Node-only tests
+// outside Jest discovery.
+const E2E_TEST_PATH_IGNORE_PATTERNS = Object.freeze([
+  '[/\\\\]apps[/\\\\]',
+  '[/\\\\]scripts[/\\\\]link-modern-tools\\.test\\.js$',
+]);
+
+// Accounts belongs to its dedicated workflow.
 const GROUP_EXCLUDED_TEST_PATH_PATTERN =
-  '(?:[/\\\\]apps[/\\\\]|accounts\\.test\\.js$)';
+  `(?:${[...E2E_TEST_PATH_IGNORE_PATTERNS, 'accounts\\.test\\.js$'].join('|')})`;
 
 function createUncategorizedPattern(groups = EXPLICIT_TEST_GROUPS) {
   const explicitPatterns = Object.values(groups).map(({ pattern }) => {
@@ -91,7 +110,7 @@ const TEST_GROUPS = Object.freeze({
     label: 'Accounts',
     pattern: '^',
     testPathPattern: 'accounts\\.test\\.js$',
-    testPathIgnorePattern: '[/\\\\]apps[/\\\\]',
+    testPathIgnorePattern: E2E_TEST_PATH_IGNORE_PATTERNS.join('|'),
     workflow: 'accounts',
   },
   uncategorized: {
@@ -144,6 +163,7 @@ function getTestGroupMatrix(workflow = 'e2e') {
 
 module.exports = {
   createUncategorizedPattern,
+  E2E_TEST_PATH_IGNORE_PATTERNS,
   EXPLICIT_TEST_GROUPS,
   getGroupJestArgs,
   getTestGroupMatrix,

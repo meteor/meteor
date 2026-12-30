@@ -51,6 +51,7 @@ const {
 const {
   configureMeteorForRspack,
   applyDelegatedExtensions,
+  applyDelegatedFiles,
 } = require('./lib/config');
 
 const {
@@ -78,6 +79,7 @@ const {
   isMeteorAppConfigModernVerbose,
   isMeteorAppNative,
   isMeteorBundleVisualizerProject,
+  setMeteorAppDir,
 } = require('meteor/tools-core/lib/meteor');
 
 const {
@@ -91,14 +93,38 @@ const {
   getYarnCommand,
   isYarnProject,
 } = require('meteor/tools-core/lib/npm');
+const testRunnerBuildOptions = Plugin.getTestRunnerBuildOptions() || {};
+setMeteorAppDir(testRunnerBuildOptions.projectRoot);
+const isTestRunnerDependencyOnly =
+  testRunnerBuildOptions.lifecycle === 'dependencies-only';
+const isTestRunnerRuntime = testRunnerBuildOptions.lifecycle === 'runtime';
+const dependencyOptions = { autoInstall: testRunnerBuildOptions.autoInstall };
+const shouldRunRspackAppLifecycle = isMeteorAppRun() ||
+  isMeteorAppBuild() ||
+  isMeteorAppUpdate() ||
+  isMeteorAppTest() && !isTestRunnerDependencyOnly ||
+  isTestRunnerRuntime;
+const shouldRunRspackCompilerLifecycle = isMeteorAppRun() ||
+  isMeteorAppBuild() ||
+  isMeteorAppTest() && !isTestRunnerDependencyOnly ||
+  isTestRunnerRuntime;
+
+if (isMeteorAppTest() && isTestRunnerDependencyOnly) {
+  try {
+    await ensureRspackInstalled(dependencyOptions);
+  } catch (error) {
+    logError(`Rspack plugin error: ${error.message}`);
+    throw error;
+  }
+}
 
 // Get entry points from Meteor configuration
 let initialEntrypoints;
-if (isMeteorAppRun() || isMeteorAppBuild() || isMeteorAppTest() || isMeteorAppUpdate()) {
+if (shouldRunRspackAppLifecycle) {
   initialEntrypoints = getMeteorInitialAppEntrypoints();
 
   // Check if mainClient and mainServer exist
-  if (!initialEntrypoints?.mainServer) {
+  if (!initialEntrypoints?.mainServer && !isTestRunnerRuntime) {
     logError(`\n┌─────────────────────────────────────────────────`);
     logError(`│ ❌ Missing Required Entry Points`);
     logError(`└─────────────────────────────────────────────────`);
@@ -140,7 +166,8 @@ if (isMeteorAppRun() || isMeteorAppBuild() || isMeteorAppTest() || isMeteorAppUp
     }
 
     // Clean build context files only if they haven't been cleaned yet
-    if (!getGlobalState(GLOBAL_STATE_KEYS.BUILD_CONTEXT_FILES_CLEANED)) {
+    if (!isTestRunnerRuntime &&
+        !getGlobalState(GLOBAL_STATE_KEYS.BUILD_CONTEXT_FILES_CLEANED)) {
       cleanBuildContextFiles();
       setGlobalState(GLOBAL_STATE_KEYS.BUILD_CONTEXT_FILES_CLEANED, true);
     }
@@ -148,11 +175,11 @@ if (isMeteorAppRun() || isMeteorAppBuild() || isMeteorAppTest() || isMeteorAppUp
     // Detect required Rspack deps. The engine in tools-core/lib/deps installs
     // them when `meteor.autoInstallDeps` is enabled (default) or prints a
     // copy-pasteable command when it is set to false.
-    await ensureRspackInstalled();
+    await ensureRspackInstalled(dependencyOptions);
 
     // Check if Rspack React is installed
     if (checkReactInstalled()) {
-      await ensureRspackReactInstalled();
+      await ensureRspackReactInstalled(dependencyOptions);
     }
   } catch (error) {
     logError(`Rspack plugin error: ${error.message}`);
@@ -160,7 +187,7 @@ if (isMeteorAppRun() || isMeteorAppBuild() || isMeteorAppTest() || isMeteorAppUp
   }
 }
 
-if (isMeteorAppRun() || isMeteorAppBuild() || isMeteorAppTest()) {
+if (shouldRunRspackCompilerLifecycle) {
   try {
     // Check if Angular is installed
     checkAngularInstalled();
@@ -175,7 +202,9 @@ if (isMeteorAppRun() || isMeteorAppBuild() || isMeteorAppTest()) {
     ensureRspackConfigExists();
 
     // Configure Meteor settings for Rspack
-    configureMeteorForRspack();
+    configureMeteorForRspack({
+      isTestRunnerHost: isTestRunnerRuntime,
+    });
 
     // Set native mode flag so the server module can skip dev proxy setup
     if (isMeteorAppNative()) {
@@ -247,7 +276,9 @@ if (isMeteorAppRun() || isMeteorAppBuild() || isMeteorAppTest()) {
         waitForFirstCompile: isMeteorAppRun() || isMeteorAppTestWatch(),
         onCompile: (_data, config) => {
           if (config.hasErrors) return;
-          if (config.delegatedExtensions?.length) {
+          if (Array.isArray(config.delegatedFiles)) {
+            applyDelegatedFiles(config.delegatedFiles, { arch: entry.arch });
+          } else if (config.delegatedExtensions?.length) {
             applyDelegatedExtensions(config.delegatedExtensions, { arch: entry.arch });
           }
           if (config.isRebuild) bumpClientRuntimeBuildId(entry.arch);
@@ -307,7 +338,7 @@ if (isMeteorAppRun() || isMeteorAppBuild() || isMeteorAppTest()) {
       );
 
       // When running `meteor test` command
-    } else if (isMeteorAppTest()) {
+    } else if (isMeteorAppTest() || isTestRunnerRuntime) {
       const initialEntrypoints = getMeteorInitialAppEntrypoints();
       const isTestFullApp = isMeteorAppTestFullApp();
 
@@ -377,15 +408,14 @@ if (isMeteorAppRun() || isMeteorAppBuild() || isMeteorAppTest()) {
         // When testModule is specified as a single file or not specified
         // (eager test-file discovery)
       } else {
-        // In --full-app mode the main client module is aliased to the
-        // test-mode run file, so the client bundle must be built even though
-        // no client test entrypoint exists — otherwise `client-rspack.js`
-        // stays the autogenerated placeholder and the browser loads an app
-        // with no client code. A single-file `testModule` already needs the
-        // client bundle for its own reasons; the only case that stays
-        // server-only is a plain (non-full-app) eager `meteor test`.
-        const buildClient = !!initialEntrypoints?.testModule || isTestFullApp;
-
+        const providerTargets = !initialEntrypoints?.testModule &&
+          testRunnerBuildOptions.targets;
+        const buildClient = Boolean(initialEntrypoints?.testModule) ||
+          (providerTargets ? Boolean(providerTargets.client) : isTestFullApp);
+        const buildServer = Boolean(initialEntrypoints?.testModule) ||
+          (providerTargets
+            ? Boolean(providerTargets.server)
+            : true);
         if (buildClient) {
           runRspackBuild({
             isTest: true,
@@ -397,17 +427,23 @@ if (isMeteorAppRun() || isMeteorAppBuild() || isMeteorAppTest()) {
             label: 'Test',
           });
         }
-        runRspackBuild({
-          isTest: true,
-          isTestModule: true,
-          isClient: false,
-          isServer: true,
-          watch: isMeteorAppTestWatch(),
-          onCompile: onCompileServer,
-          label: 'Test',
-        });
+        if (buildServer) {
+          runRspackBuild({
+            isTest: true,
+            isTestModule: true,
+            isClient: false,
+            isServer: true,
+            watch: isMeteorAppTestWatch(),
+            onCompile: onCompileServer,
+            label: 'Test',
+          });
+        }
 
-        const waitTarget = buildClient ? 'both' : 'server';
+        const waitTarget = buildClient && buildServer
+          ? 'both'
+          : buildClient
+            ? 'client'
+            : 'server';
         await waitForFirstCompilation(
           clientFirstCompile,
           serverFirstCompile,

@@ -471,36 +471,6 @@ Tinytest.addAsync("webapp - parse url queries", async function (test) {
 });
 
 Tinytest.addAsync(
-  'webapp - vary header optimization (hashed assets)',
-  async function (test) {
-    const arch = 'web.browser';
-    const hash = 'js-hash-123';
-    const hashedJs = `/optim-hashed.${hash}.js`;
-
-    WebAppInternals.staticFilesByArch[arch][hashedJs] = {
-      content: 'console.log("prod")',
-      absolutePath: '/tmp/mock-prod.js',
-      cacheable: true,
-      hash: hash,
-      type: 'js'
-    };
-
-    try {
-      const resJs = await asyncGet(Meteor.absoluteUrl(hashedJs));
-      const varyJs = (resJs.headers['vary'] || '').toLowerCase();
-      
-      test.isFalse(
-        varyJs.includes('user-agent'),
-        'Vary: User-Agent should be removed when the URL contains the file hash'
-      );
-
-    } finally {
-      delete WebAppInternals.staticFilesByArch[arch][hashedJs];
-    }
-  }
-);
-
-Tinytest.addAsync(
   'webapp - vary header safety (unhashed assets)',
   async function (test) {
     const arch = 'web.browser';

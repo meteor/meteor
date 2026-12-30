@@ -8,12 +8,25 @@ const { getGlobalState, setGlobalState } = require("./global-state");
 // Module identifiers must use '/' regardless of OS.
 const toPosix = (p) => p.replace(/\\/g, '/');
 
+// Scoped to this tools-core package image, including the compiler helpers that
+// import it. Build plugins set this explicitly when compiling a temporary host.
+let meteorAppDir;
+
 /**
- * Returns the current working directory of the Meteor application.
+ * Sets this package image's application root for a compiler host.
+ * Pass undefined when starting an ordinary application build to clear it.
+ * @param {string|undefined} appDir The application directory.
+ */
+export function setMeteorAppDir(appDir) {
+  meteorAppDir = appDir || undefined;
+}
+
+/**
+ * Returns the configured application root, or the current working directory.
  * @returns {string} The absolute path to the Meteor application directory.
  */
 export function getMeteorAppDir() {
-  return process.cwd();
+  return meteorAppDir || process.cwd();
 }
 
 /**
@@ -280,7 +293,8 @@ export function getUserMeteorIgnore() {
  * Appends new patterns while deduplicating by keeping the last occurrence of
  * each exact pattern. This preserves gitignore-style "last match wins"
  * semantics while preventing unbounded growth.
- * @param {string} ignore - The pattern to be ignored.
+ * @param {string|string[]} ignore - Space-delimited patterns or complete rules
+ * for root-scoped entrypoints.
  * @param {Object} [options] - Ignore scope.
  * @param {boolean} [options.root=false] - Match build-tool rules from the app root only.
  * @param {string[]} [options.entrypoints] - Apply only when one of these modules is
@@ -288,14 +302,20 @@ export function getUserMeteorIgnore() {
  */
 export function setMeteorAppIgnore(ignore, { root = false, entrypoints } = {}) {
   const envName = root ? 'METEOR_IGNORE_ROOT' : 'METEOR_IGNORE';
-  const newPatterns = ignore.trim().split(/\s+/).filter(Boolean);
+  const preserveRules = Array.isArray(ignore);
+  if (preserveRules && (!root || !entrypoints)) {
+    throw new TypeError('Complete ignore rules require root-scoped entrypoints');
+  }
+  const splitPatterns = patterns => (patterns || '').trim().split(/\s+/).filter(Boolean);
+  const newPatterns = preserveRules ? ignore.filter(Boolean) : splitPatterns(ignore);
 
   if (newPatterns.length === 0) {
     return;
   }
 
   function appendPatterns(current) {
-    const currentPatterns = (current || '').trim().split(/\s+/).filter(Boolean);
+    const currentHasRules = Array.isArray(current);
+    const currentPatterns = currentHasRules ? current : splitPatterns(current);
     const combinedPatterns = [...currentPatterns, ...newPatterns];
     const seenPatterns = new Set();
     const dedupedPatterns = [];
@@ -308,7 +328,8 @@ export function setMeteorAppIgnore(ignore, { root = false, entrypoints } = {}) {
         dedupedPatterns.push(pattern);
       }
     }
-    return dedupedPatterns.reverse().join(' ');
+    dedupedPatterns.reverse();
+    return preserveRules || currentHasRules ? dedupedPatterns : dedupedPatterns.join(' ');
   }
 
   if (entrypoints) {
@@ -574,6 +595,14 @@ export function getMeteorToolsRequire(filePath) {
  */
 export function isMeteorBlazeProject() {
   return getMeteorAppPackages().includes('blaze') || getMeteorAppPackages().includes('blaze-html-templates');
+}
+
+/**
+ * Checks if the application uses a Meteor HTML compiler.
+ * @returns {boolean} True for Blaze templates or static HTML applications.
+ */
+export function isMeteorHtmlProject() {
+  return isMeteorBlazeProject() || getMeteorAppPackages().includes('static-html');
 }
 
 /**

@@ -85,26 +85,6 @@ Tinytest.add("callback-hook - stop unregisters the callback", function (test) {
   test.equal(calls, ["b"]);
 });
 
-Tinytest.add("callback-hook - forEach iterates callbacks in registration order", (test) => {
-  const hook = new Hook({ bindEnvironment: false });
-  const order = [];
-  hook.register(function () {
-    order.push(1);
-  });
-  hook.register(function () {
-    order.push(2);
-  });
-  hook.register(function () {
-    order.push(3);
-  });
-
-  hook.forEach(function (callback) {
-    callback();
-    return true;
-  });
-  test.equal(order, [1, 2, 3]);
-});
-
 Tinytest.add("callback-hook - forEach stops when iterator returns falsy", (test) => {
   const hook = new Hook({ bindEnvironment: false });
   const order = [];

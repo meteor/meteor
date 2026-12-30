@@ -10,6 +10,11 @@ module.exports = {
     "<rootDir>/npm-packages/meteor-rspack/**/*.test.js",
   ],
   testPathIgnorePatterns: [
+    // These suites use node:test lifecycle hooks and run via test:rstest.
+    "<rootDir>/tools/cli/test-runners/tests/",
+    "<rootDir>/tools/tool-env/test-runner-context.test.js",
+    "<rootDir>/tools/isobuild/module-replacements.test.js",
+    "<rootDir>/npm-packages/meteor-rspack/tests/",
     "/node_modules/",
     // These tests run explicitly with Node's test runner in the Test Tools workflow.
     "<rootDir>/scripts/ci/build-test-matrix.test.js",
@@ -17,6 +22,8 @@ module.exports = {
     "<rootDir>/tools/e2e-tests/",
     "<rootDir>/tools/native-tests/",
     "<rootDir>/tools/tests/",
+    // The Rspack package keeps these cases on Node's test runner.
+    "<rootDir>/npm-packages/meteor-rspack/test/",
     "<rootDir>/packages/",
     "<rootDir>/.github/",
     "<rootDir>/scripts/check-type-test-coverage/",

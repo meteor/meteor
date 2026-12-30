@@ -1,6 +1,8 @@
 var enabled = __meteor_runtime_config__ &&
   __meteor_runtime_config__.reactFastRefreshEnabled;
-var hmrEnabled = !!module.hot;
+// A test host can expose module.hot with a production client bundle.
+// The production react-refresh runtime throws as soon as it is imported.
+var hmrEnabled = !!module.hot && process.env.NODE_ENV !== 'production';
 var setupModule;
 
 function init(module) {

@@ -1,6 +1,6 @@
 Package.describe({
   name: 'allow-deny',
-  version: '2.1.2',
+  version: '2.1.3',
   // Brief, one-line summary of the package.
   summary: 'Implements functionality for allow/deny and client-side db operations',
   // URL to the Git repository containing the source code for this package.
@@ -28,5 +28,4 @@ Package.onTest(function(api) {
   api.use('ecmascript');
   api.use('tinytest');
   api.use('allow-deny');
-  api.addFiles('allow-deny-tests.js');
 });

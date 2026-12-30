@@ -1,5 +1,17 @@
 import { Meteor } from 'meteor/meteor';
+import { WebApp } from 'meteor/webapp';
 import { LinksCollection } from '/imports/api/links';
+
+if (process.env.RSPACK_E2E_CUSTOM_PUBLIC_PATH) {
+  // Model assets served from a shared route at the origin root.
+  WebApp.rawHandlers.use((req, _res, next) => {
+    const sharedPath = '/shared-assets/';
+    if (req.url.startsWith(sharedPath)) {
+      req.url = '/live/' + req.url.slice(sharedPath.length);
+    }
+    next();
+  });
+}
 
 async function insertLink({ title, url }) {
   await LinksCollection.insertAsync({ title, url, createdAt: new Date() });

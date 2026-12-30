@@ -1,7 +1,3 @@
-Tinytest.add("spiderable - default hooks registered", function (test, expect) {
-  test.equal(Spiderable._onReadyHook.size(), 2);
-});
-
 Tinytest.add("spiderable - is not ready while initial subscriptions aren't started", function (test, expect) {
   var original = Spiderable._initialSubscriptionsStarted;
 

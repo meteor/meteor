@@ -17,6 +17,7 @@ import {
   mkdir_p,
   pathJoin,
   pathRelative,
+  pathResolve,
   pathNormalize,
   pathExtname,
   pathDirname,
@@ -28,6 +29,8 @@ import {
   readFile,
 } from "../fs/files";
 import rspackHelpers from "../tool-env/rspack";
+
+const { getModuleReplacement } = require('./module-replacements.js');
 
 const { SourceNode, SourceMapConsumer } = require("source-map");
 
@@ -344,6 +347,7 @@ export type ImportScannerOptions = {
   sourceRoot: string;
   nodeModulesPaths: string[];
   cacheDir: string;
+  moduleReplacements?: { module: string; source: string }[];
 }
 
 interface RawFile {
@@ -397,6 +401,7 @@ export default class ImportScanner {
   private bundleArch: string;
   private sourceRoot: string;
   private nodeModulesPaths: string[];
+  private moduleReplacements: { module: string; source: string }[];
   private defaultHandlers: DefaultHandlers;
   private resolver: Resolver;
 
@@ -413,11 +418,13 @@ export default class ImportScanner {
     sourceRoot,
     nodeModulesPaths = [],
     cacheDir,
+    moduleReplacements = [],
   }: ImportScannerOptions) {
     this.name = name;
     this.bundleArch = bundleArch;
     this.sourceRoot = sourceRoot;
     this.nodeModulesPaths = nodeModulesPaths;
+    this.moduleReplacements = moduleReplacements;
 
     this.defaultHandlers = new DefaultHandlers({
       cacheDir,
@@ -939,7 +946,7 @@ export default class ImportScanner {
         }
       });
 
-      const absContainerPath = pathJoin(this.sourceRoot, container.sourcePath);
+      const absContainerPath = pathResolve(this.sourceRoot, container.sourcePath);
 
       // Alias every non-container file to container.absModuleId.
       files.forEach(file => {
@@ -1036,7 +1043,8 @@ export default class ImportScanner {
     id: string,
     forDynamicImport = false,
   ): Resolution | FileAlias {
-    const absPath = pathJoin(this.sourceRoot, parentFile.sourcePath);
+    // On Windows a dependency on another drive has an absolute sourcePath.
+    const absPath = pathResolve(this.sourceRoot, parentFile.sourcePath);
     const resolved = this.resolver.resolve(id, absPath);
 
     if (resolved === "missing") {
@@ -1301,6 +1309,13 @@ export default class ImportScanner {
       return null;
     }
 
+    const replacement = getModuleReplacement(absPath, this.moduleReplacements);
+    if (replacement !== null) {
+      info.dataString = replacement;
+      info.data = Buffer.from(replacement, "utf8");
+      info.hash = sha1(info.data);
+    }
+
     const dataString = info.dataString;
 
     let ext = dotExt.slice(1);
@@ -1504,7 +1519,7 @@ export default class ImportScanner {
   private getSourceRootAbsModuleId(absPath: string) {
     const relPath = pathRelative(this.sourceRoot, absPath);
 
-    if (relPath.startsWith("..")) {
+    if (relPath.startsWith("..") || relPath.startsWith("/")) {
       // absPath is not a subdirectory of this.sourceRoot.
       return;
     }
@@ -1565,7 +1580,7 @@ export default class ImportScanner {
     forDynamicImport = false,
   ): Resolution | FileAlias {
     const isApp = ! this.name;
-    const absParentPath = pathJoin(
+    const absParentPath = pathResolve(
       this.sourceRoot,
       parentFile.sourcePath,
     );
@@ -1695,7 +1710,7 @@ export default class ImportScanner {
     }
 
     const deps = pkgFile.deps || (pkgFile.deps = Object.create(null));
-    const absPkgJsonPath = pathJoin(this.sourceRoot, pkgFile.sourcePath);
+    const absPkgJsonPath = pkgFile.absPath;
 
     Object.keys(browser).forEach(sourceId => {
       deps[sourceId] = deps[sourceId] || {};

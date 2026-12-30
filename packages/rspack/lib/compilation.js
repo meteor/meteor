@@ -16,7 +16,10 @@ const {
   setGlobalState
 } = require('meteor/tools-core/lib/global-state');
 
-const { applyDelegatedExtensions } = require('./config');
+const {
+  applyDelegatedExtensions,
+  applyDelegatedFiles,
+} = require('./config');
 const {
   bumpClientRuntimeBuildId,
   bumpServerRuntimeBuildId,
@@ -69,6 +72,7 @@ export function failFirstCompilation(side, detail) {
  * @returns {Object} Object containing compilation tracking state and callbacks
  */
 export function setupCompilationTracking() {
+  delete process.env.RSPACK_FIRST_COMPILATION_COMPLETE;
   let serverBuildHash;
 
   // Initialize global state for first compilation tracking
@@ -194,7 +198,9 @@ export function setupCompilationTracking() {
     const clientState = getGlobalState(GLOBAL_STATE_KEYS.CLIENT_FIRST_COMPILE, clientFirstCompile);
     if (!clientState?.resolved && !clientState?.rejected) {
       // Apply delegated extensions before resolving (so they're set before Meteor scans)
-      if (config?.delegatedExtensions?.length > 0) {
+      if (Array.isArray(config?.delegatedFiles)) {
+        applyDelegatedFiles(config.delegatedFiles);
+      } else if (config?.delegatedExtensions?.length > 0) {
         applyDelegatedExtensions(config.delegatedExtensions);
       }
 

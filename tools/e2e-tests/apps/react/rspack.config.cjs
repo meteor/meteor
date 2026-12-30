@@ -20,6 +20,9 @@ module.exports = defineConfig(Meteor => {
     ? /CustomConsoleLogPlugin/i
     : p => p?.constructor?.name === 'CustomConsoleLogPlugin';
   return {
+    ...(Meteor.isClient && process.env.RSPACK_E2E_CUSTOM_PUBLIC_PATH && {
+      output: { publicPath: '/shared-assets/' },
+    }),
     ...Meteor.disablePlugins(disabledPluginMatches),
     ...Meteor.extendSwcConfig({
       jsc: {

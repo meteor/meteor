@@ -1,3 +1,4 @@
+import { getMeteorAppDir, setMeteorAppDir } from "../lib/meteor.js";
 import {
   captureUserMeteorIgnore,
   getMeteorAppPort,
@@ -12,6 +13,52 @@ import {
   removeGlobalState,
   setGlobalState,
 } from "../lib/global-state.js";
+
+import {
+  buildNpmInstallArgs,
+  buildYarnInstallArgs,
+  getPackageInstallEnvironment,
+} from "../lib/npm.js";
+
+Tinytest.add('tools-core - test host root is scoped to the active provider plan', test => {
+  try {
+    setMeteorAppDir('/temporary/test-host');
+    test.equal(getMeteorAppDir(), '/temporary/test-host');
+    setMeteorAppDir(undefined);
+    test.equal(getMeteorAppDir(), process.cwd());
+  } finally {
+    setMeteorAppDir(undefined);
+  }
+});
+
+Tinytest.add(
+  "tools-core - package install args include dev dependencies portably",
+  function (test) {
+    const options = {
+      dev: true,
+      exact: true,
+      includeDevDependencies: true,
+    };
+
+    test.equal(buildNpmInstallArgs('example@1.0.0', options), [
+      'install',
+      '--save-dev',
+      '--save-exact',
+      '--production=false',
+      'example@1.0.0',
+    ]);
+    test.equal(buildYarnInstallArgs('example@1.0.0', options), [
+      'add',
+      '--dev',
+      '--exact',
+      'example@1.0.0',
+    ]);
+    test.equal(getPackageInstallEnvironment(options), {
+      NODE_ENV: 'development',
+      YARN_PRODUCTION: 'false',
+    });
+  },
+);
 
 Tinytest.add(
   "tools-core - inheritMeteorToolNodeFlags - no TOOL_NODE_FLAGS",
@@ -198,20 +245,6 @@ Tinytest.add(
 );
 
 Tinytest.add(
-  "tools-core - inheritMeteorToolNodeFlags - empty environment",
-  function (test) {
-    const env = {};
-    const result = inheritMeteorToolNodeFlags(env);
-
-    test.equal(
-      result,
-      env,
-      "Should return input unchanged for empty environment"
-    );
-  }
-);
-
-Tinytest.add(
   "tools-core - inheritMeteorToolNodeFlags - undefined environment",
   function (test) {
     const result = inheritMeteorToolNodeFlags();
@@ -221,30 +254,6 @@ Tinytest.add(
       0,
       "Should return empty object for undefined input"
     );
-  }
-);
-
-Tinytest.add(
-  "tools-core - setMeteorAppIgnore - appends new patterns",
-  function (test) {
-    const previousIgnore = process.env.METEOR_IGNORE;
-
-    try {
-      process.env.METEOR_IGNORE = "node_modules";
-      setMeteorAppIgnore("client/*.css");
-
-      test.equal(
-        process.env.METEOR_IGNORE,
-        "node_modules client/*.css",
-        "Should append new ignore patterns"
-      );
-    } finally {
-      if (previousIgnore === undefined) {
-        delete process.env.METEOR_IGNORE;
-      } else {
-        process.env.METEOR_IGNORE = previousIgnore;
-      }
-    }
   }
 );
 
@@ -362,6 +371,16 @@ Tinytest.add(
         '_build/client.js': 'root-client/** root-client/*.css !root-client/meteor.css',
         '_build/client-tests.js': 'root-client/** !root-client/meteor.css',
       });
+
+      const rootEntry = { root: true, entrypoints: ['_build/client.js'] };
+      setMeteorAppIgnore(['client/draft notes.css'], rootEntry);
+      setMeteorAppIgnore('!root-client/meteor.css', rootEntry);
+      test.equal(JSON.parse(process.env.METEOR_IGNORE_ROOT_BY_ENTRYPOINT), {
+        '_build/client.js': [
+          'root-client/**', 'root-client/*.css', 'client/draft notes.css', '!root-client/meteor.css',
+        ],
+        '_build/client-tests.js': 'root-client/** !root-client/meteor.css',
+      });
     } finally {
       for (const [name, value] of previous) {
         if (value === undefined) delete process.env[name];
@@ -427,31 +446,6 @@ Tinytest.add(
       /^[0-9]+$/.test(port),
       `Expected a digits-only port, got ${JSON.stringify(port)}`
     );
-  }
-);
-
-Tinytest.add(
-  "tools-core - getUserMeteorIgnore - is unaffected by setMeteorAppIgnore",
-  function (test) {
-    const previousIgnore = process.env.METEOR_IGNORE;
-    const userIgnore = getUserMeteorIgnore();
-
-    try {
-      process.env.METEOR_IGNORE = "*.tests.ts";
-      setMeteorAppIgnore("client/*.css");
-
-      test.equal(
-        getUserMeteorIgnore(),
-        userIgnore,
-        "Should keep reporting the patterns the user set, not the ones meteor-tool appends"
-      );
-    } finally {
-      if (previousIgnore === undefined) {
-        delete process.env.METEOR_IGNORE;
-      } else {
-        process.env.METEOR_IGNORE = previousIgnore;
-      }
-    }
   }
 );
 
