@@ -29,7 +29,10 @@ function loadRuntime(flags = {}, { native = false, toolsCore = true } = {}) {
     WebApp: {
       connectHandlers, httpServer, rawConnectHandlers: { use: jest.fn() },
     },
-    WebAppInternals: { staticFilesMiddleware: jest.fn() },
+    WebAppInternals: {
+      staticFilesMiddleware: jest.fn(),
+      registerBoilerplateDataCallback: jest.fn(),
+    },
   }), { virtual: true });
   jest.doMock('meteor/tools-core/lib/string', () => ({
     shuffleString: value => value,
