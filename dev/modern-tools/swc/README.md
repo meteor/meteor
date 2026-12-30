@@ -33,7 +33,7 @@ There are three places SWC is wired into the codebase:
    - `plugin/minify-js.js` lazily requires `@meteorjs/swc-core` and uses it as the minifier for the modern build target.
 
 3. **`npm-packages/meteor-rspack`**, the bundler-side integration.
-   - The bundler uses Rspack's `swc-loader`, which depends on a peer-installed `@swc/core` (see `peerDependencies` in `package.json`).
+   - Rspack 2.3 uses the SWC Next parser to analyze JavaScript modules. Its `builtin:swc-loader` compiles app source using the SWC code bundled in the Rspack native binding. [Rspack 2.3 release notes](https://rspack.rs/blog/announcing-2-3)
    - `lib/swc.js` reads the same `.swcrc` / `swc.config.js` / `swc.config.ts` family for the loader, and `lib/localDependenciesHelpers.js` parses the user's `rspack.config.js` with `@swc/core` to discover local plugin files that should invalidate the persistent cache.
 
 ### `@swc/core` vs `@meteorjs/swc-core`
@@ -41,10 +41,7 @@ There are three places SWC is wired into the codebase:
 There are two different SWC packages in play, and the difference matters when bumping versions:
 
 - **`@meteorjs/swc-core`** is a Meteor-controlled wrapper that vendors `@swc/core` and its native binaries. It is the dependency declared in `babel-compiler/package.js` and `standard-minifier-js/package.js`. Vendoring lets Meteor ship the right native binary for every supported platform without depending on each user's npm install hitting the optional-dependency platform-pick logic. It also pins the SWC API the Meteor tool is built against.
-- **`@swc/core`** is the upstream package. It is a peer dependency of `@meteorjs/rspack`, because `swc-loader` resolves it from the user's project. The user's app installs it as part of the Rspack integration (the `rspack` Atmosphere package's auto-install flow handles this).
-- The bundler integration also requires `@swc/core` directly in `meteor-rspack/lib/swc.js` and `lib/localDependenciesHelpers.js` to parse user configs. That `@swc/core` resolves through the app's `node_modules`, so the version is controlled by what the Rspack integration installs at the project level, not by what `@meteorjs/swc-core` ships.
-
-In short: the tool-side compile/minify path uses `@meteorjs/swc-core`, and the bundler-side loader path uses `@swc/core`. Both should advance together so the user's app and the tool agree on syntax support.
+- **`@swc/core`** is a peer dependency of `@meteorjs/rspack`. The Meteor integration loads it from the app to transpile TypeScript configuration files and discover local config dependencies. Upgrading `@rspack/core` updates the native parser and built-in loader independently of this peer.
 
 ### Debugging notes
 

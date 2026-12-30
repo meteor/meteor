@@ -20,6 +20,7 @@ module.exports = defineConfig(Meteor => {
             use: [
               {
                 loader: 'babel-loader',
+                parallel: { maxWorkers: 2 },
                 options: {
                   presets: [['solid']],
                   plugins: ['solid-refresh/babel'],
