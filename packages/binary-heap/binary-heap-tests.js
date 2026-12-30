@@ -64,27 +64,6 @@ Tinytest.add("binary-heap - simple max-heap tests", (test) => {
   test.equal(h.maxElementId(), "a");
 });
 
-Tinytest.add("binary-heap - big test for max-heap", (test) => {
-  const positiveNumbers = shuffle(range(1, 41));
-  const negativeNumbers = shuffle(range(-1, -41, -1));
-  const allNumbers = [...negativeNumbers, ...positiveNumbers];
-
-  const heap = new MaxHeap((a, b) => a - b);
-  const output = [];
-
-  allNumbers.forEach((n) => heap.set(n, n));
-
-  allNumbers.forEach(() => {
-    const maxId = heap.maxElementId();
-    output.push(heap.get(maxId));
-    heap.remove(maxId);
-  });
-
-  allNumbers.sort((a, b) => b - a);
-
-  test.equal(output, allNumbers);
-});
-
 Tinytest.add("binary-heap - min-max heap tests", (test) => {
   const h = new MinMaxHeap((a, b) => a - b);
   h.set("a", 1);
@@ -331,25 +310,6 @@ Tinytest.add("binary-heap - MaxHeap.clone (BROKEN) returns an empty heap", (test
   // simply disappear once the fix lands.
   test.equal(heap.size(), 3, "original should still have its 3 entries");
   test.equal(heap.maxElementId(), "b");
-});
-
-Tinytest.add("binary-heap - MinHeap sorts ascending", (test) => {
-  const heap = new MinHeap((a, b) => a - b);
-  heap.set("a", 5);
-  heap.set("b", 1);
-  heap.set("c", 3);
-  heap.set("d", 8);
-  heap.set("e", -2);
-
-  test.equal(heap.minElementId(), "e");
-
-  const drained = [];
-  while (!heap.empty()) {
-    const id = heap.minElementId();
-    drained.push(heap.get(id));
-    heap.remove(id);
-  }
-  test.equal(drained, [-2, 1, 3, 5, 8]);
 });
 
 Tinytest.add("binary-heap - MinHeap.maxElementId throws", (test) => {

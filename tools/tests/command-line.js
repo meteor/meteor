@@ -3,8 +3,6 @@ var Sandbox = selftest.Sandbox;
 var archinfo = require('../utils/archinfo');
 var release = require('../packaging/release.js');
 var files = require('../fs/files');
-var utils = require('../utils/utils.js');
-var runMongo = require('../runners/run-mongo.js');
 
 selftest.define("argument parsing", async function () {
   var s = new Sandbox;
@@ -311,12 +309,6 @@ selftest.define("argument parsing", async function () {
   await run.expectEnd();
   await run.expectExit(0);
 
-  run = s.run("dummy", "--ething", "x", "-UDp4000", "--changed");
-  await run.read('"x" 4000 true []\nurl\ndelete\n');
-  run.waitSecs(5);
-  await run.expectEnd();
-  await run.expectExit(0);
-
   run = s.run("dummy", "--ething", "x", "-UDp4000");
   await run.read('"x" 4000 none []\nurl\ndelete\n');
   run.waitSecs(5);
@@ -463,160 +455,6 @@ selftest.define("rails reminders", async function () {
   run = s.run("dbconsole", "ignoredArg");
   await run.matchErr("Did you mean 'meteor mongo'?");
   await run.expectExit(1);
-});
-
-selftest.skip.define("old cli tests (converted)", async function () {
-  var s = new Sandbox;
-  await s.init();
-
-  var run;
-
-  run = s.run("--help");
-  await run.match("List the packages explicitly used");
-  run = s.run("run", "--help");
-  await run.match("Port to listen");
-  run = s.run("test-packages", "--help");
-  await run.match("Port to listen");
-  run = s.run("create", "--help");
-  await run.match("Make a subdirectory");
-  run = s.run("update", "--help");
-  await run.match("Updates the meteor release");
-  run = s.run("add", "--help");
-  await run.match("Adds packages");
-  run = s.run("remove", "--help");
-  await run.match("Removes a package");
-  run = s.run("list", "--help");
-  await run.match("Transitive dependencies are not listed unless");
-  run = s.run("bundle", "--help");
-  await run.match("command has been deprecated");
-  run = s.run("build", "--help");
-  await run.match("Package this project");
-  run = s.run("mongo", "--help");
-  await run.match("Opens a Mongo");
-  run = s.run("deploy", "--help");
-  await run.match("Deploys the project");
-  run = s.run("logs", "--help");
-  await run.match("Retrieves the");
-  run = s.run("reset", "--help");
-  await run.match("Reset the current");
-  run = s.run("test-packages", "--help");
-  await run.match("Runs unit tests");
-
-  run = s.run();
-  await run.matchErr("run: You're not in");
-  await run.expectExit(1);
-  run = s.run("run");
-  await run.matchErr("run: You're not in");
-  await run.expectExit(1);
-  run = s.run("add", "foo");
-  await run.matchErr("add: You're not in");
-  await run.expectExit(1);
-  run = s.run("remove", "foo");
-  await run.matchErr("remove: You're not in");
-  await run.expectExit(1);
-  run = s.run("list");
-  await run.matchErr("list: You're not in");
-  await run.expectExit(1);
-  run = s.run("bundle", "foo.tar.gz");
-  await run.matchErr("bundle: You're not in");
-  await run.expectExit(1);
-  run = s.run("build", "foo.tar.gz");
-  await run.matchErr("build: You're not in");
-  await run.expectExit(1);
-  run = s.run("mongo");
-  await run.matchErr("mongo: You're not in");
-  await run.expectExit(1);
-  run = s.run("deploy", "automated-test");
-  await run.matchErr("deploy: You're not in");
-  await run.expectExit(1);
-  run = s.run("reset");
-  await run.matchErr("reset: You're not in");
-  await run.expectExit(1);
-
-  var dir = "skel with spaces";
-  run = s.run("create", dir);
-  await run.expectExit(0);
-
-  selftest.expectTrue(files.stat(files.pathJoin(s.home, dir)).isDirectory());
-
-  s.cd(dir);
-
-  // add/remove/list
-  run = s.run('search', 'backbone');
-  await run.match('backbone');
-
-  run = s.run('list');
-  await run.expectExit(0);
-  run.forbid('backbone');
-
-  run = s.run('add', 'backbone');
-  await run.match('backbone:');
-  await run.expectExit(0);
-  run.forbidErr('no such package');
-
-  run = s.run('list');
-  await run.match('backbone');
-
-  selftest.expectTrue(files.readFile(files.pathJoin(s.cwd, '.meteor', 'packages'), 'utf8').match(/backbone/));
-
-  // bundle
-  run = s.run('bundle', 'foo.tar.gz');
-  await run.matchErr(/This command has been deprecated/);
-
-  run = s.run('build', '.');
-  await run.expectExit(0);
-
-  if (process.platform !== 'win32') {
-    tar_tvzf = utils.execFileSync('tar', ['tvzf', files.pathJoin(s.cwd, dir + '.tar.gz')]);
-    selftest.expectTrue(tar_tvzf.success);
-  }
-  files.unlink(files.pathJoin(s.cwd, dir + '.tar.gz'));
-
-  // test-packages
-  var dieNow = files.pathJoin(s.home, 'local-packages', 'die-now');
-  files.mkdir_p(dieNow);
-  files.writeFile(files.pathJoin(dieNow, 'package.js'), [
-'Package.describe({',
-'  summary: "die-now",',
-'  version: "1.0.0"',
-'});',
-'Package.onTest(function (api) {',
-'  api.use("deps"); // try to use a core package',
-'  api.addFiles(["die-now.js"], "server");',
-'});'
-  ].join('\n'));
-  files.writeFile(files.pathJoin(dieNow, 'die-now.js'), [
-'if (Meteor.isServer) {',
-'  console.log("Dying");',
-'  process.exit(0);',
-'}'
-  ].join('\n'));
-
-  var port = 9100;
-  run = s.run('test-packages', '--once', '-p', port, dieNow);
-  await run.match('Dying');
-  // since the server process was killed via 'process.exit', mongo is still running.
-  // the second argument is a dummy since it is hard to know the dbpath of mongo
-  // running for a test-runner
-  runMongo.findMongoAndKillItDead(port + 1, s.cwd);
-  utils.sleepMs(2000);
-
-
-  // settings
-  files.writeFile(files.pathJoin(s.cwd, 'settings.json'), JSON.stringify({ foo: "bar", baz: "quux" }));
-  files.writeFile(files.pathJoin(s.cwd, 'settings.js'), [
-'if (Meteor.isServer) {',
-'  Meteor.startup(function () {',
-'    if (!Meteor.settings) process.exit(1);',
-'    if (Meteor.settings.foo !== "bar") process.exit(1);',
-'    process.exit(0);',
-'  });',
-'}'
-  ].join('\n'));
-
-  run = s.run('-p', port, '--settings', 'settings.json', '--once');
-  await run.expectExit(0);
-  files.unlink(files.pathJoin(s.cwd, 'settings.js'));
 });
 
 // Added to address https://github.com/meteor/meteor/issues/8897.

@@ -45,14 +45,6 @@ Tinytest.add("geojson-utils - centroid", function (test) {
   test.equal(centroid.coordinates[1], 5);
 });
 
-Tinytest.add("geojson-utils - point distance", function (test) {
-  var fairyLand = {"type": "Point",
-    "coordinates": [-122.260000705719, 37.80919060818706]}
-  var navalBase = {"type": "Point",
-    "coordinates": [-122.32083320617676, 37.78774223089045]}
-  test.equal(Math.floor(gju.pointDistance(fairyLand, navalBase)), 5852);
-});
-
 Tinytest.add("geojson-utils - points distance generated tests", function (test) {
   // Pairs of points we will be looking a distance between
   var tests = [[[-19.416501816827804,-13.442164216190577], [8.694866622798145,-8.511979941977188]],

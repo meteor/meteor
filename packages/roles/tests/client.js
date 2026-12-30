@@ -85,12 +85,6 @@ function setupRoles() {
 Tinytest.add(
   "roles - can check current users roles via template helper",
   (test) => {
-    if (!Roles._handlebarsHelpers) {
-      // probably running package tests outside of a Meteor app.
-      // skip this test.
-      return;
-    }
-
     const meteorUserMethod = Meteor.user;
     Meteor.user = function () {
       return users.eve;
@@ -98,7 +92,7 @@ Tinytest.add(
 
     setupRoles();
 
-    const isInRole = Roles._handlebarsHelpers.isInRole;
+    const isInRole = Roles._uiHelpers.isInRole;
     test.equal(typeof isInRole, "function", "'isInRole' helper not registered");
 
     test.equal(isInRole("admin, editor"), true);

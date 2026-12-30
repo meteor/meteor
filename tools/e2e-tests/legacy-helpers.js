@@ -23,28 +23,38 @@ export async function assertBrowserEntrypoints(url, { isTest = false } = {}) {
     });
     try {
       await testPage.goto(url);
+      // The full-app driver can reload the page while starting the tests.
+      // Read the entry and its style together from the completed document.
+      if (isTest) await testPage.waitForFunction(() => window.testsDone);
+      const entry = testPage.locator('#architecture-entry[data-rspack]');
       try {
-        await testPage.waitForSelector('#architecture-entry[data-rspack]');
+        await entry.waitFor();
       } catch (error) {
         throw new Error(`${isModern ? 'Modern' : 'Legacy'} entry failed: ${browserErrors.join('; ')}\n${error.message}`);
       }
-      expect(await testPage.textContent('#architecture-entry')).toBe(message);
-      expect(await testPage.getAttribute('#architecture-entry', 'data-rspack')).toBe(
+      const state = await entry.evaluate(element => ({
+        message: element.textContent,
+        loader: element.getAttribute('data-rspack'),
+        modern: Meteor.isModern,
+        color: getComputedStyle(element).color,
+        failures: window.testFailures,
+        legacyTest: document.documentElement.getAttribute('data-legacy-test'),
+      }));
+      expect(state.message).toBe(message);
+      expect(state.loader).toBe(
         isModern ? 'client' : 'RSPACK LOADER / web.browser.legacy'
       );
-      expect(await testPage.evaluate(() => Meteor.isModern)).toBe(isModern);
-      const color = await testPage.$eval('#architecture-entry', element => getComputedStyle(element).color);
+      expect(state.modern).toBe(isModern);
       if (isModern) {
-        expect(color).not.toBe('rgb(12, 34, 56)');
+        expect(state.color).not.toBe('rgb(12, 34, 56)');
       } else {
-        expect(color).toBe('rgb(12, 34, 56)');
+        expect(state.color).toBe('rgb(12, 34, 56)');
         await testPage.waitForFunction(() => document.getElementById('legacy-badge')?.naturalWidth > 0);
       }
       if (isTest) {
-        await testPage.waitForFunction(() => window.testsDone);
-        expect(await testPage.evaluate(() => window.testFailures)).toBe(0);
+        expect(state.failures).toBe(0);
         if (!isModern) {
-          expect(await testPage.getAttribute('html', 'data-legacy-test')).toBe('passed');
+          expect(state.legacyTest).toBe('passed');
         }
       }
       expect(browserErrors).toEqual([]);

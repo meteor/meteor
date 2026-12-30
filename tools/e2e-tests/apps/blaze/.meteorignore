@@ -1,0 +1,3 @@
+client/ignored/*.css
+client/ignored/*.html
+client/widgets/draft notes.css

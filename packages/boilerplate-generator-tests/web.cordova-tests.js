@@ -34,7 +34,7 @@ Tinytest.addAsync(
 Tinytest.addAsync(
   "boilerplate-generator-tests - web.cordova - meteor-bundled-css",
   async function (test) {
-    const html = await generateHTMLForArch("web.browser", true);
+    const html = await generateHTMLForArch("web.cordova", true);
 
     // include CSS
     test.matches(html, /<link[^<>]*href="[^<>]*bootstrap[^<>]*">/, "include CSS");

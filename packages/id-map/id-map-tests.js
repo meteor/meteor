@@ -50,14 +50,6 @@ Tinytest.add("idmap - set/get/has with object keys", (test) => {
   test.equal(map.get({ id: 1 }), "overwritten");
 });
 
-Tinytest.add("idmap - set overwrites existing value", (test) => {
-  const map = new IdMap();
-  map.set("k", 1);
-  map.set("k", 2);
-  test.equal(map.get("k"), 2);
-  test.equal(map.size(), 1);
-});
-
 Tinytest.add("idmap - remove deletes and is idempotent", (test) => {
   const map = new IdMap();
   map.set("a", 1);

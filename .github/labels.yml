@@ -91,7 +91,7 @@
 # platform: only when the item is specific to an operating system
 - name: "platform: windows"
   color: "5319e7"
-  description: "Specific to Windows"
+  description: "Specific to Windows. On a pull request, plans Windows Selftest"
 
 # status: exactly one per open issue; `status: done` also marks approved pull requests held on purpose
 - name: "status: needs-triage"
