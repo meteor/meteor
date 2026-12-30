@@ -227,5 +227,10 @@ function getHostArch() {
 
 module.exports = {
   getDevBundleDir,
+  // Match files.findAppDir before Babel can load files.ts. A warehouse
+  // has a packages directory, whereas an application has a packages file.
+  findAppPackages(dir) {
+    return find(dir, makeStatTest("isFile"), ".meteor", "packages");
+  },
   DEFAULT_DEV_BUNDLE_DIR
 }

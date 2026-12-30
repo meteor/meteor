@@ -154,6 +154,7 @@ var _ = require('underscore');
 var compiler = require('./compiler.js');
 var PackageSource = require('./package-source.js');
 import Builder from './builder.js';
+import { getMeteorConfig } from '../tool-env/meteor-config';
 var compilerPluginModule = require('./compiler-plugin.js');
 import { JsFile, CssFile } from './minifier-plugin.js';
 var meteorNpm = require('./meteor-npm.js');
@@ -2444,6 +2445,7 @@ class JsImage {
   // the image
   async write(builder, {
     buildMode,
+    fastDependencyCopy = false,
     // falsy or 'symlink', documented on exports.bundle
     includeNodeModules,
   } = {}) {
@@ -2642,6 +2644,7 @@ class JsImage {
           from: nmd.sourcePath,
           to: to,
           npmDiscards: nmd.npmDiscards,
+          fastDependencyCopy,
           symlink: includeNodeModules === 'symlink'
         };
 
@@ -2849,6 +2852,9 @@ class ServerTarget extends JsImageTarget {
     const { hasNpmRebuilds } = await jsImage.write(builder, {
       buildMode,
       includeNodeModules,
+      fastDependencyCopy: global.currentCommand?.name === 'build' &&
+        buildMode === 'production' && !includeNodeModules &&
+        !!getMeteorConfig()?.modern?.fastDependencyCopy,
     });
 
     // Write package.json and npm-shrinkwrap.json for the dependencies of

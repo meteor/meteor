@@ -4,6 +4,7 @@
  */
 
 import fs from "fs";
+import os from "os";
 import path from "path";
 import { getClientArchitectureEntries } from './architectures';
 
@@ -358,11 +359,88 @@ export function shouldBypassRspackNpx(args, platform = process.platform) {
   return platform === 'win32' && args.some((arg) => /\s/.test(arg));
 }
 
+// npm applies node-options to its children, not to the Meteor process.
+// Delegate to npm rather than trying to merge flags or resolve config redirects.
+function needsNpmLaunchConfig(file) {
+  if (file === '/dev/null') return false;
+  if (!path.isAbsolute(file) || file.includes('${')) return true;
+  try {
+    const stat = fs.statSync(file, { throwIfNoEntry: false });
+    if (!stat) return false;
+    if (!stat.isFile()) return true;
+    const text = fs.readFileSync(file, 'utf8');
+    // npm can interpolate environment variables in the key itself.
+    return /^\s*["']?(node-options|script-shell|userconfig|globalconfig|prefix)["']?\s*=/im.test(text) ||
+      /^[^=;#\r\n]*\$\{/m.test(text);
+  } catch {
+    return true;
+  }
+}
+
+// Only skip npm for a local executable link to the installed CLI. Shell
+// shims (including pnpm), missing links and hoisted installs still need npx.
+function localRspackCommand(appDir, args) {
+  const modules = path.join(appDir, 'node_modules');
+  const executable = path.join(modules, '.bin', 'rspack');
+  const cli = path.join(modules, '@rspack', 'cli');
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(cli, 'package.json'), 'utf8'));
+    const bin = typeof pkg.bin === 'string' ? pkg.bin : pkg.bin?.rspack;
+    if (pkg.name !== '@rspack/cli' ||
+        path.resolve(cli, bin) !== path.join(cli, 'bin', 'rspack.js') ||
+        !fs.lstatSync(executable).isSymbolicLink() ||
+        fs.realpathSync(executable) !== fs.realpathSync(path.join(cli, bin)) ||
+        !fs.statSync(executable).isFile()) {
+      return null;
+    }
+    fs.accessSync(executable, fs.constants.X_OK);
+  } catch {
+    return null;
+  }
+
+  const config = Object.create(null);
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value && /^npm_config_/i.test(key)) {
+      config[key.slice('npm_config_'.length).toLowerCase().replace(/_/g, '-')] = value;
+    }
+  }
+  const nodeRoot = path.dirname(path.dirname(process.execPath));
+  const prefix = config.prefix || process.env.PREFIX || path.join(process.env.DESTDIR || '', nodeRoot);
+  const home = process.env.HOME || os.homedir();
+  if (config['node-options'] || config['script-shell'] ||
+      needsNpmLaunchConfig(path.join(nodeRoot, 'lib', 'node_modules', 'npm', 'npmrc')) ||
+      needsNpmLaunchConfig(config.userconfig || path.join(home, '.npmrc')) ||
+      needsNpmLaunchConfig(config.globalconfig || path.join(prefix, 'etc', 'npmrc'))) {
+    return null;
+  }
+
+  const bins = [];
+  for (let dir = appDir; ; dir = path.dirname(dir)) {
+    // npm may use the workspace root's .npmrc instead of the app's.
+    if ((dir === appDir || fs.existsSync(path.join(dir, 'package.json'))) &&
+        needsNpmLaunchConfig(path.join(dir, '.npmrc'))) {
+      return null;
+    }
+    const bin = path.join(dir, 'node_modules', '.bin');
+    if (fs.existsSync(path.join(bin, 'node')) || bin.includes(path.delimiter)) {
+      return null;
+    }
+    bins.push(bin);
+    if (dir === path.dirname(dir)) break;
+  }
+  const { PATH = process.env.PATH } = getNodeBinEnv();
+  return {
+    command: process.execPath,
+    args: [executable, ...args],
+    env: { PATH: [...bins, PATH].join(path.delimiter) },
+  };
+}
+
 /**
  * Gets the command and arguments used to launch the Rspack CLI.
  *
  * @param {string[]} args - Arguments to pass to the Rspack CLI
- * @returns {{ command: string, args: string[] }} The command and argument list
+ * @returns {{ command: string, args: string[], env?: object }} The command, arguments and optional PATH override
  */
 export function getRspackCliCommand(args) {
   if (shouldBypassRspackNpx(args)) {
@@ -372,6 +450,13 @@ export function getRspackCliCommand(args) {
     };
   }
 
+  // npm adds lifecycle and config variables that a custom config can read.
+  // Only bypass it when the developer explicitly requests the direct route.
+  if (process.env.METEOR_RSPACK_DIRECT === '1' && process.platform !== 'win32' &&
+      isMeteorAppRun() && isMeteorAppDevelopment() && !isMeteorAppNative()) {
+    const local = localRspackCommand(getMeteorAppDir(), args);
+    if (local) return local;
+  }
   return getNpxCommand(['rspack', ...args]);
 }
 
@@ -568,7 +653,7 @@ export function startRspackClientServe(options = {}) {
   const appDir = getMeteorAppDir();
   const configFile = getConfigFilePath();
   const { params, envs } = getRspackEnv({ isClient: true, isServer: false });
-  const { command, args } = getRspackCliCommand(['serve', '--config', configFile, ...params]);
+  const { command, args, env } = getRspackCliCommand(['serve', '--config', configFile, ...params]);
   const sawPanic = createPanicDetector();
 
   const newClientProcess = spawnProcess(
@@ -580,7 +665,7 @@ export function startRspackClientServe(options = {}) {
       // group, releasing the devserver port even when npx wouldn't forward
       // SIGTERM/SIGINT on its own.
       detached: process.platform !== 'win32',
-      env: getRspackSpawnEnv(envs),
+      env: getRspackSpawnEnv({ ...envs, ...env }),
       unsetEnv: RSPACK_UNSET_ENV,
       onStdout: (data) => {
         const { cleanedData, config } = parseMeteorRspackOutput(data);
@@ -690,7 +775,7 @@ export function startRspackServerWatch(options = {}) {
   const appDir = getMeteorAppDir();
   const configFile = getConfigFilePath();
   const { params, envs } = getRspackEnv({ isClient: false, isServer: true });
-  const { command, args } = getRspackCliCommand(['build', '--watch', '--config', configFile, ...params]);
+  const { command, args, env } = getRspackCliCommand(['build', '--watch', '--config', configFile, ...params]);
   const sawPanic = createPanicDetector();
 
   const newServerProcess = spawnProcess(
@@ -699,7 +784,7 @@ export function startRspackServerWatch(options = {}) {
     cwd: appDir,
     // Detach for the same reason as the client serve process; see comment there.
     detached: process.platform !== 'win32',
-    env: getRspackSpawnEnv(envs),
+    env: getRspackSpawnEnv({ ...envs, ...env }),
     unsetEnv: RSPACK_UNSET_ENV,
     onStdout: (data) => {
       const { cleanedData, config } = parseMeteorRspackOutput(data);
@@ -800,14 +885,14 @@ export function runRspackBuild({ isClient, isServer, arch, isTest, isTestModule,
       ...(watch && ['--watch']) || [],
       ...params,
     ].filter(Boolean);
-    const { command, args } = getRspackCliCommand(rspackArgs);
+    const { command, args, env } = getRspackCliCommand(rspackArgs);
     const buildProcess = spawnProcess(
       command,
       args,
       {
       cwd: appDir,
       detached: process.platform !== 'win32',
-      env: getRspackSpawnEnv(envs),
+      env: getRspackSpawnEnv({ ...envs, ...env }),
       unsetEnv: RSPACK_UNSET_ENV,
       onStdout: (data) => {
         const { cleanedData, config } = parseMeteorRspackOutput(data);

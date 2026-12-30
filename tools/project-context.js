@@ -1,4 +1,4 @@
-import { normalizeModernConfig, setMeteorConfig } from "./tool-env/meteor-config";
+import { resolveModernConfig, setMeteorConfig } from "./tool-env/meteor-config";
 import {
   generateTypes,
   removeLegacyGeneratedTypes,
@@ -1935,16 +1935,12 @@ export class MeteorConfig {
             },
           }),
         } : this._config;
-    const rawModern = process.env.METEOR_MODERN;
-    const modernForced = rawModern && rawModern !== 'undefined'
-      ? JSON.parse(rawModern)
-      : undefined;
     // Reinitialize meteorConfig globally for project context
     // Updates config when package.json changes trigger rebuilds
     setMeteorConfig({
       ...(this._config || {}),
       modern: {
-        ...normalizeModernConfig(modernForced ?? this._config?.modern ?? true),
+        ...resolveModernConfig(this._config?.modern),
         ...(this._config?.verbose || this._config?.modern?.verbose) && { verbose: true },
       },
     });
