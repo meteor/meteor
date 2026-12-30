@@ -37,12 +37,13 @@ SQp.runTask = function (task) {
   }
 
   try {
-    while (tasks.length > 0) {
-      var t = tasks.shift();
+    for (var i = 0; i < tasks.length; i++) {
+      var t = tasks[i];
+      tasks[i] = undefined;
       try {
         t();
       } catch (e) {
-        if (tasks.length === 0) {
+        if (i === tasks.length - 1) {
           // this was the last task, that is, the one we're calling runTask
           // for.
           throw e;
