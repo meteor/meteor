@@ -410,7 +410,7 @@ Minimal top-level await fixture.
 
 ### rspack-rstest
 
-Focused Rspack 2.2.7 + Rstest 1.0.0 integration fixture. Unlike framework
+Focused Rspack 2.2.7 + Rstest 1.0.1 integration fixture. Unlike framework
 fixtures, this app uses a dedicated command matrix rather than the common
 run/build lifecycle helper.
 

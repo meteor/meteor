@@ -11,8 +11,8 @@ const meteorRstestPackage = require("../../../npm-packages/meteor-rstest/package
 
 const EXPECTED_DEPENDENCIES = [
   ["@meteorjs/rstest", "0.1.0-beta.1"],
-  ["@rstest/core", "1.0.0"],
-  ["@rstest/adapter-rspack", "1.0.0"],
+  ["@rstest/core", "1.0.1"],
+  ["@rstest/adapter-rspack", "1.0.1"],
 ];
 
 test("Rstest dependency manifest installs only required coordinator dependencies", () => {
@@ -53,7 +53,7 @@ test("coordinator owns the exact Istanbul instrumentation dependencies", () => {
       babel: meteorRstestPackage.dependencies["babel-plugin-istanbul"],
     },
     {
-      coverage: "1.0.0",
+      coverage: "1.0.1",
       babel: "7.0.1",
     },
   );

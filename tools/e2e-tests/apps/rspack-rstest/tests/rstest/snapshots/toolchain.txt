@@ -1,2 +1,2 @@
 Rspack 2.2.7
-Rstest 1.0.0
+Rstest 1.0.1

@@ -21,12 +21,12 @@ test('pure Rstest supports committed external snapshots', () => {
   expect({
     compiler: '@rspack/core@2.2.7',
     integration: '@meteorjs/rstest',
-    runner: '@rstest/core@1.0.0',
+    runner: '@rstest/core@1.0.1',
   }).toMatchSnapshot();
 });
 
 test('pure Rstest supports committed file snapshots', async () => {
-  await expect('Rspack 2.2.7\nRstest 1.0.0\n').toMatchFileSnapshot(
+  await expect('Rspack 2.2.7\nRstest 1.0.1\n').toMatchFileSnapshot(
     '../../snapshots/toolchain.txt',
   );
 });

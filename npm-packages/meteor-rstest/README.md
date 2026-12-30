@@ -17,7 +17,7 @@ Mode, Playwright fixtures, filtering, reporting, and exit status.
 meteor add rstest
 ```
 
-This integration targets Rstest 1.0.0. Before Rstest launches,
+This integration targets Rstest 1.0.1. Before Rstest launches,
 Atmosphere `rspack` installs its compiler-side npm dependencies and
 `rstest/tooling` installs `@meteorjs/rstest`, `@rstest/core`, and
 `@rstest/adapter-rspack`. This is sufficient for Node unit tests, snapshots,
@@ -37,7 +37,7 @@ Optional Rstest capabilities remain explicit project choices:
 For example:
 
 ```sh
-meteor npm install --save-dev jsdom @rstest/browser@1.0.0 playwright
+meteor npm install --save-dev jsdom @rstest/browser@1.0.1 playwright
 npx playwright install chromium
 ```
 
@@ -249,7 +249,7 @@ before dependency installation or compilation.
 Arguments after `--` pass to native Rstest. `--shard`, `--changed`, and
 `--changed-since` require `--once` and pure native projects; Meteor-runtime
 projects reject them until runtime scheduling supports equivalent semantics.
-External E2E requires `--once --full-app`. The `@rstest/playwright` 1.0.0
+External E2E requires `--once --full-app`. The `@rstest/playwright` 1.0.1
 fixture runs Chromium only. For Firefox or WebKit, use Browser Mode
 (`meteor-browser`) or the Meteor client (`meteor-runtime-client`).
 
@@ -269,7 +269,7 @@ The default value `1` preserves the existing single-host lifecycle.
 
 Native projects use native Rstest reporters exactly as configured. Meteor
 runtime projects cannot feed their smaller structured result directly into
-those reporters: Rstest 1.0.0 does not export built-in reporter classes, and
+those reporters: Rstest 1.0.1 does not export built-in reporter classes, and
 its experimental custom reporter API requires native file/suite events. Meteor
 therefore formats runtime results with the same compact checks, failures, and
 aligned totals without importing private Rstest bundle paths.
@@ -376,7 +376,7 @@ the Istanbul provider, then select the lanes that should contribute to one
 report:
 
 ```sh
-meteor npm install --save-dev @rstest/coverage-istanbul@1.0.0
+meteor npm install --save-dev @rstest/coverage-istanbul@1.0.1
 meteor test --once --coverage
 meteor test --once --server-only --coverage --runtime-workers 2
 meteor test-packages --once --coverage my-package

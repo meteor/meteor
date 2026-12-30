@@ -5,7 +5,7 @@ import {
   setRealTimers,
 } from "@rstest/core/internal/browser-runtime";
 
-export const SUPPORTED_RSTEST_VERSION = "1.0.0";
+export const SUPPORTED_RSTEST_VERSION = "1.0.1";
 
 function createMemorySnapshotEnvironment() {
   const snapshots = new Map();

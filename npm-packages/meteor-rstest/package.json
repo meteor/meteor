@@ -33,9 +33,9 @@
   },
   "license": "MIT",
   "dependencies": {
-    "@rstest/adapter-rspack": "1.0.0",
-    "@rstest/core": "1.0.0",
-    "@rstest/coverage-istanbul": "1.0.0",
+    "@rstest/adapter-rspack": "1.0.1",
+    "@rstest/core": "1.0.1",
+    "@rstest/coverage-istanbul": "1.0.1",
     "babel-plugin-istanbul": "7.0.1",
     "picomatch": "4.0.5",
     "swc-plugin-coverage-instrument": "0.0.33"

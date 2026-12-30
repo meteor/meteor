@@ -156,11 +156,11 @@ describe('Meteor + Rstest integration', () => {
     ));
     expect(packageJson.dependencies['@meteorjs/rspack']).toMatch(/^file:/);
     expect(packageJson.devDependencies['@meteorjs/rstest']).toMatch(/^file:/);
-    expect(rstestPackageJson.dependencies['@rstest/core']).toBe('1.0.0');
-    expect(rstestPackageJson.dependencies['@rstest/adapter-rspack']).toBe('1.0.0');
-    expect(packageJson.devDependencies['@rstest/browser']).toBe('1.0.0');
-    expect(packageJson.devDependencies['@rstest/coverage-istanbul']).toBe('1.0.0');
-    expect(packageJson.devDependencies['@rstest/playwright']).toBe('1.0.0');
+    expect(rstestPackageJson.dependencies['@rstest/core']).toBe('1.0.1');
+    expect(rstestPackageJson.dependencies['@rstest/adapter-rspack']).toBe('1.0.1');
+    expect(packageJson.devDependencies['@rstest/browser']).toBe('1.0.1');
+    expect(packageJson.devDependencies['@rstest/coverage-istanbul']).toBe('1.0.1');
+    expect(packageJson.devDependencies['@rstest/playwright']).toBe('1.0.1');
     expect(packageJson.devDependencies.jsdom).toBe('29.1.1');
     expect(packageJson.devDependencies.playwright).toBe('1.59.0');
   }, 600_000);

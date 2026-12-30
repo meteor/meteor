@@ -109,8 +109,8 @@ For example, a project using every generated optional lane can install:
 
 ```sh
 meteor npm install --save-dev \
-  jsdom @rstest/browser@1.0.0 @rstest/coverage-istanbul@1.0.0 \
-  @rstest/playwright@1.0.0 playwright
+  jsdom @rstest/browser@1.0.1 @rstest/coverage-istanbul@1.0.1 \
+  @rstest/playwright@1.0.1 playwright
 npx playwright install chromium
 ```
 
@@ -190,7 +190,7 @@ For integration protocol troubleshooting only, set
 `METEOR_RSTEST_DEBUG=1`. This exposes raw generation-bound result frames and is
 independent from user-facing Meteor and reporter verbosity.
 
-Rstest 1.0.0 does not publicly export its built-in reporter implementations;
+Rstest 1.0.1 does not publicly export its built-in reporter implementations;
 its public custom reporter API also expects native file/suite events that the
 Meteor runtime registry does not fabricate. Importing private Rstest bundles
 would be version-layout coupling. The runtime formatter is therefore small and

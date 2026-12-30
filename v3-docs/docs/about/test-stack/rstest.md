@@ -33,16 +33,16 @@ The baseline supports Node tests and Meteor server-runtime tests. Other environm
 | Istanbul coverage | `@rstest/coverage-istanbul` |
 | Native V8 coverage | `@rstest/coverage-v8` |
 
-For example, to use browser testing, E2E, and Istanbul coverage with Rstest `1.0.0`:
+For example, to use browser testing, E2E, and Istanbul coverage with Rstest `1.0.1`:
 
 ```bash
 meteor npm install --save-dev jsdom playwright \
-  @rstest/browser@1.0.0 @rstest/playwright@1.0.0 \
-  @rstest/coverage-istanbul@1.0.0
+  @rstest/browser@1.0.1 @rstest/playwright@1.0.1 \
+  @rstest/coverage-istanbul@1.0.1
 meteor npx playwright install chromium
 ```
 
-The integration manages the required Rstest version. Keep optional `@rstest/*` packages on the same version as your installed `@rstest/core`; the commands above match `1.0.0`. Upstream documentation can describe features newer than the version installed in your app. Framework-specific browser adapters and testing libraries are additional project choices.
+The integration manages the required Rstest version. Keep optional `@rstest/*` packages on the same version as your installed `@rstest/core`; the commands above match `1.0.1`. Upstream documentation can describe features newer than the version installed in your app. Framework-specific browser adapters and testing libraries are additional project choices.
 
 Meteor validates selected capabilities before launch, but does not silently install these optional packages or download browsers. To manage required npm dependencies yourself as well, set `meteor.autoInstallDeps` to `false` in `package.json`.
 

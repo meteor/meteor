@@ -40,7 +40,7 @@ test("package harness pins configured local Rspack npm package", () => {
   );
   assert.deepEqual(getPackageHarnessDevDependencies({}, { coverage: true }), {
     ...compilerDependencies,
-    "@rstest/coverage-istanbul": "1.0.0",
+    "@rstest/coverage-istanbul": "1.0.1",
   });
   assert.deepEqual(getPackageHarnessDevDependencies({}), compilerDependencies);
 });
