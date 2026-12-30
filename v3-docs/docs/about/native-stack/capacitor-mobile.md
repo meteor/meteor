@@ -15,6 +15,8 @@ In this setup, Meteor produces a native web bundle, transforms it into the Capac
 
 For an existing Cordova application, follow [Migrate from Cordova](#migrate-from-cordova) before creating native projects.
 
+To add an Electron window to the same app, see [Capacitor (desktop)](./capacitor-desktop.md).
+
 ## Quick start
 
 Create Meteor app, then add Capacitor package:
@@ -141,8 +143,9 @@ Use `"$METEOR_BIN"` for the native commands below. Repeat the pack and install
 commands after changing either npm package. These are local snapshots; remove
 the machine-specific `file:` dependencies before committing a portable app.
 
-For Capacitor development with Rspack, use `@meteorjs/rspack` **3.1.0-beta.2**
-from this checkout. The published 3.1.0-beta.0 lacks native live reload and
+For Android or iOS development with Rspack, use `@meteorjs/rspack` **3.1.0-beta.2**
+from the mobile checkout or **3.1.0-beta.3** from this Electron checkout.
+The published 3.1.0-beta.0 lacks native live reload and
 can render Blaze templates in bundled mode without
 running `client/main.js`, leaving helpers and click handlers inactive. If Meteor
 reports an incompatible version, repeat the steps above and check the installed

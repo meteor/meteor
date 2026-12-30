@@ -3,6 +3,13 @@ import {
   createToolExtensionRegistry,
 } from './registry.js';
 
+export function getPackageToolExtensions(packageName, info, tropohouse, loaded) {
+  const metadata = info.packageSource || loaded || (tropohouse &&
+    require('../isobuild/isopack.js').Isopack.readMetadataFromDirectory(
+      tropohouse.packagePath(packageName, info.version)).metadata);
+  return (metadata?.toolExtensions || []).map(extension => ({ ...extension, packageName }));
+}
+
 export async function createRegistryForProject(projectContext, {
   includeCordovaFallback = true,
 } = {}) {
@@ -15,13 +22,8 @@ export async function createRegistryForProject(projectContext, {
   if (projectContext?.isopackCache) {
     extensions.push(...projectContext.isopackCache.getToolExtensions());
   } else if (projectContext?.packageMap) {
-    await projectContext.packageMap.eachPackage(async (packageName, info = {}) => {
-      for (const extension of info.packageSource?.toolExtensions || []) {
-        extensions.push({
-          ...extension,
-          packageName,
-        });
-      }
+    await projectContext.packageMap.eachPackage((name, info) => {
+      extensions.push(...getPackageToolExtensions(name, info, projectContext.tropohouse));
     });
   }
 

@@ -1,0 +1,46 @@
+name: NPM meteor-capacitor
+
+on:
+  pull_request:
+    paths:
+      - "npm-packages/meteor-capacitor/**"
+      - ".github/workflows/npm-meteor-capacitor.yml"
+  push:
+    branches: [devel]
+    paths:
+      - "npm-packages/meteor-capacitor/**"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: npm-packages/meteor-capacitor
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.x
+      - run: npm ci
+      - run: npm test
+      - name: Install the packed companion alongside an app-owned parser
+        run: |
+          app="$(mktemp -d)"
+          npm pack --pack-destination "$app"
+          cd "$app"
+          npm init -y
+          npm install --ignore-scripts --save-exact @capacitor/core@9.0.0 parse5@8.0.0 ./*.tgz
+          npm ls parse5
+          node -e "require('@meteorjs/capacitor/electron/bundle')"
+          npm install --ignore-scripts @capawesome/capacitor-electron@0.2.3
+          mkdir -p electron/generated
+          cd electron
+          echo '{"plugins":[{"packageName":"@meteorjs/capacitor"}]}' > generated/plugin-manifest.json
+          ../node_modules/.bin/capacitor-electron vendor
+          standalone="$(mktemp -d)"
+          mv vendor/node_modules "$standalone/"
+          cd "$standalone"
+          node -e "require('@meteorjs/capacitor/electron/bundle')"

@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { existsSync } from 'node:fs';
 import { findProjectConfig, readPlatformPath } from './project-config.cjs';
 
 export async function resolveNativeProjectDirs(extensions, appDir, getPlatformEnv, warn) {
@@ -20,6 +21,8 @@ export async function resolveNativeProjectDirs(extensions, appDir, getPlatformEn
       }
       if (!dir) continue;
       const nativeDir = path.resolve(appDir, dir);
+      if (platform.nativeProjectMarker && existsSync(nativeDir) &&
+          !existsSync(path.join(nativeDir, platform.nativeProjectMarker))) continue;
       // A native project can share the app root. Keep its sources visible in that case.
       const relative = path.relative(nativeDir, appDir);
       if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {

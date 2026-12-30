@@ -158,6 +158,8 @@ describe('Isopack tool extension metadata', () => {
         'isopack-2': { toolExtensions: [installed] },
       }));
       const isopackCache = new IsopackCache({ packageMap, tropohouse: { packagePath } });
+      const early = await createRegistryForProject({ packageMap, tropohouse: { packagePath } });
+      expect(early.resolvePlatform('android').extension.id).toBe('test:installed');
       const registry = await createRegistryForProject({ packageMap, isopackCache });
       expect(registry.resolvePlatform('local')).toMatchObject({
         extension: { packageName: 'local' }, platform: { nativeProjectDir: 'local-app' },

@@ -46,7 +46,7 @@ function buildMeteorContext() {
   const mode = detectMode();
   const isProduction = process.env.NODE_ENV === 'production';
   const isDevelopment = !isProduction;
-  const platform = process.env.METEOR_CAPACITOR_PLATFORM || ''; // 'android' | 'ios' | ''
+  const platform = process.env.METEOR_CAPACITOR_PLATFORM || '';
   const isNativeAndroid = asBool('METEOR_NATIVE_ANDROID') || platform === 'android';
   const isNativeIos = asBool('METEOR_NATIVE_IOS') || platform === 'ios';
 
@@ -76,6 +76,7 @@ function buildMeteorContext() {
     isNative: true,
     isNativeAndroid,
     isNativeIos,
+    isNativeElectron: platform === 'electron',
     platform: platform || (isNativeAndroid ? 'android' : isNativeIos ? 'ios' : ''),
     // capacitor run mode + connection details
     mode,

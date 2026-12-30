@@ -27,6 +27,16 @@ test.each(['.', '..'])('a native project at %s keeps changes in the app observab
   expect(await resolveNativeProjectDirs([extension], appDir, getPlatformEnv, jest.fn())).toEqual([path.join(appDir, 'android')]);
 });
 
+test('a provider only excludes an existing source directory when it contains its project marker', async () => {
+  const platform = { name: 'desktop', nativeProjectDir: 'desktop', nativeProjectMarker: 'desktop.config.ts' };
+  const directory = path.join(appDir, 'desktop');
+  fs.mkdirSync(directory);
+  const resolveDirs = () => resolveNativeProjectDirs([{ platforms: [platform] }], appDir, getPlatformEnv);
+  expect(await resolveDirs()).toEqual([]);
+  fs.writeFileSync(path.join(directory, 'desktop.config.ts'), '');
+  expect(await resolveDirs()).toEqual([directory]);
+});
+
 test('a config and its imports see each target independently of the running tool', async () => {
   const settings = {
     file: 'mobile.config',

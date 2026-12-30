@@ -3,6 +3,10 @@ import { schemaError } from './errors.js';
 export const TOOL_EXTENSION_API_VERSION = '1.0';
 export const HCP_MODES = new Set(['none', 'web-assets', 'native-runtime']);
 
+function isFileName(value) {
+  return typeof value === 'string' && /^[\w.-]+$/.test(value) && value !== '.' && value !== '..';
+}
+
 export function normalizeToolExtension(input, { packageName } = {}) {
   if (!input || typeof input !== 'object') {
     throw schemaError('tool extension metadata must be an object');
@@ -12,6 +16,10 @@ export function normalizeToolExtension(input, { packageName } = {}) {
   }
   if (input.apiVersion !== TOOL_EXTENSION_API_VERSION) {
     throw schemaError(`unsupported tool extension apiVersion: ${input.apiVersion}`);
+  }
+  if (input.appRootFiles != null &&
+      (!Array.isArray(input.appRootFiles) || !input.appRootFiles.every(isFileName))) {
+    throw schemaError('appRootFiles must contain filenames from the application root');
   }
 
   const config = input.nativeProjectConfig;
@@ -32,6 +40,7 @@ export function normalizeToolExtension(input, { packageName } = {}) {
     apiVersion: input.apiVersion,
     packageName: input.packageName || packageName,
     fallback: input.fallback === true,
+    ...(input.appRootFiles && { appRootFiles: [...input.appRootFiles] }),
     ...(config && { nativeProjectConfig: config }),
     platforms: normalizePlatforms(input.platforms || []),
     buildTargets: normalizeBuildTargets(input.buildTargets || []),
@@ -63,6 +72,9 @@ function normalizePlatforms(platforms) {
     if (platform.hcpMode && !HCP_MODES.has(platform.hcpMode)) {
       throw schemaError(`unsupported hcp mode: ${platform.hcpMode}`);
     }
+    if (platform.nativeProjectMarker != null && !isFileName(platform.nativeProjectMarker)) {
+      throw schemaError(`platform ${platform.name} nativeProjectMarker must be a filename`);
+    }
 
     return {
       name: platform.name,
@@ -72,6 +84,7 @@ function normalizePlatforms(platforms) {
       aliases: [...(platform.aliases || [])],
       buildTargets: [...(platform.buildTargets || [])],
       nativeProjectDir: platform.nativeProjectDir || null,
+      ...(platform.nativeProjectMarker && { nativeProjectMarker: platform.nativeProjectMarker }),
       hcpMode: platform.hcpMode || 'none',
     };
   });

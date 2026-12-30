@@ -233,6 +233,7 @@ Object.assign(ProjectContext.prototype, {
     // a web.cordova slice (because we aren't yet smart enough to just default
     // to using the web.browser slice instead or make a common 'web' slice).
     self._forceIncludeCordovaUnibuild = options.forceIncludeCordovaUnibuild;
+    self._requestedPlatforms = options.requestedPlatforms || [];
 
     // If explicitly specified as null, use no release for constraints.
     // If specified non-null, should be a release version catalog record.
@@ -1036,10 +1037,19 @@ Object.assign(ProjectContext.prototype, {
       }
     });
 
+    // A provider can reuse a web architecture without claiming a Cordova platform.
+    // Resolve this before compiling packages, including for server-only builds
+    // that must still serve updates to an installed provider client.
+    const candidates = self.platformList.getProviderCandidates(self._requestedPlatforms);
+    if (candidates.length) {
+      const { createRegistryForProject } = require('./tool-extensions/project.js');
+      self.platformList.setProviderWebArchs(await createRegistryForProject(self), candidates);
+    }
+
     self.isopackCache = new isopackCacheModule.IsopackCache({
       packageMap: self.packageMap,
       includeCordovaUnibuild: (self._forceIncludeCordovaUnibuild
-                               || self.platformList.usesCordova()),
+                               || self.platformList.getWebArchs().includes('web.cordova')),
       cacheDir: self.getProjectLocalDirectory('isopacks'),
       pluginCacheDirRoot: self.getProjectLocalDirectory('plugin-cache'),
       tropohouse: self.tropohouse,
@@ -1568,6 +1578,19 @@ Object.assign(exports.PlatformList.prototype, {
     return _.intersection(self._platforms, ['ios', 'android']);
   },
 
+  getProviderCandidates(requested = []) {
+    return _.difference(_.union(this._platforms, requested),
+      exports.PlatformList.DEFAULT_PLATFORMS, ['modern', 'legacy', 'web.browser', 'web.browser.legacy', 'web.cordova'],
+      this.getCordovaPlatforms());
+  },
+
+  setProviderWebArchs(registry, candidates) {
+    const known = new Set(registry.allPlatformNames());
+    this.providerWebArchs = _.uniq(candidates
+      .filter(name => known.has(name) && !registry.resolvePlatform(name).isFallback)
+      .flatMap(name => registry.getBaseWebArchsForPlatform(name)));
+  },
+
   usesCordova: function () {
     var self = this;
     return ! _.isEmpty(self.getCordovaPlatforms());
@@ -1582,7 +1605,7 @@ Object.assign(exports.PlatformList.prototype, {
     if (self.usesCordova()) {
       archs.push("web.cordova");
     }
-    return archs;
+    return _.union(archs, self.providerWebArchs || []);
   },
 
   canDelayBuildingArch(arch) {

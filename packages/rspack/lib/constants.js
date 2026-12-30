@@ -17,6 +17,9 @@ export const DEFAULT_METEOR_RSPACK_VERSION = '3.1.0-beta.0';
 /* First companion with bundled Blaze client imports and native livereload. */
 export const NATIVE_METEOR_RSPACK_VERSION = '3.1.0-beta.2';
 
+/* Electron live reload resolves the HMR socket against the window's origin. */
+export const ELECTRON_METEOR_RSPACK_VERSION = '3.1.0-beta.3';
+
 /* Minimum accepted and auto-install version for `@rspack/plugin-react-refresh`. */
 export const DEFAULT_METEOR_RSPACK_REACT_HMR_VERSION = '2.0.2';
 

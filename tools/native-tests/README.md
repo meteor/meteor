@@ -1,4 +1,21 @@
-# Native mobile tests
+# Native tests
+
+## Packaged Electron on macOS
+
+From a bootstrapped Meteor checkout with Node 26:
+
+```sh
+npm ci --prefix tools/native-tests
+npm run test:native:capacitor:electron
+```
+
+Playwright launches the extracted ZIP with a fresh profile and checks the App
+plugin and renderer isolation. Starting the built server with a changed public
+setting triggers Hot Code Push. The test verifies DDP, stops the server and
+reopens the updated app offline. No mobile SDK or Maestro installation is needed.
+See `.github/workflows/native-electron.yml`.
+
+## Android and iOS
 
 Maestro flows verifying Meteor's native mobile shell. The default `capacitor-tests`
 app is a Capacitor target that runs on an iOS Simulator or Android emulator,

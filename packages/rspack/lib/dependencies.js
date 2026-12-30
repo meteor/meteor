@@ -24,6 +24,7 @@ const {
 } = require('meteor/tools-core/lib/global-state');
 const {
   getMeteorAppDir,
+  getMeteorAppNativePlatform,
   isMeteorAppCapacitor,
   isMeteorAppRun,
 } = require('meteor/tools-core/lib/meteor');
@@ -41,6 +42,7 @@ const {
   DEFAULT_RSPACK_DEV_SERVER_VERSION,
   DEFAULT_METEOR_RSPACK_VERSION,
   NATIVE_METEOR_RSPACK_VERSION,
+  ELECTRON_METEOR_RSPACK_VERSION,
   DEFAULT_METEOR_RSPACK_REACT_HMR_VERSION,
   GLOBAL_STATE_KEYS,
 } = require('./constants');
@@ -93,16 +95,18 @@ export async function ensureRspackInstalled() {
   });
 
   if (nativeRun) {
+    const electron = getMeteorAppNativePlatform('capacitor') === 'electron';
+    const version = electron ? ELECTRON_METEOR_RSPACK_VERSION : NATIVE_METEOR_RSPACK_VERSION;
     // Check what Rspack will load after installation. The examples use
     // --no-save, so the declared range can still point at the stable release.
     const root = findInstalledDependencyRoot('@meteorjs/rspack', getMeteorAppDir());
     if (!root || !checkNpmDependencyVersion('@meteorjs/rspack', {
       cwd: root,
-      versionRequirement: NATIVE_METEOR_RSPACK_VERSION,
+      versionRequirement: version,
       checkNodeModules: true,
     })) {
       throw new Error(
-        `Capacitor development requires @meteorjs/rspack >= ${NATIVE_METEOR_RSPACK_VERSION}. ` +
+        `${electron ? 'Electron' : 'Capacitor'} development requires @meteorjs/rspack >= ${version}. ` +
         'Pack npm-packages/meteor-rspack from this Meteor checkout with npm pack ' +
         'and install it in your app with meteor npm install --save-dev <tarball>.'
       );

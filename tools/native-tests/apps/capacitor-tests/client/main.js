@@ -313,7 +313,8 @@ Meteor.startup(() => {
   checkCapacitorNativePlatform();
   checkCapacitorPlugins();
   checkWebAppLocalServerShim();
-  bindNativeHcpLifecycle();
+  // Electron must update through Meteor's DDP subscription and reload migration.
+  if (window.Capacitor?.getPlatform?.() !== "electron") bindNativeHcpLifecycle();
   checkHcpTrace();
   checkCordovaPaths();
   checkRouteReloadState();

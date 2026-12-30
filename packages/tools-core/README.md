@@ -4,6 +4,48 @@ The tools-core package exposes helpers for managing modern tools in Meteor, prov
 
 These helpers will be useful to integrate a modern bundler like Rspack and a native solution like CapacitorJS.
 
+## Registering a platform provider
+
+An Atmosphere package declares its targets in `package.js` so Meteor can select
+the required web architectures before compiling the app and its dependencies.
+For example, a desktop preview tool can reuse the browser client:
+
+```js
+Package.registerToolExtension({
+  id: 'example:preview',
+  apiVersion: '1.0',
+  platforms: [{
+    name: 'preview', provider: 'preview', kind: 'desktop',
+    aliases: ['example:preview'], buildTargets: ['web.preview'],
+    nativeProjectDir: 'preview', nativeProjectMarker: 'preview.config.js',
+  }],
+  buildTargets: [{ name: 'web.preview', baseArch: 'web.browser' }],
+  capabilities: { run: true, build: true, addPlatform: true, removePlatform: true },
+});
+```
+
+The declaration describes the platform. Register a build plugin separately
+with `Package.registerBuildPlugin` and include `tools-core` in its `use` list.
+The plugin owns dependency setup, synchronization, process cleanup and packaging.
+
+- `Plugin.getPlatforms()` lists configured platforms. For `meteor run`, use
+  `createMeteorToolContext({ provider: 'preview' }).platform` to get the first
+  matching native target by its canonical name. For builds, check the explicit
+  `context.options.platforms` filter before falling back to configured platforms.
+  Skip native packaging for `--server-only`.
+- `Plugin.getBuildOutputContext()` describes the current bundle when available.
+  Register `Plugin.onBuildOutputReady(({ outputPath, webArchs }) => { ... })`
+  to consume files after the bundle is written. Meteor awaits the callback for
+  that build. Schedule launches separately if they need a running server.
+- `await Plugin.getNativeProjectDirs(appDir, getNativeCommandEnv, warn)` resolves
+  native directories for `Plugin.excludeAppDirectories`. A `nativeProjectMarker`
+  prevents an existing directory without that file from being treated as a native
+  project. Declare `appRootFiles` on the extension when Rspack needs to leave
+  specific app-root files visible to an Isobuild compiler.
+
+See the [example provider in the CLI self-tests](../../tools/tests/tool-extensions.js)
+and the [Capacitor build plugin](../capacitor/capacitor_plugin.js) for a full lifecycle.
+
 ## Scoping source exclusions to replacement entrypoints
 
 Integrations that replace application entrypoints can use

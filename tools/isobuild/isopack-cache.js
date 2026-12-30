@@ -10,6 +10,7 @@ var colonConverter = require('../utils/colon-converter.js');
 var meteorNpm = require('./meteor-npm.js');
 var Profile = require('../tool-env/profile').Profile;
 import { requestGarbageCollection } from "../utils/gc.js";
+import { getPackageToolExtensions } from '../tool-extensions/project.js';
 
 export async function prefetchNpmDependencies(packageMap, updateDependencies,
   {
@@ -163,16 +164,8 @@ export class IsopackCache {
   getToolExtensions() {
     if (!this._toolExtensions) {
       const extensions = [];
-      for (const [packageName, info] of this._packageMap.entries()) {
-        // A local package can initialize build plugins before all the other
-        // isopacks have loaded. Read only the installed metadata in that case.
-        const metadata = info.packageSource || this._isopacks[packageName] ||
-          isopackModule.Isopack.readMetadataFromDirectory(
-            this._tropohouse.packagePath(packageName, info.version)
-          ).metadata;
-        for (const extension of metadata?.toolExtensions || []) {
-          extensions.push({ ...extension, packageName });
-        }
+      for (const [name, info] of this._packageMap.entries()) {
+        extensions.push(...getPackageToolExtensions(name, info, this._tropohouse, this._isopacks[name]));
       }
       this._toolExtensions = extensions;
     }

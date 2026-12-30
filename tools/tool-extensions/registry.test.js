@@ -14,6 +14,7 @@ const capacitorExtension = {
   label: 'Meteor Capacitor',
   apiVersion: '1.0',
   packageName: 'capacitor',
+  appRootFiles: ['runtime-revision'],
   platforms: [
     {
       name: 'android',
@@ -53,6 +54,7 @@ describe('tool extension schema', () => {
     expect(normalized).toMatchObject({
       id: 'meteor:capacitor',
       packageName: 'capacitor',
+      appRootFiles: ['runtime-revision'],
       platforms: [
         {
           name: 'android',

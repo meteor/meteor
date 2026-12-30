@@ -5,7 +5,7 @@ outline:
 
 # Native Stack
 
-**Meteor's native stack** helps you ship web applications inside native mobile shells while keeping Meteor's build, reload, and deployment model.
+**Meteor's native stack** lets you run the same web application on mobile and desktop while keeping Meteor's build, reload, and deployment model.
 
 :::warning
 Capacitor integration is experimental and under active development. Its commands, configuration, native project setup, Hot Code Push behavior, and supported package versions can change before stable release. Evaluate it carefully before using it in production.
@@ -15,15 +15,15 @@ Capacitor integration is experimental and under active development. Its commands
 
 1. **Capacitor (mobile).** Capacitor wraps your Meteor web bundle in native iOS and Android projects. Meteor prepares a native web bundle, syncs it into Capacitor, and keeps Hot Code Push available through a native runtime.
 
-2. **Cordova (Legacy mobile).** Cordova remains documented for existing apps that already use Meteor's legacy mobile integration. New native mobile work should use Capacitor.
+2. **[Capacitor (desktop)](./native-stack/capacitor-desktop.md).** Electron runs the Meteor client in a desktop window and connects to a separately deployed Meteor server.
+
+3. **Cordova (Legacy mobile).** Cordova remains documented for existing apps that already use Meteor's legacy mobile integration. New native mobile work should use Capacitor.
 
 ## Quick start
 
-Before running native apps, install the Android and iOS tooling described in [**"Native Pre-Installation"**](./native-stack/pre-installation.md).
-
 ### Capacitor (mobile)
 
-Add this Atmosphere package to your app:
+Install the [tooling for your mobile platform](./native-stack/pre-installation.md), then add this Atmosphere package to your app:
 
 ``` bash
 meteor add capacitor
@@ -48,6 +48,17 @@ By default, `meteor run android` and `meteor run ios` use bundled mode with Mete
 > See the [**"Capacitor (mobile)"** section](./native-stack/capacitor-mobile.md) for requirements, configuration, run modes, HCP behavior, and production build notes.
 
 For an existing Cordova app, follow [Migrate from Cordova](./native-stack/capacitor-mobile.md#migrate-from-cordova) to review plugins, translate mobile configuration and validate the native transition.
+
+### Capacitor (desktop)
+
+Follow the [desktop setup](./native-stack/capacitor-desktop.md#prepare-the-app) to install the experimental checkout packages. Then run:
+
+```bash
+meteor add-platform electron
+meteor run electron
+```
+
+The window starts from local files. See [Build and deploy](./native-stack/capacitor-desktop.md#build-and-deploy) to package the desktop client and serve updates from your Meteor server.
 
 ### Cordova (Legacy mobile)
 

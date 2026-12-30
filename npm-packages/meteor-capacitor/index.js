@@ -121,7 +121,9 @@ async function bootCapacitor({
     ? Capacitor.isPluginAvailable('CapacitorMeteorWebApp')
     : true;
 
-  if (hcpAvailable && hcpAutoReload) {
+  // On desktop Meteor's startup and Reload._migrate own confirmation and activation.
+  const manageHcp = hcpAvailable && Capacitor.getPlatform() !== 'electron';
+  if (manageHcp && hcpAutoReload) {
     try {
       await CapacitorMeteorWebApp.addListener('updateAvailable', () => {
         void CapacitorMeteorWebApp.reload();
@@ -131,7 +133,7 @@ async function bootCapacitor({
     }
   }
 
-  if (hcpAvailable) {
+  if (manageHcp) {
     await Promise.resolve();
     try {
       await CapacitorMeteorWebApp.startupDidComplete();

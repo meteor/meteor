@@ -389,6 +389,30 @@ function getCapacitorBuildHcpModeForNativeTestMode(mode) {
   return mode === "hcp" ? "webapp" : "none";
 }
 
+async function buildElectronApp(workDir, mobileServerUrl) {
+  const { getAppConfig } = require("./app-config");
+  const appDir = path.join(workDir, "app");
+  const buildDir = path.join(workDir, "out");
+  await copyAppSource(getAppConfig("capacitor-tests").sourceDir, appDir);
+  await installAppDeps(appDir);
+  await linkLocalCapacitor(appDir);
+  await addPlatform(appDir, "electron");
+  const env = buildNativeTestEnv(process.env, { CSC_IDENTITY_AUTO_DISCOVERY: "false" });
+  await execa(METEOR_BIN, buildMeteorBuildArgs({ buildDir, mobileServerUrl, platform: "electron" }), {
+    cwd: appDir, env, stdio: "inherit",
+  });
+
+  const archive = await findFirst(path.join(buildDir, "electron"), /\.zip$/);
+  if (!archive) throw new Error("meteor build did not produce an Electron ZIP");
+  await execa("ditto", ["-x", "-k", archive, workDir]);
+  const bundle = path.join(buildDir, "bundle");
+  await installAppDeps(path.join(bundle, "programs", "server"));
+  return {
+    bundle,
+    executablePath: path.join(workDir, "Meteor Capacitor Tests.app/Contents/MacOS/Meteor Capacitor Tests"),
+  };
+}
+
 async function prepareCapacitorBuildApp({
   appConfig,
   platform,
@@ -537,6 +561,7 @@ async function cleanup(dir) {
 }
 
 module.exports = {
+  buildElectronApp,
   buildIosSimulatorArgs,
   buildMeteorBuildArgs,
   buildMeteorNpmInstallArgs,

@@ -1,4 +1,5 @@
 import { Tinytest } from 'meteor/tinytest';
+import { WebAppHashing } from 'meteor/webapp-hashing';
 import { setGlobalState } from 'meteor/tools-core/lib/global-state';
 import fs from 'fs';
 import os from 'os';
@@ -7,6 +8,7 @@ import vm from 'vm';
 
 import {
   getCapacitorIgnoreCandidates,
+  CAPACITOR_WEB_APP_LOCAL_SERVER_BRIDGE,
   WEB_APP_LOCAL_SERVER_SHIM,
 } from './lib/constants.js';
 import {
@@ -379,11 +381,11 @@ Tinytest.add('capacitor - transform - preserves app directory asset paths', test
     fs.writeFileSync(path.join(sourceDir, 'app', 'app.js'), 'app', 'utf8');
     fs.writeFileSync(path.join(sourceDir, 'packages', 'meteor.js'), 'meteor', 'utf8');
 
-    const ok = _syncBundleFiles({
+    const ok = withEnv({ METEOR_LOCAL_DIR: undefined }, () => _syncBundleFiles({
       appDir: tempDir,
       webDir: '_build/native-dev',
       hcpMode: 'none',
-    });
+    }));
 
     test.isTrue(ok);
     test.isTrue(fs.existsSync(path.join(tempDir, '_build', 'native-dev', 'app', 'global-imports.js')));
@@ -438,6 +440,25 @@ Tinytest.add('capacitor - HCP none mode keeps build-time WebAppLocalServer shim'
   test.notMatches(out, /emitNewVersionReady/);
 });
 
+Tinytest.addAsync('capacitor - manual checks can retry after a plugin error', async test => {
+  const window = {};
+  const source = CAPACITOR_WEB_APP_LOCAL_SERVER_BRIDGE.replace(/^<script[^>]*>|<\/script>$/g, '');
+  vm.runInNewContext(source, { window, console });
+  const check = () => new Promise((resolve, reject) =>
+    window.WebAppLocalServer.checkForUpdates(resolve, reject));
+  test.matches(await check().catch(error => error.message), /plugin not available/);
+  let offline = true;
+  const plugin = {
+    async checkForUpdates() {
+      if (offline) throw new Error('offline');
+    },
+  };
+  window.Capacitor = { Plugins: { CapacitorMeteorWebApp: plugin } };
+  test.equal(await check().catch(error => error.message), 'offline');
+  offline = false;
+  await check();
+});
+
 Tinytest.add('capacitor - web program helper strips configured asset URL prefix', test => {
   const program = normalizeWebProgramAssetUrls({
     manifest: [
@@ -486,7 +507,8 @@ Tinytest.add('capacitor - transform - reads Meteor app identifier from project m
 Tinytest.add('capacitor - transform - ships program.json when HCP webapp mode is active', test => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'meteor-cap-hcp-sync-'));
   try {
-    const sourceDir = path.join(tempDir, '.meteor', 'local', 'build', 'programs', 'web.cordova');
+    const localDir = path.join(tempDir, 'relocated');
+    const sourceDir = path.join(localDir, 'build', 'programs', 'web.cordova');
     fs.mkdirSync(sourceDir, { recursive: true });
     const sourceProgramPath = path.join(sourceDir, 'program.json');
     fs.writeFileSync(sourceProgramPath, JSON.stringify({
@@ -514,11 +536,11 @@ Tinytest.add('capacitor - transform - ships program.json when HCP webapp mode is
     fs.writeFileSync(path.join(sourceDir, 'app.css'), 'body{}', 'utf8');
     fs.writeFileSync(path.join(sourceDir, 'app.js'), 'app', 'utf8');
 
-    const ok = _syncBundleFiles({
+    const ok = withEnv({ METEOR_LOCAL_DIR: localDir }, () => _syncBundleFiles({
       appDir: tempDir,
       webDir: '_build/native-prod',
       hcpMode: 'webapp',
-    });
+    }));
 
     test.isTrue(ok);
     const programPath = path.join(tempDir, '_build', 'native-prod', 'program.json');
@@ -536,6 +558,57 @@ Tinytest.add('capacitor - transform - ships program.json when HCP webapp mode is
     test.isFalse(fs.existsSync(path.join(tempDir, '_build', 'native-prod', 'head.html')));
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+Tinytest.addAsync('capacitor - packaged and served HCP versions agree for the same public settings', async test => {
+  const appDir = fs.mkdtempSync(path.join(os.tmpdir(), 'meteor-cap-settings-'));
+  try {
+    const cordovaOutDir = path.join(appDir, 'input');
+    const webDir = path.join(appDir, 'output');
+    const settingsFile = path.join(appDir, 'settings.json');
+    fs.mkdirSync(cordovaOutDir);
+    const manifest = [
+      { where: 'client', type: 'js', path: 'app.js', url: '/app.js', hash: 'a' },
+      { where: 'client', type: 'css', path: 'app.css', url: '/app.css', hash: 'b' },
+    ];
+    const versions = [];
+    for (const source of ['empty', 'env', 'file', 'edited']) {
+      if (source === 'edited') manifest[0].hash = 'c';
+      fs.writeFileSync(path.join(cordovaOutDir, 'program.json'), JSON.stringify({ manifest }));
+      const settings = { public: { title: 'Field build' }, secret: 'private-value' };
+      const useFile = source === 'file' || source === 'edited';
+      if (useFile) fs.writeFileSync(settingsFile, '\uFEFF' + JSON.stringify(settings));
+      const ok = await withEnv({
+        METEOR_SETTINGS: source === 'empty' ? undefined :
+          JSON.stringify(useFile ? { public: { title: 'ignored' } } : settings),
+      }, () => runCapacitorTransforms({
+        appDir, webDir, cordovaOutDir, hcpMode: 'webapp',
+        settingsFile: useFile ? settingsFile : undefined,
+      }));
+      test.isTrue(ok);
+      const html = fs.readFileSync(path.join(webDir, 'index.html'), 'utf8');
+      const program = JSON.parse(fs.readFileSync(path.join(webDir, 'program.json'), 'utf8'));
+      const runtime = readRuntimeConfigFromHtml(html);
+      const PUBLIC_SETTINGS = source === 'empty' ? {} : settings.public;
+      test.equal(runtime.PUBLIC_SETTINGS, PUBLIC_SETTINGS);
+      test.notMatches(html + JSON.stringify(program), /private-value/);
+      const hash = filter => WebAppHashing.calculateClientHash(manifest, filter, { PUBLIC_SETTINGS });
+      const expected = {
+        version: hash(null),
+        versionRefreshable: hash(type => type === 'css'),
+        versionNonRefreshable: hash((type, replaceable) => type !== 'css' && !replaceable),
+        versionReplaceable: hash((_type, replaceable) => replaceable),
+      };
+      test.equal(runtime.autoupdate.versions['web.cordova'], expected);
+      for (const key of Object.keys(expected)) test.equal(program[key], expected[key]);
+      versions.push(program.version);
+    }
+    test.notEqual(versions[0], versions[1]);
+    test.equal(versions[1], versions[2]);
+    test.notEqual(versions[2], versions[3]);
+  } finally {
+    fs.rmSync(appDir, { recursive: true, force: true });
   }
 });
 

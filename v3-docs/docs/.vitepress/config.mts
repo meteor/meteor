@@ -227,6 +227,10 @@ export default defineConfig({
                 link: "/about/native-stack/capacitor-mobile.md",
               },
               {
+                text: "Capacitor (desktop)",
+                link: "/about/native-stack/capacitor-desktop.md",
+              },
+              {
                 text: "Cordova (Legacy mobile)",
                 link: "/about/cordova",
               },

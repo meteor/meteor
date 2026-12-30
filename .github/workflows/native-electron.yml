@@ -1,0 +1,33 @@
+name: Packaged Electron
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/native-electron.yml"
+      - "tools/native-tests/**"
+      - "packages/capacitor/**"
+      - "npm-packages/meteor-capacitor/**"
+      - "packages/autoupdate/autoupdate_cordova.js"
+      - "packages/reload/reload.js"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  electron:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      DO_NOT_TRACK: 1
+      DEBUG: "pw:browser"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.x
+      - run: ./meteor --help
+      - run: npm ci --prefix tools/native-tests
+      - run: npm run test:native:capacitor:electron

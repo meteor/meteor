@@ -5,9 +5,9 @@ outline:
 
 # Native Pre-Installation
 
-Meteor native apps need the Android and iOS platform tooling installed before you can run or build native projects.
+For [Capacitor on desktop](./capacitor-desktop.md#prepare-the-app), you can skip the mobile SDKs. For mobile apps, install the tooling below for each platform you plan to run or build.
 
-These requirements apply to both native integrations:
+These requirements apply to both mobile integrations:
 
 - [Capacitor (mobile)](./capacitor-mobile.md)
 - [Cordova (Legacy mobile)](../cordova.md)

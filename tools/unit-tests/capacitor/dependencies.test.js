@@ -119,6 +119,25 @@ describe('Capacitor host dependencies', () => {
     expect((await ensureCapacitorInstalled({ platforms: ['ios'] })).mode).toBe('noop');
   });
 
+  test('desktop dependencies are only requested by the Electron target', () => {
+    const companion = platforms => getCapacitorDependenciesForPlatforms(platforms)
+      .find(dep => dep.name === '@meteorjs/capacitor');
+    expect(companion(['android']).version).toBe('0.2.0-alpha.2');
+    expect(companion(['android', 'electron']).version).toBe(
+      require('../../../npm-packages/meteor-capacitor/package.json').version);
+    installFixture('@meteorjs/capacitor', '0.2.0-alpha.2');
+    writeManifest({ devDependencies: { '@meteorjs/capacitor': '^0.2.0-alpha.1' } });
+    expect(detectMissingOrOutdatedDeps([companion(['electron'])])[0].status).toBe('outdated');
+    const names = platforms => getCapacitorDependenciesForPlatforms(platforms).map(dep => dep.name);
+    expect(names(['electron'])).toContain('@capawesome/capacitor-electron');
+    expect(names(['electron'])).not.toContain('@capacitor/android');
+    expect(names(['electron'])).not.toContain('parse5');
+    for (const platforms of [undefined, [], ['android', 'ios']]) {
+      expect(names(platforms)).not.toContain('@capawesome/capacitor-electron');
+      expect(names(platforms)).not.toContain('parse5');
+    }
+  });
+
   test('accepts native tooling in devDependencies while requiring installed tools and valid local runtime links', () => {
     const dependencies = getCapacitorDependenciesForPlatforms(['android']);
     const manifest = { dependencies: {}, devDependencies: {} };
@@ -159,7 +178,7 @@ describe('Capacitor host dependencies', () => {
     context.packageVersionMap = { capacitor: '0.1.0-alpha.0', rspack: '1.4.0' };
     context.currentCommand.options.args = ['android'];
     writeManifest({ devDependencies: { '@meteorjs/rspack': '^3.0.0' } });
-    const { version } = require('../../../npm-packages/meteor-rspack/package.json');
+    const { NATIVE_METEOR_RSPACK_VERSION: version } = require('../../../packages/rspack/lib/constants');
     // Neither the published beta nor the Rstest preview supports native live reload.
     for (const installed of ['3.0.0', '3.1.0-beta.0', '3.1.0-beta.1']) {
       installFixture('@meteorjs/rspack', installed);
@@ -172,6 +191,21 @@ describe('Capacitor host dependencies', () => {
     await ensureRspackInstalled();
     context.currentCommand.options.args = ['android'];
     delete context.packageVersionMap.capacitor;
+    await ensureRspackInstalled();
+  });
+
+  test('Electron requires its WebSocket support while mobile can use the native preview', async () => {
+    const { ensureRspackInstalled } = require('../../../packages/rspack/lib/dependencies');
+    const { version } = require('../../../npm-packages/meteor-rspack/package.json');
+    const context = global.Package.meteor.global;
+    context.packageVersionMap = { capacitor: '0.1.0-alpha.0', rspack: '1.4.0' };
+    writeManifest({ devDependencies: { '@meteorjs/rspack': '^3.0.0' } });
+    installFixture('@meteorjs/rspack', '3.1.0-beta.2');
+    context.currentCommand.nativeTargets = [{ provider: 'capacitor', name: 'android' }];
+    await ensureRspackInstalled();
+    context.currentCommand.nativeTargets = [{ provider: 'capacitor', name: 'electron' }];
+    await expect(ensureRspackInstalled()).rejects.toThrow(`Electron development requires @meteorjs/rspack >= ${version}`);
+    installFixture('@meteorjs/rspack', version);
     await ensureRspackInstalled();
   });
 

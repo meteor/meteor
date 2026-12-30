@@ -1,6 +1,6 @@
 {
   "name": "@meteorjs/capacitor",
-  "version": "0.2.0-alpha.2",
+  "version": "0.2.0-alpha.3",
   "description": "CapacitorJS integration and Meteor hot code push runtime for Meteor projects",
   "main": "index.js",
   "types": "index.d.ts",
@@ -12,6 +12,7 @@
     "LICENSES/",
     "lib/",
     "src/",
+    "electron/dist/",
     "ios/Sources/",
     "android/src/main/",
     "android/build.gradle",
@@ -23,7 +24,13 @@
       "types": "./index.d.ts",
       "require": "./index.js",
       "default": "./index.js"
-    }
+    },
+    "./electron": {
+      "types": "./electron/dist/main.d.ts",
+      "default": "./electron/dist/main.cjs"
+    },
+    "./electron/bundle": "./electron/dist/bundle.cjs",
+    "./electron/dist/plugin.mjs": "./electron/dist/plugin.mjs"
   },
   "license": "MIT",
   "author": "Meteor Software",
@@ -42,6 +49,7 @@
     "publish:rc": "npm publish --tag rc"
   },
   "capacitor": {
+    "electron": { "src": "electron" },
     "ios": {
       "src": "ios"
     },
@@ -49,13 +57,18 @@
       "src": "android"
     }
   },
+  "dependencies": {
+    "parse5": "7.3.0"
+  },
   "peerDependencies": {
     "@capacitor/cli": "^9.0.0",
-    "@capacitor/core": "^9.0.0"
+    "@capacitor/core": "^9.0.0",
+    "@capawesome/capacitor-electron": "0.2.3"
   },
   "peerDependenciesMeta": {
     "@capacitor/cli": { "optional": true },
-    "@capacitor/core": { "optional": true }
+    "@capacitor/core": { "optional": true },
+    "@capawesome/capacitor-electron": { "optional": true }
   },
   "devDependencies": {
     "@capacitor/android": "^9.0.0",

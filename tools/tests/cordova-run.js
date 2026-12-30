@@ -1,9 +1,23 @@
 import selftest from '../tool-testing/selftest.js';
 import utils from '../utils/utils.js';
 import {
+  filterWebArchs,
+  parseRunTargets,
   parseServerOptionsForRunCommand,
   setCommandMobileServerUrl,
 } from '../cli/commands.js';
+
+selftest.define('cordova aliases keep the native program and device selection', async function () {
+  const archs = ['web.browser', 'web.browser.legacy', 'web.cordova'];
+  for (const name of ['ios', 'android', 'ios-device', 'android-device']) {
+    for (const target of [name, `cordova:${name}`]) {
+      const selected = filterWebArchs(archs, null, process.cwd(), { args: [target] });
+      selftest.expectTrue(selected.includes('web.cordova'));
+      const [runTarget] = parseRunTargets([target]);
+      await selftest.expectEqual(runTarget.isDevice, name.endsWith('-device'));
+    }
+  }
+});
 
 function expectedDetectedMobileServerUrl(port) {
   let hostname;
