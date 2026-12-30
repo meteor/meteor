@@ -9,7 +9,7 @@
   "scripts": {
     "bump": "node ./scripts/bump-version.js",
     "publish:beta": "bash ./scripts/publish-beta.sh",
-    "test": "node --test tests/*.test.js"
+    "test": "node --test test/*.test.js tests/*.test.js"
   },
   "dependencies": {
     "fast-deep-equal": "^3.1.3",

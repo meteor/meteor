@@ -24,7 +24,7 @@ reporters, native workers/sharding, and Meteor server-runtime tests.
 
 For the source preview, install `@meteorjs/rspack` and `@meteorjs/rstest`
 from the same checkout before running tests. The published `@meteorjs/rspack`
-3.0.0 lacks the test configuration and classifier used by the coordinator.
+3.1.0-beta.0 lacks the test configuration and classifier used by the coordinator.
 
 Optional upstream features stay project-owned. `meteor-pure-client` requires
 `jsdom`; Browser Mode requires `@rstest/browser` plus `playwright`; Meteor

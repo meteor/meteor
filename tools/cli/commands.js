@@ -2747,6 +2747,10 @@ async function doTestCommand(options) {
 
     projectContextOptions.projectDir = options.appDir;
     projectContextOptions.projectLocalDir = files.pathJoin(testRunnerAppDir, '.meteor', 'local');
+    // The driver and extra test packages belong to this process's solution.
+    // Writing them to the app's .meteor/versions makes a concurrent `meteor run`
+    // remove them again, repeatedly triggering both commands' watchers.
+    projectContextOptions.neverWritePackageMap = true;
 
     if (options.__testRunnerWorker) {
       files.mkdir_p(projectContextOptions.projectLocalDir, 0o700);

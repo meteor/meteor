@@ -41,7 +41,7 @@
     "swc-plugin-coverage-instrument": "0.0.33"
   },
   "peerDependencies": {
-    "@meteorjs/rspack": "^3.1.0-beta.1",
+    "@meteorjs/rspack": "3.1.0-beta.1",
     "@rspack/cli": "^2.2.7",
     "@rspack/core": "^2.2.7"
   }

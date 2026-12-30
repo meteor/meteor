@@ -1,0 +1,1 @@
+console.log('METEOR_SHARED_CLIENT_FILE_MARKER');

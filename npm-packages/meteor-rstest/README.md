@@ -48,8 +48,9 @@ aligned with the installed `@rstest/core`.
 
 The checkout pairs `@meteorjs/rstest@0.1.0-beta.1` with
 `@meteorjs/rspack@3.1.0-beta.1`. The latter supplies `config.js` and
-`test-classifier.js`. Use both packages from the same checkout until they
-are published. The Rspack CLI and compiler peers accept `^2.2.7`; fresh
+`test-classifier.js`. Use both packages from the same checkout. The registry
+beta and the separate native previews lack these adapters, so the coordinator
+requires this exact preview. The Rspack CLI and compiler peers accept `^2.2.7`; fresh
 package harnesses start at 2.2.7.
 
 The coordinator uses `@rstest/core/api` for CLI and programmatic runs.

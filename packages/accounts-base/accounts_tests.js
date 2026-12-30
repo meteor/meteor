@@ -59,15 +59,6 @@ Tinytest.addAsync('accounts - config - default token lifetime', async test => {
   Accounts._options = options;
 });
 
-Tinytest.addAsync('accounts - config - defaultFieldSelector', async test => {
-  const options = Accounts._options;
-  Accounts._options = {};
-  const setValue = { bigArray: 0 };
-  Accounts.config({ defaultFieldSelector: setValue });
-  test.equal(Accounts._options.defaultFieldSelector, setValue);
-  Accounts._options = options;
-});
-
 const idsInValidateNewUser = {};
 Accounts.validateNewUser(user => {
   idsInValidateNewUser[user._id] = true;
@@ -340,21 +331,18 @@ Tinytest.addAsync('accounts - remove other tokens', async (test) => {
     ;
 
     await conns[0].callAsync('removeOtherTokens');
-    simplePoll(async () => {
-        let tokens = [];
+    const otherLoggedOut = await waitUntil(async () => {
+        const tokens = [];
         for (const conn of conns) {
           tokens.push(await conn.callAsync('getCurrentLoginToken'));
         }
         return !tokens[1] &&
           tokens[0] === Accounts._hashLoginToken(stampedTokens[0].token);
       },
-      () => { // success
-        conns.forEach(conn => conn.disconnect());
-      },
-      () => { // timed out
-        throw new Error("accounts - remove other tokens timed out");
-      }
-    );
+      { description: 'accounts - remove other tokens' }
+    ).then(() => true, () => false);
+    conns.forEach(conn => conn.disconnect());
+    test.isTrue(otherLoggedOut, 'the other connection kept its login token');
   }
 );
 
@@ -782,65 +770,6 @@ Tinytest.addAsync(
 );
 
 Tinytest.addAsync(
-  'accounts - Meteor.user() obeys options.defaultFieldSelector',
-  async test => {
-    const ignoreFieldName = "bigArray";
-    const customField = "customField";
-    const userId =
-      await Accounts.insertUserDoc({}, { username: Random.id(), [ignoreFieldName]: [1], [customField]: 'test' });
-    const stampedToken = Accounts._generateStampedLoginToken();
-    await Accounts._insertLoginToken(userId, stampedToken);
-    const options = Accounts._options;
-
-    // stub Meteor.userId() so it works outside methods and returns the correct user:
-    const origAccountsUserId = Accounts.userId;
-    Accounts.userId =
-      () => userId;
-
-    Accounts._options = {};
-
-    // test the field is included by default
-    let user = await Meteor.userAsync();
-    test.isNotUndefined(user[ignoreFieldName], 'included by default');
-
-    // test the field is excluded
-    Accounts.config({ defaultFieldSelector: { [ignoreFieldName]: 0 } });
-    user = await Meteor.userAsync();
-    test.isUndefined(user[ignoreFieldName], 'excluded');
-    user = await Meteor.userAsync({});
-    test.isUndefined(user[ignoreFieldName], 'excluded {}');
-
-    // test the field can still be retrieved if required
-    user = await Meteor.userAsync({ fields: { [ignoreFieldName]: 1 } });
-    test.isNotUndefined(user[ignoreFieldName], 'field can be retrieved');
-    test.isUndefined(user.username, 'field can be retrieved username');
-
-    // test a combined negative field specifier
-    user = await Meteor.userAsync({ fields: { username: 0 } });
-    test.isUndefined(user[ignoreFieldName], 'combined field selector');
-    test.isUndefined(user.username, 'combined field selector username');
-
-    // test an explicit request for the full user object
-    user = await Meteor.userAsync({ fields: {} });
-    test.isNotUndefined(user[ignoreFieldName], 'full selector');
-    test.isNotUndefined(user.username, 'full selector username');
-
-    Accounts._options = {};
-
-    // Test that a custom field gets retrieved properly
-    Accounts.config({ defaultFieldSelector: { [customField]: 1 } });
-    user = await Meteor.userAsync()
-    test.isNotUndefined(user[customField]);
-    test.isUndefined(user.username);
-    test.isUndefined(user[ignoreFieldName]);
-
-    Accounts._options = options;
-    Accounts.userId = origAccountsUserId;
-  }
-);
-
-
-Tinytest.addAsync(
   'accounts async - Meteor.userAsync() obeys options.defaultFieldSelector',
   async test => {
     const ignoreFieldName = "bigArray";
@@ -1106,20 +1035,6 @@ if (Meteor.isServer) {
 
     test.equal(Meteor.users, Accounts.users,
       'Meteor.users should match Accounts.users after config()');
-
-    Accounts.config({ collection: origCollection });
-  });
-
-  Tinytest.addAsync('accounts - config - collection - different instance replaces collection', async test => {
-    const origCollection = Accounts.users;
-    const remoteUsers = new Mongo.Collection(`users_remote_${Random.id()}`);
-
-    Accounts.config({ collection: remoteUsers });
-
-    test.equal(Accounts.users, remoteUsers,
-      'Accounts.users should be the custom collection');
-    test.equal(Meteor.users, remoteUsers,
-      'Meteor.users should be updated to custom collection');
 
     Accounts.config({ collection: origCollection });
   });

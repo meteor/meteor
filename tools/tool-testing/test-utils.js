@@ -2,9 +2,7 @@ import { getAuthDDPUrl } from '../meteor-services/config.js';
 import { timeoutScaleFactor } from '../utils/utils.js';
 import { withAccountsConnection } from '../meteor-services/auth.js';
 import { fail, markStack } from './selftest.js';
-import { request } from '../utils/http-helpers.js';
 import { loadIsopackage } from '../tool-env/isopackets.js';
-import { networkInterfaces } from 'os';
 
 export function randomString(charsCount) {
   var chars = 'abcdefghijklmnopqrstuvwxyz';
@@ -84,34 +82,6 @@ export function getMeteorRuntimeConfigFromHTML(html) {
   return JSON.parse(decodeURIComponent(m[1]));
 }
 
-// Poll the given app looking for the correct settings. Throws an error
-// if the settings aren't found after a timeout.
-export const checkForSettings = markStack(async function (appName, settings, timeoutSecs) {
-  var timeoutDate = new Date(new Date().valueOf() + timeoutSecs * 1000);
-  while (true) {
-    if (new Date() >= timeoutDate) {
-      fail('Expected settings not found on app ' + appName);
-    }
-
-    var result = await request('http://' + appName);
-
-    // XXX This is brittle; the test will break if we start formatting the
-    // __meteor_runtime_config__ JS differently. Ideally we'd do something
-    // like point a phantom at the deployed app and actually evaluate
-    // Meteor.settings.
-    try {
-      var mrc = exports.getMeteorRuntimeConfigFromHTML(result.body);
-    } catch (e) {
-      // ignore
-      continue;
-    }
-
-    if (_.isEqual(mrc.PUBLIC_SETTINGS, settings['public'])) {
-      return;
-    }
-  }
-});
-
 export function markThrowingMethods(prototype) {
   Object.keys(prototype).forEach(key => {
     const value = prototype[key];
@@ -122,24 +92,4 @@ export function markThrowingMethods(prototype) {
       }
     }
   });
-}
-
-export function getPrivateIPAddress() {
-  const nets = networkInterfaces();
-  let localIp = "";
-  Object.keys(nets).some((name)=> {
-      let ret = false;
-      for (const net of nets[name]) {
-          // Skip over non-IPv4, bridge and internal (i.e. 127.0.0.1) addresses
-          // 'IPv4' is in Node <= 17, from 18 it's a number 4 or 6
-          const familyV4Value =  typeof net.family === 'string' ? 'IPv4' : 4
-          if ((net.family === familyV4Value && !net.internal) && !name.startsWith('br')) {
-              localIp = net.address;
-              ret = true;
-              break;
-          }
-      }
-      return ret;
-  })
-  return localIp
 }

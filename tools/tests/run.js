@@ -615,7 +615,14 @@ selftest.define("app starts when settings file has BOM", async function () {
     files.pathJoin(s.cwd, "settings.json"),
     "\ufeff" + JSON.stringify({ foo: "bar" }),
   );
+  s.mkdir("server");
+  s.write(
+    "server/print-settings.js",
+    "console.log('settings foo: ' + Meteor.settings.foo);\nprocess.exit(0);\n",
+  );
   run = s.run("--settings", "settings.json", "--once");
   await run.tellMongo(MONGO_LISTENING);
-  run.forbid("Build failed");
+  run.waitSecs(30);
+  await run.match("settings foo: bar");
+  await run.expectExit(0);
 });

@@ -11,7 +11,7 @@ Rstest gives Meteor apps a shared way to write tests, configure projects, and co
 
 If you're trying the integration from a source checkout, install both
 `@meteorjs/rspack` and `@meteorjs/rstest` from that checkout first. The
-published `@meteorjs/rspack` 3.0.0 lacks the test adapters. In the Memory
+published `@meteorjs/rspack` 3.1.0-beta.0 lacks the test adapters. In the Memory
 Match example, `npm run setup` prepares both packages for you.
 
 The integration requires the [Rspack build setup](../modern-build-stack/rspack-bundler-integration.md), including application entry points. Add the test-only Atmosphere package to your app:
