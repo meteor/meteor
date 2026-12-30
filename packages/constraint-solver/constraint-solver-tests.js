@@ -257,6 +257,112 @@ Tinytest.addAsync("constraint solver - any-of constraint", async function (test)
   });
 });
 
+// Resolves "target" the way the tool does for a local package: one version
+// in the catalog, pinned by a top-level "=" constraint, next to the
+// constraint from .meteor/packages. `uses` is the constraint that a second
+// local package, "dependent", puts on "target".
+var testLocalPackage = async function (test, version, rows) {
+  for (const [topLevel, uses, expectedError] of rows) {
+    var dependencies = ["target"];
+    var constraints = [PV.parsePackageConstraint("target@=" + version)];
+    if (topLevel) {
+      constraints.push(PV.parsePackageConstraint("target@" + topLevel));
+    }
+    if (uses !== undefined) {
+      dependencies.push("dependent");
+      constraints.push(PV.parsePackageConstraint("dependent@=1.0.1"));
+    }
+    var resolver = makeResolver([
+      ["target", version],
+      ["dependent", "1.0.1", uses === undefined ? {} : { target: uses }]
+    ]);
+
+    var outcome;
+    try {
+      outcome = (await resolver.resolve(dependencies, constraints)).answer.target;
+    } catch (e) {
+      outcome = e.message;
+    }
+    var description = JSON.stringify([topLevel, uses]);
+    if (expectedError) {
+      test.include(outcome, expectedError, description);
+    } else {
+      test.equal(outcome, version, description);
+    }
+  }
+};
+
+Tinytest.addAsync("constraint solver - tilde constraints", async function (test) {
+  var NONE = "No version of target satisfies all constraints";
+  var conflict = function (constraint) {
+    return "Constraint target@" + constraint +
+      " is not satisfied by target 0.4.2";
+  };
+  await testLocalPackage(test, "0.4.2", [
+    ["", undefined],
+    ["0.4.0", undefined],
+    ["~0.4.0", undefined],
+    ["0.4.3", undefined, NONE],
+    ["~0.4.3", undefined, NONE],
+    // Without the tilde, a higher 0.x minor version is still compatible.
+    ["0.3.0", undefined],
+    ["~0.3.0", undefined, NONE],
+    ["0.5.0", undefined, NONE],
+    ["~0.5.0", undefined, NONE],
+
+    ["", "0.4.0"],
+    ["", "~0.4.0"],
+    ["", "0.3.0"],
+    ["", "=0.4.0", conflict("=0.4.0")],
+    ["", "~0.3.0", conflict("~0.3.0")],
+    ["", "0.4.3", conflict("0.4.3")],
+    ["", "~0.4.3", conflict("~0.4.3")]
+  ]);
+});
+
+Tinytest.addAsync("constraint solver - override constraints", async function (test) {
+  var NONE = "No version of target satisfies all constraints";
+  var conflict = function (constraint) {
+    return "Constraint target@" + constraint +
+      " is not satisfied by target 1.5.3";
+  };
+  await testLocalPackage(test, "1.5.3", [
+    ["", undefined],
+    ["1.4.0", undefined],
+    ["1.4.0!", undefined],
+    ["=1.5.3", undefined],
+    ["=1.5.3!", undefined],
+    // An override does not rescue its own constraint.
+    ["~1.4.0", undefined, NONE],
+    ["~1.4.0!", undefined, NONE],
+    ["1.6.0", undefined, NONE],
+    ["1.6.0!", undefined, NONE],
+    ["1.5.4", undefined, NONE],
+    ["1.5.4!", undefined, NONE],
+    ["~1.4.0||=1.5.3", undefined],
+    ["~1.4.0||=1.5.3!", undefined],
+    // The ! applies to the whole || disjunction, not just to ~1.4.0, which
+    // alone would fail.
+    ["1.5.0||~1.4.0!", undefined],
+    // Different major versions, but one of them works.
+    ["1.5.0||0.4.0!", undefined],
+
+    ["1.5.3", ""],
+    ["1.5.3", "1.5.0"],
+    ["1.5.3", "=1.4.0", conflict("=1.4.0")],
+    // An override turns the other constraints on the package into minimums.
+    ["1.5.0!", "=1.4.0"],
+    ["1.5.0!", "1.5.0"],
+    ["1.5.0!", "1.6.0", conflict("1.6.0")],
+    ["1.5.3", "0.9.0", conflict("0.9.0")],
+    ["0.9.0||1.5.3", "0.9.0", conflict("0.9.0")],
+    ["", "0.9.0", conflict("0.9.0")],
+    ["1.4.0!", "0.9.0"],
+    ["~1.5.0!", "0.9.0"],
+    ["=1.5.3!", "0.9.0"]
+  ]);
+});
+
 Tinytest.addAsync("constraint solver - previousSolution", async function (test) {
   await testWithResolver(test, defaultResolver, async function (t, FAIL) {
     // This is what you get if you lock sparky-forms to 1.0.0.

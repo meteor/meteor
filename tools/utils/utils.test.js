@@ -144,11 +144,20 @@ describe('quotemeta', () => {
 
 describe('defaultOrderKeyForReleaseVersion', () => {
   test.each([
-    ['1.2.3', '0001.0002.0003$'],
+    ['1', '0001$'],
+    ['0', '0000$'],
     ['5', '0005$'],
+    ['1234', '1234$'],
+    ['1.2.3', '0001.0002.0003$'],
+    ['42.123', '0042.0123$'],
     ['1.2.3.4', '0001.0002.0003.0004$'],
     ['1.0-beta', '0001.0000!beta!!!!!!!!!!!$'],
     ['1.0-beta.rc3', '0001.0000!beta.rc!!!!!!!!0003$'],
+    ['1.2.3-preview', '0001.0002.0003!preview!!!!!!!!$'],
+    ['1.2.3.4-rc2', '0001.0002.0003.0004!rc!!!!!!!!!!!!!0002$'],
+    ['1.2.3.4-AbCdEfG-HiJkLmO', '0001.0002.0003.0004!AbCdEfG-HiJkLmO$'],
+    ['1.2.3.4-AbCdEfG-HiJkLmO0', '0001.0002.0003.0004!AbCdEfG-HiJkLmO0000$'],
+    ['1.2.3.4-AbCdEfG-HiJkLmO15', '0001.0002.0003.0004!AbCdEfG-HiJkLmO0015$'],
   ])('(%s) = %s', (input, expected) => {
     expect(utils.defaultOrderKeyForReleaseVersion(input)).toBe(expected);
   });
@@ -165,8 +174,26 @@ describe('defaultOrderKeyForReleaseVersion', () => {
     expect(k('2') < k('10')).toBe(true);
   });
 
+  test('each release sorts before the next one', () => {
+    const ordered = [
+      '1.2', '1.2.0', '1.2.1', '1.2.1.4', '1.2.2', '1.2.15', '1.15.2',
+      '1.15.3-preview', '1.15.3-preview2', '1.15.3-preview15',
+      '1.15.3-rc', '1.15.3-rc2', '1.15.3-rc15', '1.15.3-rd15', '1.15.3-rda15',
+      '1.15.3', '2',
+    ];
+    const keys = ordered.map(v => utils.defaultOrderKeyForReleaseVersion(v));
+    expect(keys).not.toContain(null);
+    const outOfOrder = ordered.slice(1).filter((v, i) => !(keys[i] < keys[i + 1]));
+    expect(outOfOrder).toEqual([]);
+  });
+
   test.each([
-    'abc', '01.2.3', '1.02.3', '1.0-rc01', '12345', '',
+    'abc', '', '01', '01.2.3', '1.02.3', '123.012', '12345', '1.0-rc01',
+    '1.2.3.4-AbCdEfG-HiJkLmOp',
+    '1.2.3.4-AbCdEfG-HiJkLmO01',
+    '1.2.3.4-AbCdEfG-HiJkLmO12345',
+    '1.2.3.4-2rc',
+    '1.2.3.4r',
   ])('returns null for invalid input: %s', (input) => {
     expect(utils.defaultOrderKeyForReleaseVersion(input)).toBeNull();
   });

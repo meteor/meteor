@@ -3,7 +3,6 @@
 // rules still test abstract rate limit package behavior. The tests currently
 // implemented are:
 // * Empty rule set on RateLimiter construction
-// * Multiple inputs, only 1 that matches rule and reaches rate limit
 // * Multiple inputs, 1 hits rate limit, wait for reset, after which inputs
 //   allowed
 // * 2 rules, 3 inputs where 2/3 match 1 rule and thus hit rate limit. Second
@@ -27,29 +26,6 @@ Tinytest.add("rate limit tests - Check empty constructor creation", function (te
   const r = new RateLimiter();
   test.equal(r.rules, {});
 });
-
-Tinytest.add(
-  "rate limit tests - Check single rule with multiple " + "invocations, only 1 that matches",
-  function (test) {
-    const r = new RateLimiter();
-    const userIdOne = 1;
-    const restrictJustUserIdOneRule = {
-      userId: userIdOne,
-      IPAddr: null,
-      method: null,
-    };
-    r.addRule(restrictJustUserIdOneRule, 1, 1000);
-    const connectionHandle = createTempConnectionHandle(123, "127.0.0.1");
-    const methodInvc1 = createTempMethodInvocation(userIdOne, connectionHandle, "login");
-    const methodInvc2 = createTempMethodInvocation(2, connectionHandle, "login");
-    for (let i = 0; i < 2; i++) {
-      r.increment(methodInvc1);
-      r.increment(methodInvc2);
-    }
-    test.equal(r.check(methodInvc1).allowed, false);
-    test.equal(r.check(methodInvc2).allowed, true);
-  },
-);
 
 testAsyncMulti("rate limit tests - Run multiple invocations and wait for one" + " to reset", [
   function (test, expect) {

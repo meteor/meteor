@@ -136,7 +136,10 @@ test("server still rejects oversized, deep, and malformed requests before readin
 });
 
 test("the shipped installer prefetches an entry and 1000 transitive siblings", async () => {
-  const { makeInstaller } = require("../modules-runtime/.npm/package/node_modules/install");
+  const installer = "../modules-runtime/.npm/package/node_modules/install";
+  const pinned = /\binstall: "([^"]+)"/.exec(fs.readFileSync(path.join(__dirname, "../modules-runtime/package.js"), "utf8"))[1];
+  assert.equal(require(installer + "/package.json").version, pinned, "pretest:dynamic-import must install the version modules-runtime pins");
+  const { makeInstaller } = require(installer);
   const install = makeInstaller();
   const server = backend();
   const requests = [];

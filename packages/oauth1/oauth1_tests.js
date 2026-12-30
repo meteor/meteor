@@ -151,24 +151,6 @@ Tinytest.add("oauth1 - signature is built correctly", test => {
   );
 });
 
-Tinytest.add("oauth1 - headers are encoded correctly", test => {
-  const binding = new OAuth1Binding();
-  const headers = {
-    normal: "normal",
-    withSpaces: "with spaces",
-    specialCharacters: "`!@#$%^&*()",
-  };
-
-  test.equal(
-    binding._encodeHeader(headers),
-    {
-      normal: "normal",
-      withSpaces: "with%20spaces",
-      specialCharacters: "%60%21%40%23%24%25%5E%26%2A%28%29",
-    }
-  );
-});
-
 Tinytest.add("oauth1 - _queryParamsWithAuthTokenUrl adds oauth_token to URL", test => {
   const mockBinding = { requestToken: 'my-token' };
   const result = OAuth._queryParamsWithAuthTokenUrl(

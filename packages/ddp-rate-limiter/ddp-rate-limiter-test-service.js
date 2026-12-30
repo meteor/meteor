@@ -65,10 +65,6 @@ Meteor.methods({
   removeRuleFromDDPRateLimiter(id) {
     return DDPRateLimiter.removeRule(id);
   },
-  // Print all the server rules for debugging purposes.
-  printCurrentListOfRules() {
-    console.log('Current list of rules :', DDPRateLimiter.printRules());
-  },
   removeUserByUsername(username) {
     return Meteor.users.removeAsync({ username });
   },
