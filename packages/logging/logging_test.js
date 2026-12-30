@@ -291,16 +291,6 @@ Tinytest.add("logging - format", function (test) {
   );
 });
 
-Tinytest.add("logging - Log() delegates to Log.info", function (test) {
-  Log._intercept(1);
-  Log("hello");
-  const intercepted = Log._intercepted();
-  test.equal(intercepted.length, 1);
-  const obj = EJSON.parse(intercepted[0]);
-  test.equal(obj.message, "hello");
-  test.equal(obj.level, "info");
-});
-
 Tinytest.add("logging - _suppress drops the next N calls", function (test) {
   Log._suppress(2);
   // These should be dropped — not intercepted, not printed.

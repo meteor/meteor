@@ -385,6 +385,66 @@ Tinytest.add("package-version-parser - constraints - or", function (test) {
   FAIL("foo@1.0.0 "); // trailing space
 });
 
+Tinytest.add("package-version-parser - constraints - tilde", function (test) {
+  currentTest = test;
+
+  var parse = function (constraintString) {
+    return PackageVersion.parsePackageConstraint("foo@" + constraintString)
+      .versionConstraint.alternatives;
+  };
+
+  var tilde = parse("~1.2.3");
+  test.equal(tilde.length, 1);
+  test.equal(tilde[0].type, "compatible-with");
+  test.equal(tilde[0].versionString, "1.2.3");
+  // Same major and minor version, and at least the given patch version.
+  test.isTrue(tilde[0].test("1.2.3"));
+  test.isTrue(tilde[0].test("1.2.9"));
+  test.isFalse(tilde[0].test("1.2.2"));
+  test.isFalse(tilde[0].test("1.3.0"));
+  test.isFalse(tilde[0].test("2.2.3"));
+  test.isTrue(parse("~0.4.0")[0].test("0.4.2"));
+  test.isFalse(parse("~0.3.0")[0].test("0.4.2"));
+
+  // The tilde belongs to one alternative.
+  var either = parse("~1.4.0 || =1.5.3");
+  test.isTrue(typeof either[0].test === "function");
+  test.equal(either[1], { type: "exactly", versionString: "1.5.3" });
+  test.isFalse("test" in parse("1.2.3")[0]);
+
+  FAIL("foo@~", /Empty string is not a valid version/);
+  FAIL("foo@~1.2", /must look like semver/);
+  FAIL("foo@=~1.2.3", /must look like semver/);
+});
+
+Tinytest.add("package-version-parser - constraints - override", function (test) {
+  currentTest = test;
+
+  var plain = PackageVersion.parsePackageConstraint("foo@1.2.3");
+  test.isFalse("override" in plain.versionConstraint);
+
+  var override = PackageVersion.parsePackageConstraint("foo@1.2.3!");
+  test.isTrue(override.versionConstraint.override);
+  test.equal(override.versionConstraint.raw, "1.2.3");
+  test.equal(override.versionConstraint.alternatives,
+             plain.versionConstraint.alternatives);
+  test.equal(override.constraintString, "1.2.3!");
+  test.equal(override.toString(), "foo@1.2.3!");
+
+  // The ! applies to the whole disjunction.
+  var either = PackageVersion.parsePackageConstraint("foo@1.5.0 || =1.4.0!");
+  test.isTrue(either.versionConstraint.override);
+  test.equal(either.versionConstraint.alternatives, [
+    { type: "compatible-with", versionString: "1.5.0" },
+    { type: "exactly", versionString: "1.4.0" }
+  ]);
+
+  FAIL("foo@!", /Invalid constraint string/);
+  FAIL("foo@5!", /must look like semver/);
+  FAIL("foo@1.5!", /must look like semver/);
+  FAIL("foo@1.2.3!!", /must look like semver/);
+});
+
 Tinytest.add(
   "package-version-parser - less than, compare, version magnitude",
   function (test) {

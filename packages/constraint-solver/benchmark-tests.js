@@ -1,16 +1,10 @@
-// "Benchmarks" here are just slow tests of the constraint solver.
-// You can see roughly how long they take by looking at how long the
-// test takes to run.  Because they are slow, they don't run when you
-// run tests unless you turn them on with an environment variable.
-
-// The benchmarks can totally be run on the client, it's just harder to
-// detect the environment variable.
-var runBenchmarks = Meteor.isServer && !!process.env.CONSTRAINT_SOLVER_BENCHMARK;
+// Solves of large, real gem catalogs. They used to be too slow for the default
+// run, so they sat behind an environment variable.
 
 var railsCatalog = getCatalogStub(railsGems);
 var sinatraCatalog = getCatalogStub(sinatraGems);
 
-runBenchmarks && Tinytest.add("constraint solver - benchmark on gems - sinatra", function (test) {
+Tinytest.addAsync("constraint solver - benchmark on gems - sinatra", async function (test) {
   var r = new ConstraintSolver.PackagesResolver(sinatraCatalog);
 
   var args = splitArgs({
@@ -26,20 +20,22 @@ runBenchmarks && Tinytest.add("constraint solver - benchmark on gems - sinatra",
     'sqlite3': '1.3.7'
   });
 
-  r.resolve(args.dependencies, args.constraints);
+  const resolved = await r.resolve(args.dependencies, args.constraints);
+  checkAnswer(test, sinatraCatalog, args, resolved.answer);
 });
 
-runBenchmarks && Tinytest.add("constraint solver - benchmark on gems - rails", function (test) {
+Tinytest.addAsync("constraint solver - benchmark on gems - rails", async function (test) {
   var r = new ConstraintSolver.PackagesResolver(railsCatalog);
 
   var args = splitArgs({
     'rails': '4.0.4'
   });
 
-  r.resolve(args.dependencies, args.constraints);
+  const resolved = await r.resolve(args.dependencies, args.constraints);
+  checkAnswer(test, railsCatalog, args, resolved.answer);
 });
 
-runBenchmarks && Tinytest.add("constraint solver - benchmark on gems - rails, gitlabhq", function (test) {
+Tinytest.addAsync("constraint solver - benchmark on gems - rails, gitlabhq", async function (test) {
   var r = new ConstraintSolver.PackagesResolver(railsCatalog);
 
   var args = splitArgs({
@@ -115,10 +111,11 @@ runBenchmarks && Tinytest.add("constraint solver - benchmark on gems - rails, gi
     'gon': '5.0.0'
   });
 
-  r.resolve(args.dependencies, args.constraints);
+  const resolved = await r.resolve(args.dependencies, args.constraints);
+  checkAnswer(test, railsCatalog, args, resolved.answer);
 });
 
-runBenchmarks && Tinytest.addAsync("constraint solver - benchmark on gems - rails, gitlabhq, additions to the existing smaller solution", async function (test) {
+Tinytest.addAsync("constraint solver - benchmark on gems - rails, gitlabhq, additions to the existing smaller solution", async function (test) {
   var r = new ConstraintSolver.PackagesResolver(railsCatalog);
 
   var args = splitArgs({
@@ -280,6 +277,32 @@ runBenchmarks && Tinytest.addAsync("constraint solver - benchmark on gems - rail
   });
 });
 
+
+// Every root dependency is chosen, and each chosen version satisfies the root
+// constraints and the constraints of the chosen versions that depend on it.
+function checkAnswer(test, catalog, args, answer) {
+  var check = function (constraint, source) {
+    var version = answer[constraint.package];
+    test.isTrue(
+      version && ConstraintSolver.isConstraintSatisfied(
+        constraint.package, constraint.versionConstraint, version),
+      constraint.package + ' ' + version + ' does not satisfy ' + source);
+  };
+
+  args.dependencies.forEach(function (dep) {
+    test.isTrue(answer[dep], dep + ' is missing');
+  });
+  args.constraints.forEach(function (c) {
+    check(c, 'the root constraint ' + c);
+  });
+  Object.keys(answer).forEach(function (name) {
+    var deps = catalog.getVersion(name, answer[name]).dependencies;
+    Object.keys(deps).forEach(function (depName) {
+      check(new PackageVersion.PackageConstraint(
+        depName, deps[depName].constraint || null), name + ' ' + answer[name]);
+    });
+  });
+}
 
 // Given a set of gems definitions returns a Catalog-like object
 function getCatalogStub (gems) {

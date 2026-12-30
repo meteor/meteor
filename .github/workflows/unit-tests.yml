@@ -12,6 +12,8 @@ on:
       - 'packages/rspack/**'
       - 'packages/tools-core/**'
       - 'npm-packages/meteor-rspack/**'
+      - 'packages/dynamic-import/**'
+      - 'packages/modules-runtime/package.js'
       - 'package.json'
       - '.github/workflows/unit-tests.yml'
       - '.github/workflows/cleanup-runners.yml'
@@ -35,5 +37,6 @@ jobs:
       image: node:26-bookworm
       command: |
         npm run test:self-hosted-runner-cleanup
+        npm run test:dynamic-import
         npm run install:unit
         npm run test:unit

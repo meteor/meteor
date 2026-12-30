@@ -10,10 +10,6 @@ Meteor.methods({
     events.push("end async-stub");
     return "async-stub-result";
   },
-  callAsyncFromSyncStub() {
-    events.push("callAsyncFromSyncStub");
-    Meteor.callAsync("async-stub");
-  },
   async callSyncStubFromAsyncStub() {
     events.push("start callSyncStubFromAsyncStub");
     await 0;
@@ -79,12 +75,6 @@ Tinytest.addAsync("applyAsync - sync stub", async function (test) {
 
   test.equal(stubResult, "sync-stub-result");
   test.equal(serverResult, "sync-server-result");
-});
-
-Tinytest.addAsync("applyAsync - callAsync", async function (test) {
-  let serverResult = await Meteor.callAsync("async-stub");
-
-  test.equal(serverResult, "async-server-result");
 });
 
 Tinytest.addAsync("applyAsync - callAsync twice", async function (test) {

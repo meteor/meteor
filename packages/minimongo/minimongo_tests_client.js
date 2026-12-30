@@ -3469,64 +3469,6 @@ Tinytest.add('minimongo - ids matched by selector', test => {
   check({$and: [{x: 42}, {_id: {$in: [oid1]}}]}, [oid1]);
 });
 
-// TODO:
-// work on this test
-  false &&
-    Tinytest.addAsync("minimongo - reactive stop", async (test) => {
-      const coll = new LocalCollection();
-      await coll.insertAsync({ _id: "A" });
-      await coll.insertAsync({ _id: "B" });
-      await coll.insertAsync({ _id: "C" });
-
-      const addBefore = (str, newChar, before) => {
-        const idx = str.indexOf(before);
-        if (idx === -1) {
-          return str + newChar;
-        }
-        return str.slice(0, idx) + newChar + str.slice(idx);
-      };
-
-      let x, y;
-      const sortOrder = ReactiveVar(1);
-
-      const c = Tracker.autorun(async () => {
-        const q = coll.find({}, { sort: { _id: sortOrder.get() } });
-        x = "";
-        await q.observe({
-          addedAt(doc, atIndex, before) {
-            x = addBefore(x, doc._id, before);
-          },
-        });
-        y = "";
-        await q.observeChanges({
-          addedBefore(id, fields, before) {
-            y = addBefore(y, id, before);
-          },
-        });
-      });
-
-      test.equal(x, "ABC");
-      test.equal(y, "ABC");
-
-      sortOrder.set(-1);
-      test.equal(x, "ABC");
-      test.equal(y, "ABC");
-      Tracker.flush();
-      test.equal(x, "CBA");
-      test.equal(y, "CBA");
-
-      await coll.insertAsync({ _id: "D" });
-      await coll.insertAsync({ _id: "E" });
-      test.equal(x, "EDCBA");
-      test.equal(y, "EDCBA");
-
-      c.stop();
-      // stopping kills the observes immediately
-      await coll.insertAsync({ _id: "F" });
-      test.equal(x, "EDCBA");
-      test.equal(y, "EDCBA");
-    });
-
   Tinytest.add("minimongo - immediate invalidate", (test) => {
     const coll = new LocalCollection();
     coll.insert({ _id: "A" });

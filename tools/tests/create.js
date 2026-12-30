@@ -1,5 +1,4 @@
 var selftest = require('../tool-testing/selftest.js');
-const { AVAILABLE_SKELETONS } = require("../cli/commands");
 var Sandbox = selftest.Sandbox;
 const SIMPLE_WAREHOUSE = { v1: { recommended: true } };
 
@@ -49,32 +48,3 @@ selftest.define("create main", async function () {
   await run.match('simple-tasks');
   await run.expectExit(0);
 });
-
-// The new modern test suite covers more than this test.
-// This test may not work, as rspack relies on project npm dependencies
-// being installed, and this suite apparently does not install them.
-/* AVAILABLE_SKELETONS.forEach(template => {
-  selftest.define("create --" + template, async function () {
-    const s = new Sandbox;
-    await s.init();
-
-    // Can we create an app? Yes!
-    let run = s.run("create", "--" + template, template);
-    run.waitSecs(40);
-    await run.match("Created a new Meteor app in '" + template + "'.");
-    await run.match("To run your new app");
-
-    s.cd(template);
-    run = s.run();
-    run.waitSecs(40);
-    await run.match(template);
-    await run.match("proxy")
-    run.waitSecs(40);
-    await run.match("your app");
-    run.waitSecs(5);
-    await run.match("running at");
-    await run.match("localhost");
-
-    await run.stop();
-  });
-}); */

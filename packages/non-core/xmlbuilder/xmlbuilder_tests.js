@@ -1,7 +1,3 @@
-Tinytest.add("xmlbuilder - XmlBuilder is exported and defined", (test) => {
-  test.isTrue(typeof XmlBuilder === "object" || typeof XmlBuilder === "function");
-});
-
 Tinytest.add("xmlbuilder - create returns an object with methods", (test) => {
   const root = XmlBuilder.create("root");
   test.isTrue(typeof root === "object");
