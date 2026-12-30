@@ -135,8 +135,5 @@ Meteor.methods(
       async function () {
         await Accounts._expireTokens(new Date(), this.userId);
       },
-
-    removeUser:
-      async username => await Meteor.users.removeAsync({ "username": username }),
   }
 );

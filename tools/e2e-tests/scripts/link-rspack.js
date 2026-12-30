@@ -95,7 +95,6 @@ async function linkLocalRspack(appDir, { env, packageManager } = {}) {
 
   if (pnpmProject) {
     const deps = [
-      'ignore-loader',
       packageTarball,
       rspackVersion && `@rspack/core@${rspackVersion}`,
       rspackVersion && `@rspack/cli@${rspackVersion}`,

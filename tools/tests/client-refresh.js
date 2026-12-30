@@ -1,5 +1,6 @@
 import * as selftest from '../tool-testing/selftest.js';
 
+// Runs on its own port to check that the restart message names it.
 selftest.define("client refresh for package code", () => testHelper({
   client: {
     path: "packages/test-package/client.js",
@@ -13,7 +14,7 @@ selftest.define("client refresh for package code", () => testHelper({
     path: "packages/test-package/both.js",
     id: "/node_modules/meteor/test-package/both.js",
   },
-}));
+}, "21000"));
 
 selftest.define("client refresh for application code", () => testHelper({
   client: {
@@ -45,14 +46,14 @@ selftest.define("client refresh for non-npm node_modules", () => testHelper({
   },
 }));
 
-async function testHelper(pathsAndIds) {
+async function testHelper(pathsAndIds, port) {
   const s = new selftest.Sandbox();
   await s.init();
 
   await s.createApp("myapp", "client-refresh");
   s.cd("myapp");
 
-  let run = s.run();
+  let run = port ? s.run("--port", port) : s.run();
   await run.match("Started proxy");
   run.waitSecs(15);
 
@@ -71,7 +72,9 @@ async function testHelper(pathsAndIds) {
     if (typeof counts.server === "number") {
       await run.match(pathsAndIds.server.id + " " + counts.server);
     }
-    await run.match("Meteor server restarted");
+    await run.match(port
+      ? `Meteor server restarted at http://localhost:${port}/`
+      : "Meteor server restarted");
   }
 
   increment(s, pathsAndIds.client.path);

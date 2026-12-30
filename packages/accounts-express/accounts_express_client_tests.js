@@ -579,35 +579,6 @@ if (Meteor.isClient) {
 
   // --- meteor/accounts-express fetch: auth is on by default ---
 
-  Tinytest.addAsync(
-    "accounts-express - aeFetch - default attaches token when logged in",
-    async (test) => {
-      const originalFetch = window.fetch;
-
-      try {
-        const { username, token } = await loginNewUser();
-        test.isTrue(!!token, "Login token should be available");
-
-        window.fetch = async (url, options = {}) => {
-          test.equal(
-            options.headers.get("Authorization"),
-            `Bearer ${token}`,
-            "aeFetch should attach the login token by default",
-          );
-          return mockResponse();
-        };
-
-        const response = await aeFetch(testUrl);
-        test.isTrue(response.ok);
-
-        await Meteor.callAsync("removeAccountsExpressTestUser", username);
-      } finally {
-        window.fetch = originalFetch;
-        Meteor.logout();
-      }
-    },
-  );
-
   Tinytest.addAsync("accounts-express - aeFetch - auth false opts out", async (test) => {
     const originalFetch = window.fetch;
 

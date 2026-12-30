@@ -27,11 +27,6 @@ Package.onTest(function(api) {
     'ecmascript'
   ]);
 
-  api.use([
-    'templating-tools',
-    'spacebars-compiler'
-  ]);
-
   api.addFiles([
     'html-scanner-tests.js'
   ], 'server');

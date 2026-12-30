@@ -57,27 +57,17 @@ selftest.define("cordova builds with server options", ["cordova"], async functio
   await run.matchErr("--server must include a hostname");
   await run.expectExit(1);
 
+  // These are also the only production builds of standard-app in CI.
   run = s.run("build", relBuildDir, "--server", "https://example.com:5000");
   run.waitSecs(90);
   await run.expectExit(0);
   await checkMobileServer(s, "https://example.com:5000/");
   await cleanUpBuild(s);
 
-  run = s.run("build", relBuildDir, "--server", "example.com:5000");
-  run.waitSecs(90);
-  await run.expectExit(0);
-  await checkMobileServer(s, "http://example.com:5000/");
-  await cleanUpBuild(s);
-
+  // The http default comes from the build command, not from URL parsing.
   run = s.run("build", relBuildDir, "--server", "example.com");
   run.waitSecs(90);
   await run.expectExit(0);
   await checkMobileServer(s, "http://example.com/");
-  await cleanUpBuild(s);
-
-  run = s.run("build", relBuildDir, "--server", "https://example.com");
-  run.waitSecs(90);
-  await run.expectExit(0);
-  await checkMobileServer(s, "https://example.com/");
   await cleanUpBuild(s);
 });

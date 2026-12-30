@@ -12,10 +12,10 @@ export const DEFAULT_RSPACK_VERSION = '2.2.7';
 export const DEFAULT_RSPACK_DEV_SERVER_VERSION = '2.2.1';
 
 /* Published `@meteorjs/rspack` minimum and auto-install version. */
-export const DEFAULT_METEOR_RSPACK_VERSION = '3.0.0';
+export const DEFAULT_METEOR_RSPACK_VERSION = '3.1.0-beta.0';
 
 /* First companion with bundled Blaze client imports and native livereload. */
-export const NATIVE_METEOR_RSPACK_VERSION = '3.1.0-beta.0';
+export const NATIVE_METEOR_RSPACK_VERSION = '3.1.0-beta.2';
 
 /* Minimum accepted and auto-install version for `@rspack/plugin-react-refresh`. */
 export const DEFAULT_METEOR_RSPACK_REACT_HMR_VERSION = '2.0.2';
@@ -162,4 +162,5 @@ export const FILE_ROLE = {
   entry: 'entry',
   run: 'run',
   output: 'output',
+  publicPath: 'publicPath',
 };

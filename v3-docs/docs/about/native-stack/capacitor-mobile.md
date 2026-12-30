@@ -141,8 +141,9 @@ Use `"$METEOR_BIN"` for the native commands below. Repeat the pack and install
 commands after changing either npm package. These are local snapshots; remove
 the machine-specific `file:` dependencies before committing a portable app.
 
-For Capacitor development with Rspack, use `@meteorjs/rspack` **3.1.0-beta.0**
-or newer. The published 3.0.0 can render Blaze templates in bundled mode without
+For Capacitor development with Rspack, use `@meteorjs/rspack` **3.1.0-beta.2**
+from this checkout. The published 3.1.0-beta.0 lacks native live reload and
+can render Blaze templates in bundled mode without
 running `client/main.js`, leaving helpers and click handlers inactive. If Meteor
 reports an incompatible version, repeat the steps above and check the installed
 version with `meteor npm ls @meteorjs/rspack`.

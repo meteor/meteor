@@ -159,10 +159,15 @@ describe('Capacitor host dependencies', () => {
     context.packageVersionMap = { capacitor: '0.1.0-alpha.0', rspack: '1.4.0' };
     context.currentCommand.options.args = ['android'];
     writeManifest({ devDependencies: { '@meteorjs/rspack': '^3.0.0' } });
-    installFixture('@meteorjs/rspack', '3.0.0');
-    await expect(ensureRspackInstalled()).rejects.toThrow(/@meteorjs\/rspack.*3\.1\.0-beta\.0/);
+    const { version } = require('../../../npm-packages/meteor-rspack/package.json');
+    // Neither the published beta nor the Rstest preview supports native live reload.
+    for (const installed of ['3.0.0', '3.1.0-beta.0', '3.1.0-beta.1']) {
+      installFixture('@meteorjs/rspack', installed);
+      await expect(ensureRspackInstalled()).rejects.toThrow(`@meteorjs/rspack >= ${version}`);
+    }
 
     // Neither browser runs nor Cordova need the preview.
+    installFixture('@meteorjs/rspack', '3.1.0-beta.0');
     context.currentCommand.options.args = [];
     await ensureRspackInstalled();
     context.currentCommand.options.args = ['android'];

@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 
-const { buildMatrix } = require('./build-test-matrix.js');
+const { buildMatrix, HEAVY_FILES } = require('./build-test-matrix.js');
 
 const workflow = fs.readFileSync(
   path.join(__dirname, '../../.github/workflows/test-tools.yml'),
@@ -55,6 +55,13 @@ test('classifies only allowlisted resource-heavy files', () => {
     { file: 'modern', resources: 'heavy' },
     { file: 'ordinary', resources: 'default' },
   ]);
+});
+
+test('heavy files name existing self-test sources', () => {
+  for (const file of HEAVY_FILES) {
+    const source = path.join(__dirname, '../../tools/tests', `${file}.js`);
+    assert.ok(fs.existsSync(source), `no tools/tests/${file}.js`);
+  }
 });
 
 test('rejects malformed test records before they reach workflow expressions', () => {

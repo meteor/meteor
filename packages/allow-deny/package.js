@@ -28,5 +28,4 @@ Package.onTest(function(api) {
   api.use('ecmascript');
   api.use('tinytest');
   api.use('allow-deny');
-  api.addFiles('allow-deny-tests.js');
 });

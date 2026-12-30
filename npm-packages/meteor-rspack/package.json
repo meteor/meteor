@@ -1,6 +1,6 @@
 {
   "name": "@meteorjs/rspack",
-  "version": "3.1.0-beta.0",
+  "version": "3.1.0-beta.2",
   "description": "Configuration logic for using Rspack in Meteor projects",
   "main": "index.js",
   "type": "commonjs",
@@ -11,7 +11,8 @@
     "publish": "npm publish",
     "publish:alpha": "npm publish --tag alpha",
     "publish:beta": "npm publish --tag beta",
-    "publish:rc": "npm publish --tag rc"
+    "publish:rc": "npm publish --tag rc",
+    "test": "node --test test/*.test.js"
   },
   "dependencies": {
     "fast-deep-equal": "^3.1.3",

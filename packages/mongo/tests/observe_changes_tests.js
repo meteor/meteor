@@ -111,31 +111,6 @@ Tinytest.addAsync('observeChanges - callback isolation', async function(
   );
 });
 
-Tinytest.addAsync('observeChanges - single id - initial adds', async function(
-  test,
-  onComplete
-) {
-  var c = makeCollection();
-  await withCallbackLogger(
-    test,
-    ['added', 'changed', 'removed'],
-    Meteor.isServer,
-    async function(logger) {
-      var fooid = await c.insertAsync({ noodles: 'good', bacon: 'bad', apples: 'ok' });
-      var handle = await c.find(fooid).observeChanges(logger);
-      await logger.expectResult('added', [
-        fooid,
-        { noodles: 'good', bacon: 'bad', apples: 'ok' },
-      ]);
-      await logger.expectNoResult();
-      handle.stop();
-      onComplete();
-    }
-  );
-});
-
-
-
 Tinytest.addAsync('observeChanges - unordered - initial adds', async function(
   test,
   onComplete

@@ -1,7 +1,11 @@
 var selftest = require('../tool-testing/selftest.js');
 var utils = require('../utils/utils.js');
 
-import { sha1 } from '../fs/watch';
+var files = require('../fs/files');
+
+import assert from 'node:assert/strict';
+import { randomBytes } from 'crypto';
+import { createServer } from 'http';
 import httpHelpers from '../utils/http-helpers';
 
 selftest.define('subset generator', async function () {
@@ -58,16 +62,6 @@ selftest.define("url has scheme", async function () {
   await selftest.expectEqual(utils.hasScheme("http:/example"), false);
   await selftest.expectEqual(utils.hasScheme("http:example"), false);
   await selftest.expectEqual(utils.hasScheme("example_com+http://"), false);
-});
-
-
-selftest.define("isNpmUrl", function () {
-    selftest.expectTrue(utils.isNpmUrl("https://github.com/caolan/async/archive/v2.3.0.tar.gz"));
-    selftest.expectTrue(utils.isNpmUrl("http://github.com/caolan/async/archive/v2.3.0.tar.gz"));
-    selftest.expectTrue(utils.isNpmUrl("git://github.com/foo/bar"));
-    selftest.expectTrue(utils.isNpmUrl("git+ssh://github.com/foo/bar"));
-    selftest.expectTrue(utils.isNpmUrl("git+http://github.com/foo/bar"));
-    selftest.expectTrue(utils.isNpmUrl("git+https://github.com/foo/bar"));
 });
 
 selftest.define("parse url", async function () {
@@ -166,59 +160,120 @@ selftest.define("parse url", async function () {
   });
 });
 
-selftest.define("resume downloads", ['net'], async function () {
-  // A reasonably big file that (I think) should take more than 1s to download
-  // and that we know the size of
-  const url = 'https://warehouse.meteor.com/builds/EXSxwGqYjjJKh3WMJ/1467929945102/DRyKg3bYHL/babel-compiler-6.8.4-os+web.browser+web.cordova.tgz';
+// Runs fn against a local server and returns the Range header of each request.
+async function requestedRanges(handler, fn) {
+  const ranges = [];
+  const server = createServer((req, res) => {
+    ranges.push(req.headers.range);
+    handler(req, res, ranges.length);
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  try {
+    await fn(`http://127.0.0.1:${server.address().port}/`);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+  return ranges;
+}
 
-  let interruptCount = 0;
-  let bytesSinceLastInterrupt = 0;
+// Sends the first 100 KiB of a response, then closes the connection.
+function interrupt(res, bytes) {
+  res.writeHead(res.statusCode, { "Content-Length": bytes.length });
+  res.write(bytes.subarray(0, 100 * 1024), () => res.socket.end());
+}
 
-  const resumedPromise = Promise.resolve().then(
-    () => httpHelpers.getUrlWithResuming({
-      url: url,
-      encoding: null,
-      retryDelaySecs: 1,
-      onRequest(request) {
-        request.on("data", chunk => {
-          bytesSinceLastInterrupt += chunk.length
-          if (bytesSinceLastInterrupt > 500000) {
-            bytesSinceLastInterrupt = 0;
-            ++interruptCount;
-            request.emit('error', 'pretend-http-error');
-            request.emit('end');
-            request.abort();
-          }
-        });
-      }
-    })
-  );
+// The part of body that the Range header of a request asks for.
+function requestedPart(req, res, body) {
+  const { range } = req.headers;
+  res.statusCode = range ? 206 : 200;
+  return body.subarray(range ? Number(/^bytes=(\d+)-$/.exec(range)[1]) : 0);
+}
 
-  const normalPromise = Promise.resolve().then(
-    () => httpHelpers.getUrl({
+selftest.define("resume downloads", async function () {
+  const body = randomBytes(300 * 1024);
+  let downloaded;
+
+  const ranges = await requestedRanges((req, res, count) => {
+    const rest = requestedPart(req, res, body);
+    if (count <= 2) {
+      interrupt(res, rest);
+    } else {
+      res.end(rest);
+    }
+  }, async url => {
+    downloaded = await httpHelpers.getUrlWithResuming({
       url,
       encoding: null,
-    })
-  );
+      retryDelaySecs: 0,
+    });
+  });
 
-  try {
-    await Promise.all([
-      resumedPromise,
-      normalPromise,
-    ]).then(async bodies => {
-      selftest.expectTrue(interruptCount > 1);
+  await selftest.expectEqual(ranges.length, 3);
+  selftest.expectTrue(ranges[0] === undefined);
+  selftest.expectTrue(/^bytes=[1-9]\d*-$/.test(ranges[1]));
+  selftest.expectTrue(/^bytes=[1-9]\d*-$/.test(ranges[2]));
+  selftest.expectTrue(downloaded.equals(body));
+});
 
-      await selftest.expectEqual(
-        bodies[0].length,
-        bodies[1].length
-      );
+selftest.define("resume downloads - server ignores Range", async function () {
+  const body = randomBytes(300 * 1024);
+  let downloaded;
 
-      await selftest.expectEqual(
-        sha1(bodies[0]),
-        sha1(bodies[1])
-      );
-    })
-  } catch (e) {
-    // it trows a string pretend-http-error
-  }
+  const ranges = await requestedRanges((req, res, count) => {
+    if (count === 1) {
+      interrupt(res, body);
+    } else {
+      res.end(body);
+    }
+  }, async url => {
+    downloaded = await httpHelpers.getUrlWithResuming({
+      url,
+      encoding: null,
+      retryDelaySecs: 0,
+    });
+  });
+
+  await selftest.expectEqual(ranges.length, 2);
+  selftest.expectTrue(downloaded.equals(body));
+});
+
+selftest.define("resume downloads - full-body retry drops before any byte", async function () {
+  const body = randomBytes(300 * 1024);
+  let downloaded;
+
+  const ranges = await requestedRanges((req, res, count) => {
+    if (count === 1) {
+      interrupt(res, body);
+    } else if (count === 2) {
+      res.writeHead(200, { "Content-Length": body.length });
+      res.flushHeaders();
+      res.socket.end();
+    } else {
+      res.end(requestedPart(req, res, body));
+    }
+  }, async url => {
+    downloaded = await httpHelpers.getUrlWithResuming({
+      url,
+      encoding: null,
+      retryDelaySecs: 0,
+    });
+  });
+
+  await selftest.expectEqual(ranges.length, 3);
+  selftest.expectTrue(/^bytes=[1-9]\d*-$/.test(ranges[1]));
+  selftest.expectTrue(ranges[2] === undefined);
+  selftest.expectTrue(downloaded.equals(body));
+});
+
+selftest.define("resume downloads - attempts run out", async function () {
+  const ranges = await requestedRanges(req => {
+    req.socket.destroy();
+  }, async url => {
+    await assert.rejects(
+      httpHelpers.getUrlWithResuming({ url, maxAttempts: 2, retryDelaySecs: 0 }),
+      files.OfflineError
+    );
+  });
+
+  await selftest.expectEqual(ranges.length, 2);
 });

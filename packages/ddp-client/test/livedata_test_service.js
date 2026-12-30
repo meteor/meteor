@@ -161,19 +161,23 @@ objectsWithUsers = new Mongo.Collection('objectsWithUsers');
 
 Meteor.startup(async function() {
   if (Meteor.isServer) {
-    await objectsWithUsers.removeAsync({});
-    await objectsWithUsers.insertAsync({name: 'owned by none', ownerUserIds: [null]});
-    await objectsWithUsers.insertAsync({name: 'owned by one - a', ownerUserIds: ['1']});
-    await objectsWithUsers.insertAsync({
-      name: 'owned by one/two - a',
-      ownerUserIds: ['1', '2']
+    Meteor.methods({
+      async resetObjectsWithUsers() {
+        await objectsWithUsers.removeAsync({});
+        await objectsWithUsers.insertAsync({name: 'owned by none', ownerUserIds: [null]});
+        await objectsWithUsers.insertAsync({name: 'owned by one - a', ownerUserIds: ['1']});
+        await objectsWithUsers.insertAsync({
+          name: 'owned by one/two - a',
+          ownerUserIds: ['1', '2']
+        });
+        await objectsWithUsers.insertAsync({
+          name: 'owned by one/two - b',
+          ownerUserIds: ['1', '2']
+        });
+        await objectsWithUsers.insertAsync({name: 'owned by two - a', ownerUserIds: ['2']});
+        await objectsWithUsers.insertAsync({name: 'owned by two - b', ownerUserIds: ['2']});
+      }
     });
-    await objectsWithUsers.insertAsync({
-      name: 'owned by one/two - b',
-      ownerUserIds: ['1', '2']
-    });
-    await objectsWithUsers.insertAsync({name: 'owned by two - a', ownerUserIds: ['2']});
-    await objectsWithUsers.insertAsync({name: 'owned by two - b', ownerUserIds: ['2']});
 
     Meteor.publish('objectsWithUsers', function () {
       return objectsWithUsers.find(
@@ -382,9 +386,3 @@ Meteor.methods({
     resultByValueArrays[testId].push(value);
   }
 });
-/// Helper for "livedata - isAsync call"
-Meteor.methods({
-  isCallAsync: function () {
-    return Meteor.isAsyncCall()
-  }
-})

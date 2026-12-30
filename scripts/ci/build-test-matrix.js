@@ -5,22 +5,14 @@ const fs = require('node:fs');
 
 const HEAVY_FILES = new Set([
   'bundle',
-  'bundle-npm',
   'compiler-plugins',
-  'compiler-plugins-features',
-  'compiler-plugins-local',
   'cordova-append-config',
   'cordova-builds',
   'cordova-hcp',
   'cordova-platforms',
   'cordova-plugins',
   'modern',
-  'modern-build',
-  'modern-transpiler',
   'modules',
-  'modules-modern',
-  'package-tests-changes',
-  'package-tests-versions',
 ]);
 
 function escapeRegex(value) {
@@ -95,4 +87,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { buildMatrix, escapeRegex };
+module.exports = { buildMatrix, escapeRegex, HEAVY_FILES };

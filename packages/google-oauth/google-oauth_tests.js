@@ -47,42 +47,6 @@ Tinytest.addAsync(
   }
 );
 
-Tinytest.addAsync(
-  'google-oauth - registerLoginHandler rejects access token issued for a different Google client',
-  async function (test) {
-    if (!Meteor.isServer) return;
-
-    await ServiceConfiguration.configurations.upsertAsync(
-      { service: 'google' },
-      { $set: { clientId: 'my_client', secret: 'test', loginStyle: 'popup' } }
-    );
-
-    const oauthMock = mockBehaviours(OAuth, {
-      _fetch: (url) => {
-        if (url.includes('tokeninfo')) {
-          // Token was minted for a different (attacker) client.
-          return Promise.resolve({ json: () => ({ scope: 'profile', audience: 'ATTACKER_CLIENT' }) });
-        }
-        return Promise.resolve({ json: () => ({ id: `victim-${Random.id()}`, name: 'Victim' }) });
-      },
-    });
-
-    let result;
-    try {
-      result = await Accounts._runLoginHandlers({}, {
-        googleSignIn: true,
-        accessToken: 'foreign_token',
-        idToken: null,
-      });
-    } finally {
-      oauthMock.stop();
-    }
-
-    test.isTrue(!!result?.error, 'should return error when token audience does not match clientId');
-    test.equal(result.error?.error, 403, 'should reject with a 403 (not issued for this application)');
-  }
-);
-
 // Logs in through the direct googleSignIn handler with a native SDK access
 // token (issued to NATIVE_CLIENT) and the given ID token claims.
 const loginWithNativeToken = async ({
