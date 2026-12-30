@@ -1,0 +1,46 @@
+name: Tauri companion
+
+on:
+  pull_request:
+    paths:
+      - 'npm-packages/meteor-tauri/**'
+      - 'packages/tauri/**'
+      - '.github/workflows/npm-meteor-tauri.yml'
+  push:
+    branches: [devel]
+    paths:
+      - 'npm-packages/meteor-tauri/**'
+      - 'packages/tauri/**'
+      - '.github/workflows/npm-meteor-tauri.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tauri-companion-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: npm-packages/meteor-tauri
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.x
+      - name: Test project setup, packaging and Hot Code Push bridge
+        run: npm test
+      - name: Install Tauri build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+      - name: Test native assets, downloads and update recovery
+        env:
+          CARGO_PROFILE_TEST_DEBUG: '0'
+        run: |
+          cargo fmt --manifest-path native/Cargo.toml --check
+          cargo test --locked --manifest-path native/Cargo.toml

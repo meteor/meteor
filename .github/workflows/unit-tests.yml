@@ -11,6 +11,7 @@ on:
       - 'npm-packages/meteor-rspack/**'
       - 'packages/rspack/**'
       - 'packages/tools-core/**'
+      - 'packages/tauri/**'
       - 'packages/capacitor/**'
       - 'npm-packages/meteor-capacitor/**'
       - 'packages/dynamic-import/**'

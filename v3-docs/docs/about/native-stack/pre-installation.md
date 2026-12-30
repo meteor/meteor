@@ -5,17 +5,18 @@ outline:
 
 # Native Pre-Installation
 
-Meteor native apps need the Android and iOS platform tooling installed before you can run or build native projects.
+For desktop apps, see [Tauri requirements](./tauri.md#requirements).
 
-These requirements apply to both native integrations:
+For mobile apps, install the tooling for your target platform before running or building native projects. See the integration guides for additional requirements:
 
 - [Capacitor (mobile)](./capacitor-mobile.md)
+- [Tauri (desktop and mobile)](./tauri.md#mobile-development) requires Rust and the mobile targets for the platforms you build.
 - [Cordova (Legacy mobile)](../cordova.md)
 
 The native integration you choose controls the project structure and runtime, but Android and iOS builds still depend on the same platform toolchains.
 
 :::info
-This page covers shared platform setup only. Use the Capacitor and Cordova sections for integration-specific commands, project structure, and runtime behavior.
+This page covers shared platform setup only. Use the integration guides for commands, project structure and runtime behavior.
 :::
 
 ## Android

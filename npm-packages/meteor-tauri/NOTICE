@@ -1,0 +1,4 @@
+The desktop scaffold, icons and tauri-plugin-meteor-webapp originate in William
+Reiske's meteor/meteor#14441 and wreiske/meteor-tauri#1. The original Rust crate
+declares the MIT license. The contribution and companion histories are retained
+in this checkout.

@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-startup-did-complete"
+description = "Enables the startup_did_complete command without any pre-configured scope."
+commands.allow = ["startup_did_complete"]
+
+[[permission]]
+identifier = "deny-startup-did-complete"
+description = "Denies the startup_did_complete command without any pre-configured scope."
+commands.deny = ["startup_did_complete"]

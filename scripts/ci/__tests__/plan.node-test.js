@@ -294,6 +294,12 @@ test('the Capacitor companion selects its unit and web lifecycle checks', () => 
   assert.equal(result.suites['e2e-tests'].run, true);
 });
 
+test('the Tauri package selects the native target unit tests', () => {
+  const result = plan(['packages/tauri/targets.js']);
+  assert.equal(result.full, null);
+  assert.equal(result.suites['unit-tests'].run, true);
+});
+
 test('files that no rule claims force a full run', () => {
   for (const file of ['some-new-root-file.txt', 'packages/not-a-package/index.js', 'npm-packages/some-new-package/index.js']) {
     const result = plan(['docs/source/index.md', file]);

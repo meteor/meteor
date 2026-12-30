@@ -1,0 +1,18 @@
+#!/bin/bash
+# cargo-mobile2 0.23 selects a named simulator for Intel archives. Xcode
+# 26 can silently resolve that to "Any iOS Device", requiring a signing
+# team and rejecting x86_64. Archive for the generic simulator instead.
+# Leave device archives, the initial build and the launch destination alone.
+if [[ " $* " == *" -sdk iphonesimulator "* && " $* " == *" archive "* ]]; then
+  args=()
+  while (( $# )); do
+    case "$1" in
+      -destination) shift ;;
+      *) args+=("$1") ;;
+    esac
+    shift
+  done
+  exec /usr/bin/xcodebuild "${args[@]}" -destination 'generic/platform=iOS Simulator' \
+    SUPPORTED_PLATFORMS=iphonesimulator CODE_SIGNING_ALLOWED=NO
+fi
+exec /usr/bin/xcodebuild "$@"

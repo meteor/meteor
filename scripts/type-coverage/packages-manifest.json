@@ -72,6 +72,7 @@
     "sha",
     "shell-server",
     "socket-stream-client",
+    "tauri",
     "tracker",
     "twitter-oauth",
     "url",
