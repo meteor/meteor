@@ -194,8 +194,8 @@ class DefaultHandlers {
     return jsonDataToCommonJS(file.jsonData);
   }
 
-  css({ dataString, hash }: RawFile) {
-    return cssToCommonJS(dataString, hash);
+  css({ dataString }: RawFile) {
+    return cssToCommonJS(dataString);
   }
 }
 

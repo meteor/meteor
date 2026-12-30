@@ -25,3 +25,9 @@ Package.onUse(function(api) {
   api.addFiles("legacy.js", "legacy");
   api.export("meteorBabelHelpers", "legacy");
 });
+
+Package.onTest(function(api) {
+  api.use("tinytest");
+  api.use("modules");
+  api.addFiles("css-urls-tests.js", "client");
+});
