@@ -1,5 +1,6 @@
 import fs from 'fs-extra';
 import path from 'path';
+import findMeteorPort from '../../packages/test-in-console/find-port';
 import {
   buildMeteorApp,
   cleanupTempDir,
@@ -149,7 +150,7 @@ describe.each([
   test.each(['development', 'production'])(
     '%s defers template registration until the route is imported',
     async mode => {
-      const port = await getFreePort();
+      const port = await findMeteorPort();
       const result = await runMeteorCommand('run', [
         '--port', String(port),
         ...(mode === 'production' ? ['--production'] : []),
