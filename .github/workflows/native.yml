@@ -1,30 +1,47 @@
-name: Native mobile smoke tests
+name: Native mobile tests
 
 on:
   schedule:
     - cron: "0 6 * * *"
   pull_request:
-    types: [labeled]
+    types: [labeled, synchronize]
 
 concurrency:
-  group: native-${{ github.ref }}
+  group: native-${{ github.ref }}-${{ github.event.label.name }}
   cancel-in-progress: true
 
 jobs:
   android:
-    if: github.event_name == 'schedule' || github.event.label.name == 'mobile'
+    name: android (${{ matrix.scenario }})
+    if: >-
+      github.event_name == 'schedule' || github.event.label.name == 'area: mobile'
+      || (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'area: mobile'))
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scenario: cordova
+            command: npm run test:native -- --platform=android --app=smoke
+          - scenario: run
+            command: npm run test:native -- --platform=android
+          - scenario: livereload-blaze
+            command: npm run test:native:capacitor:android:livereload:blaze
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
+      - name: Install Android SDKs for Cordova and Capacitor
+        run: sdkmanager "platforms;android-36" "platforms;android-37.0" "build-tools;36.0.0"
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666"' \
@@ -39,7 +56,7 @@ jobs:
         run: npm ci
       - name: Install native-tests deps
         run: npm run install:native
-      - name: Run smoke flow on Android emulator
+      - name: Run native tests on Android emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -47,23 +64,44 @@ jobs:
           target: default
           force-avd-creation: false
           emulator-options: -no-window -no-audio -gpu swiftshader_indirect
-          script: npm run test:native -- --platform=android
+          script: ${{ matrix.command }}
       - name: Upload JUnit and device logs
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: native-android-${{ github.run_id }}
+          name: native-android-${{ matrix.scenario }}-${{ github.run_id }}
           path: tools/native-tests/junit/
 
   ios:
-    if: github.event_name == 'schedule' || github.event.label.name == 'mobile'
-    runs-on: macos-14
+    name: ios (${{ matrix.scenario }})
+    if: >-
+      github.event_name == 'schedule' || github.event.label.name == 'area: mobile'
+      || (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'area: mobile'))
+    runs-on: ${{ matrix.scenario == 'cordova' && 'macos-26' || 'xcode-27' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Keep fork code on GitHub-hosted runners. Capacitor 9 requires Xcode 27.
+        scenario: >-
+          ${{ fromJSON((github.event_name == 'schedule' || github.event.pull_request.head.repo.full_name == github.repository)
+            && '["cordova","run","livereload-blaze"]' || '["cordova"]') }}
     timeout-minutes: 30
+    env:
+      MAESTRO_IOS_DEVICE: iPhone 17
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The local Cordova plugin builds its iOS HTTP server from a submodule.
+          submodules: true
+          persist-credentials: false
+      - name: Match the Cordova simulator to Maestro's XCTest driver
+        if: matrix.scenario == 'cordova'
+        run: |
+          echo "DEVELOPER_DIR=/Applications/Xcode_26.2.app/Contents/Developer" >> "$GITHUB_ENV"
+          echo "MAESTRO_VERSION=2.12.1" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
       - name: Install Maestro
         run: |
@@ -75,13 +113,20 @@ jobs:
         run: npm run install:native
       - name: Pre-boot iOS Simulator
         run: |
-          xcrun simctl boot "iPhone 15" || true
-          xcrun simctl bootstatus "iPhone 15" -b
-      - name: Run smoke flow on iOS Simulator
-        run: npm run test:native -- --platform=ios
+          xcrun simctl boot "$MAESTRO_IOS_DEVICE" || true
+          xcrun simctl bootstatus "$MAESTRO_IOS_DEVICE" -b
+      - name: Run Cordova smoke and update
+        if: matrix.scenario == 'cordova'
+        run: npm run test:native -- --platform=ios --app=smoke
+      - name: Run bundled Capacitor
+        if: matrix.scenario == 'run'
+        run: npm run test:native:capacitor:ios:run
+      - name: Run Capacitor Blaze livereload
+        if: matrix.scenario == 'livereload-blaze'
+        run: npm run test:native:capacitor:ios:livereload:blaze
       - name: Upload JUnit and device logs
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: native-ios-${{ github.run_id }}
+          name: native-ios-${{ matrix.scenario }}-${{ github.run_id }}
           path: tools/native-tests/junit/

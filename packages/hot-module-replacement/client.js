@@ -53,16 +53,20 @@ if (module._onRequire) {
   });
 }
 
-// On web, we can reload the page any time to get the new version. On cordova,
-// we have to wait until Reload._onMigrate is called
-var hotCodePushReady = arch !== 'web.cordova';
+// A native update may finish downloading before HMR decides to fall back.
+// Reload ignores a second _reload() while its first migration is pending.
+var retryHotCodePush;
 
 var useHotCodePush = false;
 var forceReload = function () {
   useHotCodePush = true;
   // Wait until Reload package has been loaded
   Meteor.startup(function () {
-    if (hotCodePushReady) {
+    if (retryHotCodePush) {
+      var retry = retryHotCodePush;
+      retryHotCodePush = null;
+      retry();
+    } else if (arch !== 'web.cordova') {
       Package['reload'].Reload._reload();
     }
   });
@@ -514,12 +518,12 @@ Meteor.startup(function () {
     }
   });
 
-  Package['reload'].Reload._onMigrate(function () {
+  Package['reload'].Reload._onMigrate(function (retry) {
     if (useHotCodePush) {
       return [true];
     }
 
-    hotCodePushReady = true;
+    retryHotCodePush = retry;
     return [false];
   });
 });

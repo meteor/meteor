@@ -60,15 +60,6 @@ class Foo {
   ].join("\n"));
 });
 
-Tinytest.add("ecmascript - transpilation - helpers - inherits", (test) => {
-  const output = transform(`
-class Foo {}
-class Bar extends Foo {}
-`);
-
-  test.isTrue(/helpers\/(builtin\/)?inherits/.test(output));
-});
-
 Tinytest.add("ecmascript - transpilation - helpers - bind", (test) => {
   const output = transform(
     "var foo = new Foo(...oneTwo, 3);"

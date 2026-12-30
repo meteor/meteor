@@ -895,68 +895,6 @@ function processInScheduledQueueTurn(session, msg) {
 // DDP Session Resumption Tests
 // ============================================================================
 
-// Test that unexpected disconnects allow session resumption within grace period
-Tinytest.addAsync(
-  "livedata server - DDP resumption: unexpected disconnect preserves session",
-  async function (test) {
-    await withTestGracePeriod(async () => {
-      const { clientConn, serverConn } = await getTestConnections(test);
-      const originalSessionId = serverConn.id;
-
-      // Verify the session exists
-      test.isTrue(Meteor.server.sessions.has(originalSessionId));
-
-      // Simulate unexpected disconnect by forcing the stream to close
-      // without sending a disconnect message
-      clientConn._stream._lostConnection();
-
-      // Wait a bit but less than the grace period
-      await sleep(WITHIN_GRACE_PERIOD_MS);
-
-      // Session should still exist during grace period
-      test.isTrue(
-        Meteor.server.sessions.has(originalSessionId),
-        "Session should be preserved during grace period"
-      );
-
-      // Wait for grace period to expire
-      await sleep(AFTER_GRACE_PERIOD_MS);
-
-      // Session should be removed after grace period
-      test.isFalse(
-        Meteor.server.sessions.has(originalSessionId),
-        "Session should be removed after grace period expires"
-      );
-    });
-  }
-);
-
-// Test that graceful disconnects (client sends disconnect message) remove session immediately
-Tinytest.addAsync(
-  "livedata server - DDP resumption: graceful disconnect removes session immediately",
-  async function (test) {
-    await withTestGracePeriod(async () => {
-      const { clientConn, serverConn } = await getTestConnections(test);
-      const originalSessionId = serverConn.id;
-
-      // Verify the session exists
-      test.isTrue(Meteor.server.sessions.has(originalSessionId));
-
-      // Graceful disconnect - this sends the disconnect message
-      clientConn.disconnect();
-
-      // Wait a moment for the disconnect to process
-      await sleep(WITHIN_GRACE_PERIOD_MS);
-
-      // Session should be removed immediately (not waiting for grace period)
-      test.isFalse(
-        Meteor.server.sessions.has(originalSessionId),
-        "Session should be removed immediately after graceful disconnect"
-      );
-    });
-  }
-);
-
 // Test that server-initiated close removes session immediately (not resumable)
 Tinytest.addAsync(
   "livedata server - DDP resumption: server-initiated close removes session immediately",

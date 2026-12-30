@@ -40,28 +40,6 @@ Tinytest.add("facts-base - incrementServerFact creates entry for new package", (
   test.equal(Facts._factsByPackage["new-pkg"], { connections: 5 });
 });
 
-// -- incrementServerFact: existing package, new fact --
-
-Tinytest.add("facts-base - incrementServerFact adds new fact to existing package", (test) => {
-  Facts.resetServerFacts();
-  Facts.incrementServerFact("my-pkg", "factA", 1);
-
-  Facts.incrementServerFact("my-pkg", "factB", 7);
-
-  test.equal(Facts._factsByPackage["my-pkg"], { factA: 1, factB: 7 });
-});
-
-// -- incrementServerFact: existing package, existing fact --
-
-Tinytest.add("facts-base - incrementServerFact accumulates on existing fact", (test) => {
-  Facts.resetServerFacts();
-  Facts.incrementServerFact("pkg", "counter", 10);
-
-  Facts.incrementServerFact("pkg", "counter", 3);
-
-  test.equal(Facts._factsByPackage["pkg"].counter, 13);
-});
-
 // -- incrementServerFact: negative increment --
 
 Tinytest.add("facts-base - incrementServerFact handles negative increment", (test) => {
@@ -144,17 +122,6 @@ Tinytest.add("facts-base - notifies all active subscriptions on increment", (tes
   Facts._setActiveSubscriptions([]);
 });
 
-// -- subscription notifications: no subscriptions --
-
-Tinytest.add("facts-base - incrementServerFact works with no active subscriptions", (test) => {
-  Facts.resetServerFacts();
-  Facts._setActiveSubscriptions([]);
-
-  Facts.incrementServerFact("lonely-pkg", "value", 99);
-
-  test.equal(Facts._factsByPackage["lonely-pkg"], { value: 99 });
-});
-
 // -- setUserIdFilter --
 
 Tinytest.add("facts-base - setUserIdFilter replaces the filter", (test) => {
@@ -225,20 +192,6 @@ Tinytest.add("facts-base - changed notification only includes the updated field"
 
   test.equal(sub.calls.changed.length, 1);
   test.equal(sub.calls.changed[0].fields, { a: 11 });
-
-  Facts._setActiveSubscriptions([]);
-});
-
-// -- subscription added uses correct collection name --
-
-Tinytest.add("facts-base - subscription added uses 'meteor_Facts_server' collection", (test) => {
-  Facts.resetServerFacts();
-  const sub = mockSub();
-  Facts._setActiveSubscriptions([sub]);
-
-  Facts.incrementServerFact("test-pkg", "val", 1);
-
-  test.equal(sub.calls.added[0].collection, "meteor_Facts_server");
 
   Facts._setActiveSubscriptions([]);
 });

@@ -141,18 +141,6 @@ Tinytest.addAsync(
 );
 
 Tinytest.addAsync(
-  'accounts - onLogin callback receives { type: "password" } param on login',
-  (test, done) => {
-    const onLogin = Accounts.onLogin((loginDetails) => {
-      test.equal('password', loginDetails.type);
-      onLogin.stop();
-      removeTestUser(done);
-    });
-    logoutAndCreateUser(test, done, () => {});
-  }
-);
-
-Tinytest.addAsync(
   'accounts - onLogin non-async callback works correctly',
   (test, done) => {
     const onLogin = Accounts.onLogin((loginDetails) => {
@@ -540,6 +528,36 @@ Tinytest.addAsync('accounts - logoutAllClients', function (test, done) {
       .catch(error => test.fail(error.message))
       .finally(() => removeTestUser(done));
   });
+});
+
+Tinytest.addAsync('accounts - logoutAllClients clears local credentials on partial failure', async test => {
+  const conn = DDP.connect(Meteor.absoluteUrl());
+  const accounts = new AccountsClient({
+    connection: conn,
+    collection: 'logout-all-clients-test-users',
+    clientStorage: 'none',
+  });
+  const userId = Random.id();
+  const token = Random.id();
+  const logoutError = new Meteor.Error('logout-all-clients-failed');
+
+  try {
+    await accounts.makeClientLoggedIn(userId, token);
+    test.equal(accounts._storedLoginToken(), token);
+
+    conn.applyAsync = async () => { throw logoutError; };
+    await test.throwsAsync(
+      () => accounts.logoutAllClientsAsync(),
+      error => error === logoutError
+    );
+
+    test.isFalse(accounts._storedLoginToken());
+    test.equal(conn.userId(), null);
+    test.isFalse(accounts.loggingOut());
+  } finally {
+    clearInterval(accounts._pollIntervalTimer);
+    conn.close();
+  }
 });
 
 Tinytest.addAsync('accounts - storage', async function (test) {

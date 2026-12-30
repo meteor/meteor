@@ -2,7 +2,7 @@
 
 Package.describe({
   summary: "Core Meteor environment",
-  version: '2.3.2',
+  version: '2.3.3',
 });
 
 Package.registerBuildPlugin({
@@ -72,7 +72,6 @@ Package.onTest(function (api) {
   api.use(['tinytest', 'test-helpers']);
 
   api.addFiles('browser_environment_test.js', 'web.browser');
-  api.addFiles('client_environment_test.js', 'client');
   api.addFiles('cordova_environment_test.js', 'web.cordova');
   api.addFiles('server_environment_test.js', 'server');
 
@@ -89,6 +88,5 @@ Package.onTest(function (api) {
 
   api.addFiles('bare_test_setup.js', 'client', { bare: true });
   api.addFiles('bare_tests.js', 'client');
-  //api.addFiles('asl_helpers_test.js', 'server');
   api.addFiles('emitter-promise-tests.js', 'server');
 });

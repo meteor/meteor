@@ -47,13 +47,10 @@ Package.onTest(function (api) {
   // modern browsers.
   var where = ['server'];
 
-  // Data for old big, slow tests, which are hidden behind an environment
-  // variable
+  // Data for the solves of large gem catalogs in benchmark-tests.js
   api.addFiles('gem-test-data.js', where);
   // Data for a case that used to take 20 seconds with the old solver
   api.addFiles('slow-test-data.js', where);
-  // Data for a case that used to cause a stack overflow
-  api.addFiles('stack-overflow-bug-test-data.js', where);
 
   api.addFiles('datatypes-tests.js', where);
   api.addFiles('catalog-cache-tests.js', where);

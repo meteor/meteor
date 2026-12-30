@@ -1,6 +1,7 @@
 name: Unit Tests
 
 on:
+  workflow_call:
   pull_request:
     paths:
       - 'tools/**'
@@ -10,9 +11,14 @@ on:
       - 'npm-packages/meteor-rspack/**'
       - 'packages/rspack/**'
       - 'packages/tools-core/**'
-      - 'npm-packages/meteor-rspack/**'
+      - 'packages/capacitor/**'
+      - 'npm-packages/meteor-capacitor/**'
+      - 'packages/dynamic-import/**'
+      - 'packages/modules-runtime/package.js'
       - 'package.json'
       - '.github/workflows/unit-tests.yml'
+      - '.github/workflows/cleanup-runners.yml'
+      - '.github/scripts/run-self-hosted-runner-cleanup.js'
   push:
     branches:
       - devel
@@ -21,22 +27,23 @@ concurrency:
   group: unit-tests-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Unit Tests
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 26.x
-
-      - name: Install unit test deps
-        run: npm run install:unit
-
-      - name: Run unit tests
-        run: npm run test:unit
+    uses: ./.github/workflows/run-linux-check-in-docker.yml
+    with:
+      image: node:26-bookworm
+      command: |
+        npm run test:self-hosted-runner-cleanup
+        npm run test:dynamic-import
+        npm run install:unit
+        npm run test:unit
+        npm install --prefix npm-packages/meteor-rspack --ignore-scripts --omit=peer --package-lock=false
+        npm test --prefix npm-packages/meteor-rspack
+        npm ci --prefix npm-packages/meteor-capacitor
+        npm test --prefix npm-packages/meteor-capacitor
+        npm ci --prefix tools/native-tests
+        node --test tools/native-tests/scripts/*.test.js

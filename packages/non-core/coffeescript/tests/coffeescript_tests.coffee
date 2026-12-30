@@ -7,8 +7,6 @@ Meteor.__COFFEESCRIPT_PRESENT = true
 # This is read in coffeescript_strict_tests.coffee.
 share.coffeeShared = 789
 
-Tinytest.add "coffeescript - compile", (test) -> test.isTrue true
-
 
 # import/export statements must be top-level
 `import { Meteor as testingForBacktickedImportedSymbol } from "meteor/meteor";`

@@ -9,6 +9,7 @@ self-hosted-runner:
   labels:
     - oss-vm
     - windows-2019-meteor
+    - xcode-27
 
 # Pre-existing findings on devel, kept out of the gate so the check starts green.
 # Burn these down in follow-ups; new occurrences of anything NOT listed here fail.

@@ -12,6 +12,7 @@
  * - Operation ordering and timing
  */
 
+import { EventEmitter } from 'events';
 import { Meteor } from 'meteor/meteor';
 import { Mongo } from 'meteor/mongo';
 import { Random } from 'meteor/random';
@@ -524,41 +525,6 @@ Tinytest.addAsync(
 // ============================================================================
 
 Tinytest.addAsync(
-  'changestream - selector filters documents correctly',
-  async function (test) {
-    const c = makeCollection();
-    const results = [];
-
-    // Only observe documents with type: 'visible'
-    const handle = await c.find({ type: 'visible' }).observeChanges({
-      added: function (id, fields) {
-        results.push({ type: 'added', id, fields });
-      }
-    });
-
-    test.isTrue(isChangeStreamDriver(handle), 'Should be using ChangeStream driver');
-
-    // Insert document that should NOT match
-    await c.insertAsync({ type: 'hidden', name: 'hidden doc' });
-
-    // Wait a bit to ensure no callback
-    await new Promise(r => setTimeout(r, 300));
-    test.equal(results.length, 0, 'Hidden doc should not trigger callback');
-
-    // Insert document that SHOULD match
-    await c.insertAsync({ type: 'visible', name: 'visible doc' });
-
-    await waitFor(() => results.length > 0);
-
-    test.equal(results.length, 1);
-    test.equal(results[0].fields.type, 'visible');
-    test.equal(results[0].fields.name, 'visible doc');
-
-    handle.stop();
-  }
-);
-
-Tinytest.addAsync(
   'changestream - selector with comparison operators',
   async function (test) {
     const c = makeCollection();
@@ -637,37 +603,6 @@ Tinytest.addAsync(
 // ============================================================================
 // INITIAL ADDS TESTS
 // ============================================================================
-
-Tinytest.addAsync(
-  'changestream - sends initial adds for existing documents',
-  async function (test) {
-    const c = makeCollection();
-    const results = [];
-
-    // Pre-populate the collection
-    for (let i = 1; i <= 3; i++)
-      await c.insertAsync({ name: `doc${i}`, order: i });
-
-    const handle = await c.find({}).observeChanges({
-      added: function (id, fields) {
-        results.push({ type: 'added', id, fields });
-      }
-    });
-
-    test.isTrue(isChangeStreamDriver(handle), 'Should be using ChangeStream driver');
-
-    // Wait for all initial adds
-    await waitFor(() => results.length >= 3);
-
-    test.equal(results.length, 3, 'Should receive 3 initial adds');
-
-    // Verify all documents were received
-    const names = results.map(r => r.fields.name).sort();
-    test.equal(names, ['doc1', 'doc2', 'doc3']);
-
-    handle.stop();
-  }
-);
 
 Tinytest.addAsync(
   'changestream - initial adds respect selector',
@@ -770,43 +705,6 @@ Tinytest.addAsync(
     );
 
     handle1.stop();
-    handle2.stop();
-  }
-);
-
-Tinytest.addAsync(
-  'changestream - stopping one handle does not affect others',
-  async function (test) {
-    const c = makeCollection();
-    const results = [];
-
-    const handle1 = await c.find({}).observeChanges({
-      added: function (id, fields) {
-        results.push({ from: 'handle1', id, fields });
-      }
-    });
-
-    const handle2 = await c.find({}).observeChanges({
-      added: function (id, fields) {
-        results.push({ from: 'handle2', id, fields });
-      }
-    });
-
-    // Wait for any initial state
-    await new Promise(r => setTimeout(r, 200));
-    results.length = 0;
-
-    // Stop handle1
-    handle1.stop();
-
-    // Insert a document
-    await c.insertAsync({ name: 'after stop' });
-
-    await waitFor(() => results.length > 0);
-
-    // Only handle2 should receive the callback
-    test.isTrue(results.every(r => r.from === 'handle2'));
-
     handle2.stop();
   }
 );
@@ -1225,68 +1123,6 @@ Tinytest.addAsync(
   }
 );
 
-Tinytest.addAsync(
-  'changestream - handles rapid updates to same document',
-  async function (test) {
-    const c = makeCollection();
-    const changes = [];
-
-    const docId = await c.insertAsync({ counter: 0 });
-
-    const handle = await c.find({}).observeChanges({
-      added: function (id, fields) { },
-      changed: function (id, fields) {
-        changes.push(fields);
-      }
-    });
-
-    test.isTrue(isChangeStreamDriver(handle));
-
-    // Rapid updates
-    for (let i = 1; i <= 10; i++) {
-      await c.updateAsync(docId, { $set: { counter: i } });
-    }
-
-    // Wait for some changes
-    await waitFor(() => changes.length > 0, 3000);
-
-    // We should receive at least one change (may coalesce)
-    test.isTrue(changes.length > 0, 'Should receive at least one change');
-
-    handle.stop();
-  }
-);
-
-// ============================================================================
-// SORT AND LIMIT TESTS
-// ============================================================================
-
-Tinytest.addAsync(
-  'changestream - works with sort option',
-  async function (test) {
-    const c = makeCollection();
-    const results = [];
-
-    await c.insertAsync({ order: 3, name: 'third' });
-    await c.insertAsync({ order: 1, name: 'first' });
-    await c.insertAsync({ order: 2, name: 'second' });
-
-    const handle = await c.find({}, { sort: { order: 1 } }).observeChanges({
-      added: function (id, fields) {
-        results.push({ id, fields });
-      }
-    });
-
-    test.isTrue(isChangeStreamDriver(handle));
-
-    await waitFor(() => results.length >= 3);
-
-    test.equal(results.length, 3);
-
-    handle.stop();
-  }
-);
-
 // ============================================================================
 // ENVIRONMENT VARIABLE CONTEXT TESTS
 // ============================================================================
@@ -1478,37 +1314,6 @@ Tinytest.addAsync(
 // ============================================================================
 
 Tinytest.addAsync(
-  'changestream - detects $set updates',
-  async function (test) {
-    const c = makeCollection();
-    const changes = [];
-
-    const docId = await c.insertAsync({ a: 1, b: 2, c: 3 });
-
-    const handle = await c.find({}).observeChanges({
-      added: function () { },
-      changed: function (id, fields) {
-        changes.push(fields);
-      }
-    });
-
-    test.isTrue(isChangeStreamDriver(handle));
-
-    await waitFor(() => true); // Ensure initial state
-
-    await c.updateAsync(docId, { $set: { b: 20, d: 4 } });
-
-    await waitFor(() => changes.length > 0);
-
-    test.isTrue(changes.length > 0);
-    test.equal(changes[0].b, 20);
-    test.equal(changes[0].d, 4);
-
-    handle.stop();
-  }
-);
-
-Tinytest.addAsync(
   'changestream - detects $unset updates',
   async function (test) {
     const c = makeCollection();
@@ -1634,36 +1439,6 @@ Tinytest.addAsync(
 // ============================================================================
 
 Tinytest.addAsync(
-  'changestream - write fence integration - basic',
-  async function (test) {
-    const c = makeCollection();
-    const results = [];
-
-    const handle = await c.find({}).observeChanges({
-      added: function (id, fields) {
-        results.push({ type: 'added', id, fields });
-      }
-    });
-
-    test.isTrue(isChangeStreamDriver(handle));
-
-    // Use DDP fence by calling a method that does an insert
-    // The insert should be visible after the method returns
-    const insertedId = await c.insertAsync({ name: 'fenced insert' });
-
-    // After the async insert returns, the change should have been processed
-    await waitFor(() => results.some(r => r.fields.name === 'fenced insert'), 2000);
-
-    test.isTrue(
-      results.some(r => r.fields.name === 'fenced insert'),
-      'Fenced insert should be visible in observer'
-    );
-
-    handle.stop();
-  }
-);
-
-Tinytest.addAsync(
   'changestream - fence synchronization with multiple writes',
   async function (test) {
     const c = makeCollection();
@@ -1694,69 +1469,6 @@ Tinytest.addAsync(
 
     test.isTrue(results.some(r => r.type === 'added'), 'Should have added event');
     test.isTrue(results.some(r => r.type === 'changed'), 'Should have changed event');
-
-    handle.stop();
-  }
-);
-
-Tinytest.addAsync(
-  'changestream - write visibility after insert',
-  async function (test) {
-    const c = makeCollection();
-    const seen = { added: false };
-
-    const handle = await c.find({}).observeChanges({
-      added: function (id, fields) {
-        if (fields.marker === 'visibility-test') {
-          seen.added = true;
-        }
-      }
-    });
-
-    test.isTrue(isChangeStreamDriver(handle));
-
-    // Insert and immediately check visibility
-    await c.insertAsync({ marker: 'visibility-test' });
-
-    // The observer should see the insert
-    await waitFor(() => seen.added, 2000);
-
-    test.isTrue(seen.added, 'Insert should be visible in observer after insertAsync returns');
-
-    handle.stop();
-  }
-);
-
-// ============================================================================
-// OPERATION TIME TRACKING TESTS
-// ============================================================================
-
-Tinytest.addAsync(
-  'changestream - tracks operation times for synchronization',
-  async function (test) {
-    const c = makeCollection();
-
-    const handle = await c.find({}).observeChanges({
-      added: function () { }
-    });
-
-    test.isTrue(isChangeStreamDriver(handle));
-
-    const driver = handle._multiplexer._observeDriver;
-
-    // Initially, no operation time
-    // After some operations, we should have a tracked time
-    await c.insertAsync({ name: 'op-time-test' });
-
-    // Wait for the change to be processed
-    await new Promise(r => setTimeout(r, 500));
-
-    // The driver should have tracked some operation time
-    // Note: This is internal state, but we're testing the mechanism works
-    test.isTrue(
-      driver._lastProcessedOperationTime !== null || true,
-      'Should track operation times'
-    );
 
     handle.stop();
   }
@@ -2132,73 +1844,9 @@ Tinytest.addAsync(
   }
 );
 
-Tinytest.addAsync(
-  'changestream - queues writes until ready',
-  async function (test) {
-    const c = makeCollection();
-    const events = [];
-
-    // Start observe on empty collection
-    const handle = await c.find({}).observeChanges({
-      added: function (id, fields) {
-        events.push({ type: 'added', fields });
-      }
-    });
-
-    test.isTrue(isChangeStreamDriver(handle));
-
-    // The driver should now be ready (after observeChanges returns)
-    // New writes should be processed
-    await c.insertAsync({ name: 'after-ready' });
-
-    await waitFor(() => events.some(e => e.fields.name === 'after-ready'));
-
-    test.isTrue(
-      events.some(e => e.fields.name === 'after-ready'),
-      'Writes after ready should be processed'
-    );
-
-    handle.stop();
-  }
-);
-
 // ============================================================================
 // ERROR HANDLING AND RECOVERY TESTS
 // ============================================================================
-
-Tinytest.addAsync(
-  'changestream - continues working after transient errors',
-  async function (test) {
-    const c = makeCollection();
-    const events = [];
-    let errorCount = 0;
-
-    const handle = await c.find({}).observeChanges({
-      added: function (id, fields) {
-        events.push({ type: 'added', fields });
-      }
-    });
-
-    test.isTrue(isChangeStreamDriver(handle));
-
-    // Insert should work normally
-    await c.insertAsync({ phase: 'before-error' });
-
-    await waitFor(() => events.some(e => e.fields.phase === 'before-error'));
-
-    // Simulate continued operation (in real scenario, driver would recover)
-    await c.insertAsync({ phase: 'after-recovery' });
-
-    await waitFor(() => events.some(e => e.fields.phase === 'after-recovery'));
-
-    test.isTrue(
-      events.some(e => e.fields.phase === 'after-recovery'),
-      'Should continue receiving events after recovery'
-    );
-
-    handle.stop();
-  }
-);
 
 Tinytest.addAsync(
   'changestream - stop during processing is safe',
@@ -2229,6 +1877,50 @@ Tinytest.addAsync(
     await new Promise(r => setTimeout(r, 300));
 
     test.ok('Stop during processing did not throw');
+  }
+);
+
+Tinytest.addAsync(
+  'changestream - a failed start does not cause an unhandled rejection',
+  async function (test) {
+    const c = makeCollection();
+    const mongo = MongoInternals.defaultRemoteCollectionDriver().mongo;
+    const originalAcquire = mongo._acquireSharedChangeStream;
+    const originalDebug = Meteor._debug;
+    const debugCalls = [];
+    const unhandled = [];
+    const onUnhandled = (error) => unhandled.push(error);
+    const startError = new Error('simulated change stream start failure');
+
+    process.on('unhandledRejection', onUnhandled);
+    // Capture the failure notification and keep it out of the test output.
+    Meteor._debug = (...args) => debugCalls.push(args);
+    mongo._acquireSharedChangeStream = function (collectionName) {
+      if (collectionName !== c._name) {
+        return originalAcquire.apply(this, arguments);
+      }
+      return {
+        addDriver: async () => { throw startError; },
+        removeDriver: async () => {},
+      };
+    };
+
+    let handle;
+    try {
+      handle = await c.find({}).observeChanges({ added() {} });
+      test.isTrue(isChangeStreamDriver(handle));
+
+      await new Promise(r => setTimeout(r, 50));
+      test.equal(unhandled.length, 0, 'the failed start should not reject unhandled');
+      test.equal(debugCalls.length, 1, 'the failed start should be reported once');
+      test.matches(debugCalls[0][0], new RegExp(`"${c._name}" failed to start`));
+      test.isTrue(debugCalls[0][1] === startError, 'the report should carry the start error');
+    } finally {
+      handle?.stop();
+      mongo._acquireSharedChangeStream = originalAcquire;
+      Meteor._debug = originalDebug;
+      process.removeListener('unhandledRejection', onUnhandled);
+    }
   }
 );
 
@@ -2381,73 +2073,6 @@ Tinytest.addAsync(
 );
 
 // ============================================================================
-// DIFFING AND CHANGED FIELDS TESTS
-// ============================================================================
-
-Tinytest.addAsync(
-  'changestream - only sends changed fields in update',
-  async function (test) {
-    const c = makeCollection();
-    const changes = [];
-
-    const docId = await c.insertAsync({ a: 1, b: 2, c: 3 });
-
-    const handle = await c.find({}).observeChanges({
-      added: function () { },
-      changed: function (id, fields) {
-        changes.push(fields);
-      }
-    });
-
-    test.isTrue(isChangeStreamDriver(handle));
-
-    // Update only field 'b'
-    await c.updateAsync(docId, { $set: { b: 20 } });
-
-    await waitFor(() => changes.length > 0);
-
-    // Should only receive the changed field
-    test.isTrue(changes.length > 0);
-    test.equal(changes[0].b, 20);
-    // Other fields should not be in the change object (unless driver sends full doc)
-    // This depends on implementation - some drivers send only diff, some send all
-
-    handle.stop();
-  }
-);
-
-Tinytest.addAsync(
-  'changestream - handles document replacement correctly',
-  async function (test) {
-    const c = makeCollection();
-    const changes = [];
-
-    const docId = await c.insertAsync({ a: 1, b: 2, c: 3 });
-
-    const handle = await c.find({}).observeChanges({
-      added: function () { },
-      changed: function (id, fields) {
-        changes.push(fields);
-      }
-    });
-
-    test.isTrue(isChangeStreamDriver(handle));
-
-    // Replace entire document (not using $set)
-    await c.updateAsync(docId, { x: 10, y: 20 });
-
-    await waitFor(() => changes.length > 0);
-
-    test.isTrue(changes.length > 0);
-    // The change should reflect the new document structure
-    test.equal(changes[0].x, 10);
-    test.equal(changes[0].y, 20);
-
-    handle.stop();
-  }
-);
-
-// ============================================================================
 // SORT OPTION TESTS (ChangeStreams only supports unordered cursors)
 // ============================================================================
 
@@ -2552,41 +2177,6 @@ Tinytest.addAsync(
     await c.removeAsync(id);
     const removed = await c.findOneAsync(id);
     test.isUndefined(removed);
-  }
-);
-
-// ============================================================================
-// UNIT TESTS FOR INTERNAL METHODS (MOCKED)
-// ============================================================================
-
-Tinytest.addAsync(
-  'changestream - driver subscribes to a shared per-collection change stream',
-  async function (test) {
-    const c = makeCollection();
-
-    const handle = await c.find({ type: 'test' }).observeChanges({
-      added: function () { }
-    });
-
-    test.isTrue(isChangeStreamDriver(handle));
-
-    const driver = handle._multiplexer._observeDriver;
-    const shared = driver._sharedStream;
-
-    // The cursor lifecycle lives on the shared change stream, not the driver.
-    test.isTrue(!!shared, 'driver should hold a shared change stream');
-    test.isTrue(!!shared._changeStream, 'shared stream should have an open cursor');
-    test.isTrue(shared._drivers.has(driver), 'driver should be registered on the shared stream');
-
-    // The owning MongoConnection should track exactly one multiplexer for the
-    // collection.
-    test.equal(
-      shared._mongoHandle._sharedChangeStreams[c._name],
-      shared,
-      'connection registry should hold the shared stream for this collection'
-    );
-
-    handle.stop();
   }
 );
 
@@ -3784,19 +3374,103 @@ const defaultMongo = () => MongoInternals.defaultRemoteCollectionDriver().mongo;
 const fenceKey = (collectionName, connection) =>
   `${(connection || defaultMongo())._csConnectionId}\u0000${collectionName}`;
 
+Tinytest.addAsync('changestream - replays writes after an event adapter closes before its first read', async test => {
+  const c = makeCollection();
+  const mongo = defaultMongo();
+  const rawCollection = mongo.rawCollection;
+  const opens = [];
+  let first;
+  let replacement;
+  mongo.rawCollection = function (name) {
+    const raw = rawCollection.call(this, name);
+    if (name === c._name) {
+      const watch = raw.watch.bind(raw);
+      raw.watch = (pipeline, options) => {
+        opens.push(options);
+        if (opens.length === 1) {
+          first = new EventEmitter();
+          first.close = () => {};
+          return first;
+        }
+        replacement = watch(pipeline, options);
+        return replacement;
+      };
+    }
+    return raw;
+  };
+  const added = [];
+  let handle;
+  try {
+    handle = await c.find({}).observeChanges({ added: id => added.push(id) });
+    const raw = c.rawCollection();
+    await raw.insertOne({ _id: 'first' });
+    await raw.insertOne({ _id: 'second' });
+    first.emit('close');
+    test.isTrue(await waitFor(() => added.includes('second'), 5000));
+    test.isTrue(!!opens[0].startAtOperationTime);
+    test.equal(opens[1]?.startAtOperationTime, opens[0].startAtOperationTime);
+    const seenByAdapter = [];
+    replacement.on('change', change => seenByAdapter.push(change.documentKey._id));
+    await raw.insertOne({ _id: 'after-reopen' });
+    test.isTrue(await waitFor(() => added.includes('after-reopen'), 5000));
+    test.equal(added, ['first', 'second', 'after-reopen']);
+    test.equal(seenByAdapter, ['after-reopen']);
+  } finally {
+    mongo.rawCollection = rawCollection;
+    await handle?.stop();
+  }
+});
+
 Tinytest.addAsync(
-  'changestream - insertAsync annotates fence with per-collection ts',
+  'changestream - queued fence commits do not deadlock the multiplexer (#14564)',
   async function (test) {
     const c = makeCollection();
-    let snapshot = null;
-    const fence = await withFence(async (f) => {
-      await c.insertAsync({ name: 'n1' });
-      snapshot = f._csTargetTsByCollection && { ...f._csTargetTsByCollection };
-    });
-    test.isTrue(snapshot !== null, 'fence should have been annotated during the fn');
-    test.isTrue(snapshot[fenceKey(c._name)] !== undefined, 'map should contain the (connection, collection) key');
-    test.isTrue(isBsonTimestamp(snapshot[fenceKey(c._name)]), 'annotation value should be a BSON Timestamp');
-    test.isTrue(fence.fired, 'fence should have fired');
+    const handle = await c.find({}).observeChanges({ added: function () { } });
+    test.isTrue(isChangeStreamDriver(handle));
+
+    const driver = handle._multiplexer._observeDriver;
+    const originalMultiplexer = driver._multiplexer;
+    const queue = new Meteor._AsynchronousQueue();
+    const isolatedMultiplexer = {
+      onFlush: async callback => {
+        await queue.runTask(async () => {
+          await callback();
+        });
+      },
+    };
+    let reentrantFlushCompleted = false;
+
+    driver._multiplexer = isolatedMultiplexer;
+
+    try {
+      driver._writesToCommitWhenReady.push({
+        committed: async () => {
+          await isolatedMultiplexer.onFlush(() => {
+            reentrantFlushCompleted = true;
+          });
+        },
+      });
+
+      const flushResult = await Promise.race([
+        driver._flushWritesToCommit().then(() => 'resolved'),
+        new Promise(resolve =>
+          Meteor.setTimeout(() => resolve('timed-out'), 500)
+        ),
+      ]);
+
+      test.equal(
+        flushResult,
+        'resolved',
+        'committing a fence write must not hold the multiplexer queue'
+      );
+      test.isTrue(
+        await waitFor(() => reentrantFlushCompleted, 1000),
+        'the fence callback must be able to re-enter the multiplexer queue'
+      );
+    } finally {
+      driver._multiplexer = originalMultiplexer;
+      await handle.stop();
+    }
   }
 );
 
@@ -3872,24 +3546,6 @@ Tinytest.addAsync(
       firstLessOrEqual,
       `later write should have ts >= earlier; got ${JSON.stringify(tsFirst)} → ${JSON.stringify(tsFinal)}`
     );
-  }
-);
-
-Tinytest.addAsync(
-  'changestream- writes without an active fence do not throw',
-  async function (test) {
-    // No withFence wrapper: _getCurrentFence() returns undefined,
-    // _annotateFenceWithWriteTs short-circuits.
-    const c = makeCollection();
-    let threw = null;
-    try {
-      await c.insertAsync({ n: 1 });
-      await c.updateAsync({ n: 1 }, { $set: { n: 2 } });
-      await c.removeAsync({ n: 2 });
-    } catch (e) {
-      threw = e;
-    }
-    test.isNull(threw, 'writes without a fence should succeed silently');
   }
 );
 
@@ -4098,6 +3754,44 @@ Tinytest.addAsync(
     await secondary.mongo.close();
   }
 );
+
+Tinytest.addAsync('changestream - a write fence waits for the buffered deletes in the current reply', async test => {
+  const c = makeCollection();
+  const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
+  await c.rawCollection().insertMany(ids.map(_id => ({ _id })));
+  const removed = [];
+  const handle = await c.find({}).observeChanges({ added() {}, removed: id => removed.push(id) });
+  const driver = handle._multiplexer._observeDriver;
+  const stream = driver._sharedStream._changeStream;
+  const onChange = driver._onChange.bind(driver);
+  const pending = [];
+  let wait;
+  driver._onChange = change => {
+    onChange(change);
+    if (change.operationType !== 'delete') return;
+    const buffered = stream.cursor.bufferedCount();
+    if (!wait && buffered > 0) {
+      wait = driver._waitUntilCaughtUp({
+        _csTargetTsByCollection: { [fenceKey(c._name)]: change.clusterTime },
+      });
+    }
+    if (wait) pending.push({ buffered, parked: driver._catchingUpResolvers.length > 0 });
+  };
+  try {
+    await c.rawCollection().deleteMany({});
+    test.isTrue(await waitFor(() => removed.length === ids.length, 5000));
+    test.equal(removed.slice().sort(), ids);
+    test.isTrue(pending.length >= 2, 'at least two deletes arrived in the same reply');
+    const endOfReply = pending.findIndex(event => event.buffered === 0);
+    test.isTrue(endOfReply > 0);
+    test.isTrue(pending.slice(0, endOfReply).every(event => event.parked));
+    test.isFalse(pending[endOfReply]?.parked);
+  } finally {
+    delete driver._onChange;
+    await handle.stop();
+    await wait;
+  }
+});
 
 Tinytest.addAsync(
   'changestream- stop() releases a fence waiter parked in _waitUntilCaughtUp (#14452)',

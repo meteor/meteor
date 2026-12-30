@@ -32,7 +32,7 @@ export function getMeteorAppPackageJson(cwd = getMeteorAppDir()) {
  * @returns {Object|undefined} The Meteor configuration object or undefined if not found.
  */
 export function getMeteorAppConfig() {
-  return typeof Plugin?.getMeteorConfig === 'function'
+  return typeof Plugin !== 'undefined' && typeof Plugin.getMeteorConfig === 'function'
     ? Plugin.getMeteorConfig()
     : getMeteorAppPackageJson()?.meteor;
 }
@@ -280,7 +280,8 @@ export function getUserMeteorIgnore() {
  * Appends new patterns while deduplicating by keeping the last occurrence of
  * each exact pattern. This preserves gitignore-style "last match wins"
  * semantics while preventing unbounded growth.
- * @param {string} ignore - The pattern to be ignored.
+ * @param {string|string[]} ignore - Space-delimited patterns or complete rules
+ * for root-scoped entrypoints.
  * @param {Object} [options] - Ignore scope.
  * @param {boolean} [options.root=false] - Match build-tool rules from the app root only.
  * @param {string[]} [options.entrypoints] - Apply only when one of these modules is
@@ -288,14 +289,20 @@ export function getUserMeteorIgnore() {
  */
 export function setMeteorAppIgnore(ignore, { root = false, entrypoints } = {}) {
   const envName = root ? 'METEOR_IGNORE_ROOT' : 'METEOR_IGNORE';
-  const newPatterns = ignore.trim().split(/\s+/).filter(Boolean);
+  const preserveRules = Array.isArray(ignore);
+  if (preserveRules && (!root || !entrypoints)) {
+    throw new TypeError('Complete ignore rules require root-scoped entrypoints');
+  }
+  const splitPatterns = patterns => (patterns || '').trim().split(/\s+/).filter(Boolean);
+  const newPatterns = preserveRules ? ignore.filter(Boolean) : splitPatterns(ignore);
 
   if (newPatterns.length === 0) {
     return;
   }
 
   function appendPatterns(current) {
-    const currentPatterns = (current || '').trim().split(/\s+/).filter(Boolean);
+    const currentHasRules = Array.isArray(current);
+    const currentPatterns = currentHasRules ? current : splitPatterns(current);
     const combinedPatterns = [...currentPatterns, ...newPatterns];
     const seenPatterns = new Set();
     const dedupedPatterns = [];
@@ -308,7 +315,8 @@ export function setMeteorAppIgnore(ignore, { root = false, entrypoints } = {}) {
         dedupedPatterns.push(pattern);
       }
     }
-    return dedupedPatterns.reverse().join(' ');
+    dedupedPatterns.reverse();
+    return preserveRules || currentHasRules ? dedupedPatterns : dedupedPatterns.join(' ');
   }
 
   if (entrypoints) {
@@ -341,12 +349,33 @@ export function isMeteorAppBuild() {
   return ['build', 'deploy'].includes(Package?.meteor?.global?.currentCommand?.name);
 }
 
+// Flags used when evaluating native project configs and starting their CLI.
+export function getNativeCommandEnv(platform) {
+  return {
+    METEOR_NATIVE_ANDROID: String(platform === 'android'),
+    METEOR_NATIVE_IOS: String(platform === 'ios'),
+    METEOR_RUN: String(isMeteorAppRun()),
+    METEOR_BUILD: String(isMeteorAppBuild()),
+    METEOR_DEBUG: String(!!isMeteorAppDebug()),
+    METEOR_VERBOSE: String(!!isMeteorAppConfigModernVerbose()),
+    NODE_ENV: isMeteorAppProduction() ? 'production' : (process.env.NODE_ENV || 'development'),
+  };
+}
+
 /**
  * Checks if the current Meteor command is 'update'.
  * @returns {boolean} True if the current command is 'update', false otherwise.
  */
 export function isMeteorAppUpdate() {
   return Package?.meteor?.global?.currentCommand?.name === 'update';
+}
+
+/**
+ * Checks if the current Meteor command is 'add-platform'.
+ * @returns {boolean} True if the current command is 'add-platform', false otherwise.
+ */
+export function isMeteorAppAddPlatform() {
+  return Package?.meteor?.global?.currentCommand?.name === 'add-platform';
 }
 
 /**
@@ -399,6 +428,44 @@ export function isMeteorAppNativeIos() {
  */
 export function isMeteorAppNative() {
   return isMeteorAppNativeAndroid() || isMeteorAppNativeIos();
+}
+
+/**
+ * Returns the current native runtime mode when one is declared.
+ * `METEOR_NATIVE_MODE` is the generic opt-in for any native integration, while
+ * `METEOR_CAPACITOR_MODE` remains the existing Capacitor-specific fallback.
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {string}
+ */
+export function getMeteorAppNativeMode(env = process.env) {
+  return env.METEOR_NATIVE_MODE || env.METEOR_CAPACITOR_MODE || '';
+}
+
+/**
+ * Checks if the current native run is using direct-server livereload semantics.
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {boolean}
+ */
+export function isMeteorAppNativeLivereload(env = process.env) {
+  return isMeteorAppNative() && getMeteorAppNativeMode(env) === 'livereload';
+}
+
+/**
+ * Checks if the Meteor application has the `capacitor` package added.
+ * Package presence is the source of truth.
+ * @returns {boolean}
+ */
+export function isMeteorCapacitorProject() {
+  return getMeteorAppPackages().includes('capacitor');
+}
+
+/**
+ * Checks if the current Meteor run/build targets Capacitor: the `capacitor`
+ * package is added AND a native arg (android|ios|*-device) is present.
+ * @returns {boolean}
+ */
+export function isMeteorAppCapacitor() {
+  return isMeteorCapacitorProject() && isMeteorAppNative();
 }
 
 /**
@@ -466,6 +533,27 @@ export function setMeteorAppCustomScriptUrl(scriptUrl, { archs } = {}) {
  */
 export function getMeteorAppPackages() {
   return Object.keys(Package?.meteor?.global?.packageVersionMap || {});
+}
+
+/**
+ * Returns the platforms listed in `.meteor/platforms`. Prefers
+ * Plugin.getPlatforms() (set by ProjectContext); falls back to the file.
+ * @returns {string[]}
+ */
+export function getMeteorAppPlatforms() {
+  if (typeof Plugin !== 'undefined' && typeof Plugin.getPlatforms === 'function') {
+    const fromPlugin = Plugin.getPlatforms();
+    if (Array.isArray(fromPlugin) && fromPlugin.length > 0) return fromPlugin;
+  }
+  const platformsPath = path.join(getMeteorAppDir(), '.meteor', 'platforms');
+  try {
+    return fs.readFileSync(platformsPath, 'utf8')
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -574,6 +662,14 @@ export function getMeteorToolsRequire(filePath) {
  */
 export function isMeteorBlazeProject() {
   return getMeteorAppPackages().includes('blaze') || getMeteorAppPackages().includes('blaze-html-templates');
+}
+
+/**
+ * Checks if the application uses a Meteor HTML compiler.
+ * @returns {boolean} True for Blaze templates or static HTML applications.
+ */
+export function isMeteorHtmlProject() {
+  return isMeteorBlazeProject() || getMeteorAppPackages().includes('static-html');
 }
 
 /**

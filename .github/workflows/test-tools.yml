@@ -1,6 +1,7 @@
 name: Test Tools
 
 on:
+  workflow_call:
   pull_request:
     paths:
       - "tools/**"
@@ -12,8 +13,15 @@ on:
       - "scripts/ci/build-test-matrix.test.js"
       - "scripts/ci/test-tools-cache-keys.test.js"
 
+defaults:
+  run:
+    working-directory: ci-tools
+
+permissions:
+  contents: read
+
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: test-tools-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -21,6 +29,8 @@ env:
   # when caches are cold, and this workflow does not consume their automatic
   # audit reports. Avoid making CI reliability depend on npm's audit endpoint.
   npm_config_audit: "false"
+  # Keep npm downloads in the job container instead of the runner-mounted home.
+  npm_config_cache: /tmp/meteor-tools-npm
   # Multiplies the waitSecs for self-tests.
   TIMEOUT_SCALE_FACTOR: 8
   # Retry failed tests additional times.
@@ -44,7 +54,14 @@ jobs:
   # source-file matrix used by the parallel test jobs.
   setup:
     name: Setup
-    runs-on: oss-vm
+    runs-on: &linux-runner >-
+      ${{ github.repository == 'meteor/meteor'
+          && github.event.pull_request.head.repo.full_name != github.repository
+          && 'ubuntu-latest'
+          || fromJSON(format('["self-hosted","linux",{0}]', toJSON(
+               github.event.pull_request.head.repo.full_name != github.repository
+               && (vars.METEOR_CI_FORK_LINUX_RUNNER || 'meteor-fork-ci')
+               || vars.METEOR_CI_LINUX_RUNNER || 'oss-vm'))) }}
     container:
       image: meteor/circleci:2026.07.28-android-36-node-24
       # --init runs tini as PID 1 so orphaned processes get reaped (otherwise
@@ -58,29 +75,31 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          path: ci-tools
           submodules: recursive
+          persist-credentials: false
 
       - name: Restore dev bundle cache
         id: dev-bundle-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
-          path: |
-            ~/.npm
-            .meteor
-            .babel-cache
-            dev_bundle
-          key: ${{ runner.os }}-node-26-meteor-tools-${{ hashFiles('meteor', 'package-lock.json') }}
+          path: &dev-bundle-paths |
+            /tmp/meteor-tools-npm/_cacache
+            ci-tools/.meteor
+            ci-tools/.babel-cache
+            ci-tools/dev_bundle
+          key: ${{ runner.os }}-${{ runner.arch }}-node-26-meteor-tools-${{ hashFiles('ci-tools/meteor', 'ci-tools/package-lock.json') }}
           restore-keys: |
-            ${{ runner.os }}-node-26-meteor-tools-
-            ${{ runner.os }}-node-26-meteor-
+            ${{ runner.os }}-${{ runner.arch }}-node-26-meteor-tools-
+            ${{ runner.os }}-${{ runner.arch }}-node-26-meteor-
 
       - name: Restore package npm cache
         id: package-npm-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
-          path: |
-            packages/**/.npm
-          key: ${{ runner.os }}-node-26-pkg-npm-${{ hashFiles('packages/**/package.js', 'packages/**/npm-shrinkwrap.json') }}
+          path: &package-npm-paths |
+            ci-tools/packages/**/.npm
+          key: ${{ runner.os }}-${{ runner.arch }}-node-26-pkg-npm-${{ hashFiles('ci-tools/packages/**/package.js', 'ci-tools/packages/**/npm-shrinkwrap.json') }}
 
       - name: Validate Test Tools cache keys
         run: node --test scripts/ci/test-tools-cache-keys.test.js
@@ -110,12 +129,31 @@ jobs:
             echo 'MATRIX_EOF'
           } >> "$GITHUB_OUTPUT"
 
+      - name: Save dev bundle cache
+        if: steps.dev-bundle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: *dev-bundle-paths
+          key: ${{ steps.dev-bundle-cache.outputs.cache-primary-key }}
+
+      - name: Save package npm cache
+        if: steps.package-npm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: *package-npm-paths
+          key: ${{ steps.package-npm-cache.outputs.cache-primary-key }}
+
+      - name: Remove Test Tools checkout
+        if: always()
+        working-directory: .
+        run: rm -rf -- ci-tools
+
   # ─── Isolated Tests ───────────────────────────────────────────────────────────
   # Tests that must run in isolation: the debugOnly/prodOnly package test
   # (excluded from the matrix) and any custom-warehouse tests.
   isolated-tests:
     name: Isolated Tests
-    runs-on: oss-vm
+    runs-on: *linux-runner
     container:
       image: meteor/circleci:2026.07.28-android-36-node-24
       # --init runs tini as PID 1 so orphaned processes get reaped (otherwise
@@ -128,27 +166,29 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          path: ci-tools
           submodules: recursive
+          persist-credentials: false
 
       - name: Restore dev bundle cache
         uses: actions/cache/restore@v4
         with:
           path: |
-            ~/.npm
-            .meteor
-            .babel-cache
-            dev_bundle
-          key: ${{ runner.os }}-node-26-meteor-tools-${{ hashFiles('meteor', 'package-lock.json') }}
+            /tmp/meteor-tools-npm/_cacache
+            ci-tools/.meteor
+            ci-tools/.babel-cache
+            ci-tools/dev_bundle
+          key: ${{ runner.os }}-${{ runner.arch }}-node-26-meteor-tools-${{ hashFiles('ci-tools/meteor', 'ci-tools/package-lock.json') }}
           restore-keys: |
-            ${{ runner.os }}-node-26-meteor-tools-
-            ${{ runner.os }}-node-26-meteor-
+            ${{ runner.os }}-${{ runner.arch }}-node-26-meteor-tools-
+            ${{ runner.os }}-${{ runner.arch }}-node-26-meteor-
 
       - name: Restore package npm cache
         uses: actions/cache/restore@v4
         with:
           path: |
-            packages/**/.npm
-          key: ${{ runner.os }}-node-26-pkg-npm-${{ hashFiles('packages/**/package.js', 'packages/**/npm-shrinkwrap.json') }}
+            ci-tools/packages/**/.npm
+          key: ${{ runner.os }}-${{ runner.arch }}-node-26-pkg-npm-${{ hashFiles('ci-tools/packages/**/package.js', 'ci-tools/packages/**/npm-shrinkwrap.json') }}
 
       - name: Log environment
         run: |
@@ -183,18 +223,24 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: junit-isolated-tests
-          path: ./tmp/results
+          path: ci-tools/tmp/results
           if-no-files-found: ignore
+
+      - name: Remove Test Tools checkout
+        if: always()
+        working-directory: .
+        run: rm -rf -- ci-tools
 
   # ─── Per-file matrix ──────────────────────────────────────────────────────────
   # All tests from one source file run in the same process. This retains their
   # shared setup while allowing files to run independently across workers.
   test:
     name: ${{ matrix.name }}
-    runs-on: oss-vm
+    runs-on: *linux-runner
     container:
       image: meteor/circleci:2026.07.28-android-36-node-24
-      options: ${{ matrix.resources == 'heavy' && '--init --user root --cpus 4 --memory 16g --security-opt seccomp=unconfined' || '--init --user root' }}
+      # A quota caps CPU time and lets Docker start the job on smaller runners.
+      options: ${{ matrix.resources == 'heavy' && '--init --user root --cpu-period 100000 --cpu-quota 400000 --memory 16g --security-opt seccomp=unconfined' || '--init --user root' }}
     needs: setup
     timeout-minutes: 55
     strategy:
@@ -207,7 +253,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          path: ci-tools
           submodules: recursive
+          persist-credentials: false
 
       - name: Add Gradle to PATH
         # Gradle is pre-installed in the container and required by Cordova tests.
@@ -217,21 +265,21 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: |
-            ~/.npm
-            .meteor
-            .babel-cache
-            dev_bundle
-          key: ${{ runner.os }}-node-26-meteor-tools-${{ hashFiles('meteor', 'package-lock.json') }}
+            /tmp/meteor-tools-npm/_cacache
+            ci-tools/.meteor
+            ci-tools/.babel-cache
+            ci-tools/dev_bundle
+          key: ${{ runner.os }}-${{ runner.arch }}-node-26-meteor-tools-${{ hashFiles('ci-tools/meteor', 'ci-tools/package-lock.json') }}
           restore-keys: |
-            ${{ runner.os }}-node-26-meteor-tools-
-            ${{ runner.os }}-node-26-meteor-
+            ${{ runner.os }}-${{ runner.arch }}-node-26-meteor-tools-
+            ${{ runner.os }}-${{ runner.arch }}-node-26-meteor-
 
       - name: Restore package npm cache
         uses: actions/cache/restore@v4
         with:
           path: |
-            packages/**/.npm
-          key: ${{ runner.os }}-node-26-pkg-npm-${{ hashFiles('packages/**/package.js', 'packages/**/npm-shrinkwrap.json') }}
+            ci-tools/packages/**/.npm
+          key: ${{ runner.os }}-${{ runner.arch }}-node-26-pkg-npm-${{ hashFiles('ci-tools/packages/**/package.js', 'ci-tools/packages/**/npm-shrinkwrap.json') }}
 
       - name: Log environment
         env:
@@ -271,5 +319,10 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: junit-${{ matrix.id }}
-          path: ./tmp/results
+          path: ci-tools/tmp/results
           if-no-files-found: ignore
+
+      - name: Remove Test Tools checkout
+        if: always()
+        working-directory: .
+        run: rm -rf -- ci-tools

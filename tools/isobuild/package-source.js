@@ -319,6 +319,10 @@ var PackageSource = function () {
   // 'sources', and 'npmDependencies'.
   self.pluginInfo = {};
 
+  // Declarative metadata used by the Meteor tool to route package-owned
+  // platforms, build targets, and native lifecycles.
+  self.toolExtensions = [];
+
   // Analogous to watchSet in SourceArch but for plugins. At this
   // stage will typically contain just 'package.js'.
   self.pluginWatchSet = new watch.WatchSet;
@@ -1153,6 +1157,10 @@ Object.assign(PackageSource.prototype, {
             watchSet,
             sourceArch: this,
             ignoreFiles,
+            excludedDirectories: new Set(Array.from(sourceProcessorSet.excludedAppDirectories, dir => {
+              const absolute = files.pathResolve(self.sourceRoot, dir);
+              return files.pathRelative(self.sourceRoot, absolute) + "/";
+            })),
             isApp: true,
             mainModule,
             testModule,
@@ -1368,6 +1376,7 @@ Object.assign(PackageSource.prototype, {
     sourceArch,
     mainModule,
     testModule,
+    excludedDirectories,
     nodeModulesToRecompile = new Set,
     loopChecker = new SymlinkLoopChecker(this.sourceRoot),
     ignoreFiles = []
@@ -1386,6 +1395,11 @@ Object.assign(PackageSource.prototype, {
     const rootEntrypointIgnore = isApp && typeof entryModule === "string"
       ? rootIgnoresByEntrypoint[entryModule] || ""
       : "";
+    // Legacy scoped rules are space-delimited. Structured rules can contain
+    // spaces, so pass those to the ignore parser as separate lines.
+    const rootEntrypointRules = Array.isArray(rootEntrypointIgnore)
+      ? rootEntrypointIgnore.join("\n")
+      : rootEntrypointIgnore.trim().split(/\s+/).join("\n");
     const sourceReadOptions =
       sourceProcessorSet.appReadDirectoryOptions(arch);
 
@@ -1492,6 +1506,7 @@ Object.assign(PackageSource.prototype, {
       isApp,
       sourceRoot: self.sourceRoot,
       excludes: anyLevelExcludes,
+      excludedDirectories: excludedDirectories && [...excludedDirectories],
       names: sourceReadOptions.names,
       include: sourceReadOptions.include,
       // stringify does not work on Set
@@ -1618,9 +1633,8 @@ Object.assign(PackageSource.prototype, {
           [process.env.METEOR_IGNORE, entrypointIgnore].filter(Boolean).join(" ") || undefined,
           // Apply generated rules from the app root and only to their selected
           // entrypoint. Rebasing them in nested directories can hide _build/test.
-          isApp && depth === 0
-            ? [process.env.METEOR_IGNORE_ROOT, rootEntrypointIgnore].filter(Boolean).join(" ") || undefined
-            : undefined
+          isApp && depth === 0 ? process.env.METEOR_IGNORE_ROOT : undefined,
+          isApp && depth === 0 ? rootEntrypointRules || undefined : undefined
         );
         if (ignore) {
           dotMeteorIgnoreFiles[dir] = ignore;
@@ -1643,6 +1657,7 @@ Object.assign(PackageSource.prototype, {
       let nodeModulesDir;
 
       subdirectories.forEach(subdir => {
+        if (excludedDirectories?.has(subdir)) return;
         if (/(^|\/)node_modules\/$/.test(subdir)) {
           // Defer handling node_modules until after we handle all other
           // subdirectories, so that we know whether we need to descend
@@ -1690,6 +1705,7 @@ Object.assign(PackageSource.prototype, {
   }),
 
   _findAssets({
+    excludedDirectories,
     sourceProcessorSet,
     watchSet,
     isApp,
@@ -1713,6 +1729,7 @@ Object.assign(PackageSource.prototype, {
 
       while (!_.isEmpty(assetDirs)) {
         var dir = assetDirs.shift();
+        if (excludedDirectories?.has(dir)) continue;
         // remove trailing slash
         dir = dir.substr(0, dir.length - 1);
 

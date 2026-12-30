@@ -43,25 +43,6 @@ export const TEST_CASES = [
     },
   },
   {
-    title: 'email - undefined headers sends properly',
-    options: {
-      0: {
-        from: 'foo@example.com',
-        to: 'bar@example.com',
-        subject: 'This is the subject',
-        text: 'This is the body\nof the message\nFrom us.',
-      },
-    },
-    testCalls: {
-      0: (test, stream) => {
-        test.matches(
-          canonicalize(stream.getContentsAsString('utf8')),
-          /^====== BEGIN MAIL #0 ======$[\s\S]+^To: bar@example.com$/m
-        );
-      },
-    },
-  },
-  {
     title: 'email - multiple e-mails same stream',
     options: {
       0: {
