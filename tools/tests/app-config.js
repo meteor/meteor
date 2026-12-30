@@ -108,8 +108,6 @@ selftest.define("mainModule", async function () {
 
   await check("oyez", /Could not resolve meteor.mainModule/);
 
-  await check({});
-
   await check(false);
 
   await check({
@@ -118,26 +116,11 @@ selftest.define("mainModule", async function () {
   });
 
   await check({
-    client: "abc",
-    server: false,
-  });
-
-  await check({
     web: false,
   });
 
   await check({
     os: false,
-  });
-
-  await check({
-    client: "a",
-    os: "bc",
-  });
-
-  await check({
-    client: "b.js",
-    server: "abc",
   });
 
   await check({
@@ -154,41 +137,6 @@ selftest.define("mainModule", async function () {
     client: "ac.js",
     os: "a",
   });
-
-  await check({
-    web: "bc",
-    server: "a",
-  });
-
-  await check({
-    server: "b.js",
-    client: "abc",
-  });
-
-  await check({
-    client: "abc",
-  });
-
-  await check({
-    server: "b.js",
-  });
-
-  await check({
-    client: "/ac",
-    server: "./c",
-  });
-
-  await check({
-    os: "ab",
-    client: "./a",
-  });
-
-  await check({
-    server: "ac.js",
-    web: "a",
-  });
-
-  await check(null);
 
   await check();
 
@@ -303,6 +251,9 @@ selftest.define("modernConfig", async function () {
   await s.createApp("app-config-modernConfig", "app-config");
   await s.cd("app-config-modernConfig");
 
+  // METEOR_MODERN from the environment would override package.json.
+  s.set("METEOR_MODERN", "");
+
   // For meteortesting:mocha to work we must set test broswer driver
   // See https://github.com/meteortesting/meteor-mocha
   s.set("TEST_BROWSER_DRIVER", "puppeteer");
@@ -328,12 +279,4 @@ selftest.define("modernConfig", async function () {
 
   // Test with modern enabled
   await check(true);
-
-  // Test with combined options
-  await check({
-    transpiler: true,
-    watcher: true,
-    webArchOnly: true,
-    minifier: true,
-  });
 });

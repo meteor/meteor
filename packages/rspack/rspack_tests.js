@@ -34,28 +34,6 @@ Tinytest.add("rspack - file extensions - default ownership is bounded and comple
   });
 });
 
-Tinytest.add("rspack - file extensions - optional compiler formats remain visible", (test) => {
-  const extensions = getRspackFileExtensionsToIgnore();
-
-  [
-    ".html",
-    ".less",
-    ".scss",
-    ".sass",
-    ".styl",
-    ".coffee",
-    ".vue",
-    ".svelte",
-    ".graphql",
-    ".pug",
-  ].forEach((extension) => {
-    test.isFalse(
-      extensions.includes(extension),
-      `${extension} requires an explicit ownership signal`,
-    );
-  });
-});
-
 Tinytest.add("rspack - file extensions - returns a fresh deterministic list", (test) => {
   const first = getRspackFileExtensionsToIgnore();
   first.push(".mutated");

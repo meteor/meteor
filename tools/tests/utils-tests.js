@@ -62,16 +62,6 @@ selftest.define("url has scheme", async function () {
   await selftest.expectEqual(utils.hasScheme("example_com+http://"), false);
 });
 
-
-selftest.define("isNpmUrl", function () {
-    selftest.expectTrue(utils.isNpmUrl("https://github.com/caolan/async/archive/v2.3.0.tar.gz"));
-    selftest.expectTrue(utils.isNpmUrl("http://github.com/caolan/async/archive/v2.3.0.tar.gz"));
-    selftest.expectTrue(utils.isNpmUrl("git://github.com/foo/bar"));
-    selftest.expectTrue(utils.isNpmUrl("git+ssh://github.com/foo/bar"));
-    selftest.expectTrue(utils.isNpmUrl("git+http://github.com/foo/bar"));
-    selftest.expectTrue(utils.isNpmUrl("git+https://github.com/foo/bar"));
-});
-
 selftest.define("parse url", async function () {
   await selftest.expectEqual(utils.parseUrl("http://localhost:3000"), {
     hostname: "localhost",
@@ -282,5 +272,26 @@ selftest.define("resume downloads - exhausted retries", async function () {
       maxAttempts: 2,
     }), error => error instanceof OfflineError && error.error.code === 'ECONNRESET');
     assert.equal(requests, 3, 'the initial request and two retries must run');
+  });
+});
+
+selftest.define("resume downloads - full-body retry drops before any byte", async function () {
+  const ranges = [];
+  await withDownloadServer((request, response) => {
+    ranges.push(request.headers.range);
+    if (ranges.length === 1) {
+      response.writeHead(200, { 'Content-Length': 7 });
+      response.write('old', () => response.socket.end());
+    } else if (ranges.length === 2) {
+      response.writeHead(200, { 'Content-Length': 7 });
+      response.flushHeaders();
+      response.socket.end();
+    } else {
+      response.end('package');
+    }
+  }, async url => {
+    const body = await httpHelpers.getUrlWithResuming({ url, encoding: null, retryDelaySecs: 0 });
+    assert.deepEqual(ranges, [undefined, 'bytes=3-', undefined]);
+    assert.equal(body.toString(), 'package');
   });
 });

@@ -60,11 +60,18 @@ jobs:
       || (github.event.action != 'labeled'
           && (contains(github.event.pull_request.labels.*.name, 'platform: windows')
               || (github.base_ref == 'devel' && startsWith(github.head_ref, 'release-'))))
-    runs-on: windows-2019-meteor
+    # Pull requests from forks of meteor/meteor run contributor code, so they
+    # use a disposable GitHub-hosted runner, as the Linux workflows do. Pushes
+    # and Release CI calls stay on the self-hosted host.
+    runs-on: >-
+      ${{ github.repository == 'meteor/meteor'
+          && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)
+          && 'windows-2022'
+          || 'windows-2019-meteor' }}
     concurrency:
       # Adding any other label starts a skipped run, which must not cancel a run in progress.
       group: >-
-        ${{ github.head_ref || github.ref }}-meteor-selftest-windows${{
+        ${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref }}-meteor-selftest-windows${{
         github.event.action == 'labeled' && github.event.label.name != 'platform: windows' && '-other-label' || '' }}
       cancel-in-progress: true
 

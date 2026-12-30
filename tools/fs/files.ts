@@ -406,9 +406,9 @@ export function treeHash(root: string, optionsParams: {
     ...optionsParams,
   };
 
-   function traverse(relativePath: string) {
-    const hash = require('crypto').createHash('sha256');
+  const hash = require('crypto').createHash('sha256');
 
+  function traverse(relativePath: string) {
     if (options.ignore(relativePath)) {
       return;
     }
@@ -443,11 +443,9 @@ export function treeHash(root: string, optionsParams: {
                   JSON.stringify(readlink(absPath)) + '\n');
     }
     // ignore anything weirder
-
-    return hash
   }
 
-  const hash = traverse('');
+  traverse('');
 
   return hash.digest('base64');
 }

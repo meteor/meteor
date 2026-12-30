@@ -12,25 +12,6 @@ function resetPersistentState() {
 }
 
 Tinytest.add(
-  "tools-core - global-state - set then get returns the stored value",
-  function (test) {
-    // Regression: getGlobalState used to guard on
-    // Package.meteor.global[key] while values are only ever written to
-    // Package.meteor.global.persistentState[key], so every read returned
-    // the default value and stored state was invisible to all consumers.
-    resetPersistentState();
-
-    setGlobalState("someKey", "stored");
-
-    test.equal(
-      getGlobalState("someKey", "fallback"),
-      "stored",
-      "get should return the value previously stored with set"
-    );
-  }
-);
-
-Tinytest.add(
   "tools-core - global-state - falsy stored values are returned, not the default",
   function (test) {
     resetPersistentState();

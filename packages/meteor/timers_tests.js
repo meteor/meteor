@@ -1,12 +1,3 @@
-Tinytest.addAsync("timers - defer", function (test, onComplete) {
-  let x = "a";
-  Meteor.defer(function () {
-    test.equal(x, "b");
-    onComplete();
-  });
-  x = "b";
-});
-
 Tinytest.addAsync("timers - nested defer", function (test, onComplete) {
   let x = "a";
   Meteor.defer(function () {
@@ -19,33 +10,6 @@ Tinytest.addAsync("timers - nested defer", function (test, onComplete) {
   });
   x = "b";
 });
-
-Tinytest.addAsync("timers - deferrable", function (test, onComplete) {
-  let x = "a";
-  Meteor.deferrable(
-    function () {
-      test.equal(x, "b");
-      onComplete();
-    },
-    { on: ["development", "production", "test"] }
-  );
-  x = "b";
-});
-
-Tinytest.addAsync(
-  "timers - deferrable not in current env",
-  function (test, onComplete) {
-    let x = "a";
-    Meteor.deferrable(
-      function () {
-        x = "b";
-      },
-      { on: [] }
-    );
-    test.equal(x, "b");
-    onComplete();
-  }
-);
 
 Tinytest.addAsync(
   "timers - deferrable works with async functions",

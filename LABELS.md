@@ -52,7 +52,7 @@ One or more per item. Pull requests get them automatically from the paths they c
 | `area: types` | TypeScript declarations and type tests |
 | `area: webapp` | webapp, boilerplate, browser policy, autoupdate, server rendering |
 
-`platform: windows` marks items specific to Windows. It combines with any area. On a pull request it also runs [Windows Selftest](.github/workflows/windows-selftest.yml), which otherwise runs on pull requests only when they change `scripts/windows/` or a `.ps1`, `.bat` or `.cmd` file, or when a release branch merges into devel.
+`platform: windows` marks items specific to Windows. It combines with any area. On a pull request it also adds Windows Selftest to the [CI Plan](.github/workflows/ci-plan.yml), which otherwise plans Windows only for a full run or a change to `scripts/windows/`, the Windows workflow, or a `.ps1`, `.bat` or `.cmd` file. Add it when a change can behave differently on Windows, such as path handling, symlinks, shell commands or child processes. Adding or removing it plans again without a push.
 
 ### `status:` where the item stands
 

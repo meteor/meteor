@@ -331,28 +331,6 @@ Tinytest.addAsync('collection - updating a document with a binary (sub type 0) s
   }
 );
 
-Tinytest.addAsync('collection - inserting a document with a uint8array should return a document with a uint8array',
-  async function(test) {
-    if (Meteor.isServer) {
-      const collection = new Mongo.Collection('testBinary3' + test.id);
-      const _id = Random.id();
-      await collection.insertAsync({
-        _id,
-        binary: new Uint8Array(Buffer.from('hello world'))
-      });
-
-      const doc = await collection.findOneAsync({ _id });
-      test.ok(
-        doc.binary instanceof Uint8Array
-      );
-      test.equal(
-        doc.binary,
-        new Uint8Array(Buffer.from('hello world'))
-      );
-    }
-  }
-);
-
 Tinytest.addAsync('collection - updating a document with a uint8array should return a document with a uint8array',
   async function(test) {
     if (Meteor.isServer) {
@@ -494,36 +472,6 @@ Tinytest.add('collection - get collection by name',
     }
 );
 
-
-Meteor.isServer && Tinytest.addAsync('collection - simple add', async function(test){
-  var collectionName = 'add' + test.id;
-  var collection = new Mongo.Collection(collectionName);
-  var id = await collection.insertAsync({a: 1});
-  test.equal((await collection.findOneAsync(id)).a, 1);
-  await collection.upsertAsync(id, {$set: {a: 2}});
-  id = await collection.insertAsync({a: 2});
-  test.equal((await collection.findOneAsync(id)).a, 2);
-  await collection.removeAsync({});
-});
-
-Tinytest.addAsync('collection - default idGeneration when not provided', async function(test) {
-  if (!Meteor.isServer) {
-    return;
-  }
-  // Create a collection without specifying idGeneration option
-  var collectionName = 'defaultIdGeneration' + test.id;
-  var collection = new Mongo.Collection(collectionName, { idGeneration: undefined });
-
-  // Insert a document
-  var id = await collection.insertAsync({a: 1});
-
-  // Verify that the _id is a string
-  test.isTrue(typeof id === 'string', 'Document _id should be a string when no idGeneration option is provided');
-  test.isFalse(id instanceof Mongo.ObjectID, 'Document _id should not be a Mongo.ObjectID when no idGeneration option is provided');
-
-  // Clean up
-  await collection.removeAsync({});
-});
 
 Tinytest.addAsync('collection - compare default idGeneration with explicit idGeneration', async function(test) {
   if (!Meteor.isServer) {

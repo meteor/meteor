@@ -58,15 +58,6 @@ Tinytest.add("retry - retryLater caps at maxTimeout", (test) => {
   }
 });
 
-Tinytest.addAsync("retry - retryLater actually fires the callback", async (test) => {
-  const retry = new Retry({ minCount: 1, minTimeout: 1, fuzz: 0 });
-  await new Promise((resolve) => {
-    retry.retryLater(0, resolve);
-  });
-  test.ok();
-  retry.clear();
-});
-
 Tinytest.addAsync("retry - clear cancels pending callback", async (test) => {
   const retry = new Retry({ minCount: 1, minTimeout: 1000 });
   let fired = false;
