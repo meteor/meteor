@@ -1,5 +1,6 @@
 meteor-base
 mobile-experience
+oauth
 mongo
 ecmascript
 standard-minifier-css

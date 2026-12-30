@@ -4,6 +4,9 @@ import os from 'os';
 
 import { runMeteorCommand, cleanupTempDir } from './helpers';
 
+// The parties app requires email 3.x. Use a fixture that also resolves with email 4.
+const exampleDir = 'task-manager';
+
 function tempApp(prefix) {
   const suffix = Math.random().toString(36).substring(2, 10);
   const appName = `meteortest-${prefix}-${suffix}`;
@@ -52,12 +55,12 @@ describe('Examples /', () => {
         'create', [
           '--from', 'https://github.com/meteor/examples',
           '--from-branch', 'main',
-          '--from-dir', 'parties',
+          '--from-dir', exampleDir,
           appName
         ], os.tmpdir(),
-        { checkExitCode: true }
+        { captureOutput: true, checkExitCode: true }
       );
-      expect(fs.existsSync(path.join(tempDir, '.meteor'))).toBe(true);
+      expect(fs.existsSync(path.join(tempDir, '.meteor', 'packages'))).toBe(true);
     } finally {
       await cleanupTempDir(tempDir);
     }
@@ -101,12 +104,12 @@ describe('Examples /', () => {
     try {
       await runMeteorCommand(
         'create', [
-          '--from', 'https://github.com/meteor/examples/tree/main/parties',
+          '--from', `https://github.com/meteor/examples/tree/main/${exampleDir}`,
           appName
         ], os.tmpdir(),
-        { checkExitCode: true }
+        { captureOutput: true, checkExitCode: true }
       );
-      expect(fs.existsSync(path.join(tempDir, '.meteor'))).toBe(true);
+      expect(fs.existsSync(path.join(tempDir, '.meteor', 'packages'))).toBe(true);
     } finally {
       await cleanupTempDir(tempDir);
     }

@@ -42,6 +42,7 @@ Copyright 2009 Google Inc.
 
 ----------
 request: https://github.com/mikeal/request
+@cypress/request: https://github.com/cypress-io/request
 aws-sign2: https://github.com/mikeal/aws-sign
 cookie-jar: https://github.com/mikeal/cookie-jar
 forever-agent: https://github.com/mikeal/forever-agent

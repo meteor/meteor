@@ -1,5 +1,45 @@
 import * as selftest from '../tool-testing/selftest.js';
 
+selftest.define("server edit during a client rebuild", async () => {
+  const s = new selftest.Sandbox();
+  await s.init();
+  await s.createApp("myapp", "client-refresh");
+  s.cd("myapp");
+
+  // Hold a client-only build open so the server edit lands during bundling.
+  s.mkdir("packages/slow-client");
+  s.append(".meteor/packages", "\nslow-client\n");
+  s.write("packages/slow-client/package.js", `
+    Package.registerBuildPlugin({ name: "slowClient", sources: ["plugin.js"] });
+    Package.onUse(api => api.use("isobuild:compiler-plugin@1.0.0"));
+  `);
+  s.write("packages/slow-client/plugin.js", `
+    Plugin.registerCompiler({ extensions: ["slow"] }, () => ({
+      async processFilesForTarget(files) {
+        for (const file of files) {
+          if (file.getContentsAsString() === "rebuild") {
+            console.log("Client compiler started");
+            await new Promise(resolve => setTimeout(resolve, 1500));
+          }
+          file.addAsset({ path: "version.txt", data: file.getContentsAsString() });
+        }
+      }
+    }));
+  `);
+  s.write("client/version.slow", "initial");
+  const run = s.run();
+  run.waitSecs(60);
+  await run.match("/server/main.js 0");
+  await run.match("Started your app");
+
+  s.write("client/version.slow", "rebuild");
+  await run.match("Client compiler started");
+  increment(s, "server/main.js");
+  await run.match("/server/main.js 1");
+  await run.match("Meteor server restarted");
+  await run.stop();
+});
+
 selftest.define("client refresh for package code", () => testHelper({
   client: {
     path: "packages/test-package/client.js",

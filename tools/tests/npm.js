@@ -1,4 +1,5 @@
 import selftest from '../tool-testing/selftest.js';
+import { pathToFileURL } from 'url';
 import files from '../fs/files';
 import buildmessage from '../utils/buildmessage.js';
 import {
@@ -471,6 +472,45 @@ selftest.define("npm - dependency cache preserves HTTPS tarballs", async () => {
   });
 });
 
+selftest.define("npm - dependency cache preserves file tarballs", async () => {
+  // npm records a file dependency relative to the .npm/package directory.
+  const root = files.mkdtemp();
+  const packageNpmDir = files.pathJoin(root, ".npm", "package");
+  const installedResolved = "file:../../uWebSockets.js-20.66.0.tgz";
+  const tarballUrl = name => decodeURIComponent(
+    pathToFileURL(files.convertToOSPath(files.pathJoin(root, name))).href);
+
+  try {
+    files.mkdir_p(packageNpmDir);
+    await selftest.expectEqual(await updateDependencyCache({
+      packageNpmDir,
+      declaredVersion: tarballUrl("uWebSockets.js-20.66.0.tgz"),
+      installedResolved,
+      shrinkwrapResolved: installedResolved,
+    }), {
+      updated: true,
+      npmCalls: [],
+    });
+
+    files.mkdir_p(packageNpmDir);
+    const otherTarball = tarballUrl("uWebSockets.js-20.66.1.tgz");
+    await selftest.expectEqual(await updateDependencyCache({
+      packageNpmDir,
+      declaredVersion: otherTarball,
+      installedResolved,
+      shrinkwrapResolved: installedResolved,
+    }), {
+      updated: false,
+      npmCalls: [
+        ["install", `uWebSockets.js@${otherTarball}`],
+        ["install", `uWebSockets.js@${otherTarball}`],
+      ],
+    });
+  } finally {
+    await files.rm_recursive(root);
+  }
+});
+
 selftest.define("npm - dependency cache preserves Git SSH commits", async () => {
   await selftest.expectEqual(await updateDependencyCache({
     declaredVersion: GIT_INSTALLED_RESOLVED,
@@ -520,8 +560,8 @@ async function updateDependencyCache({
   shrinkwrapResolved,
   cachedDependencies,
   registry,
+  packageNpmDir = files.mkdtemp(),
 }) {
-  const packageNpmDir = files.mkdtemp();
   const nodeModulesDir = files.pathJoin(packageNpmDir, "node_modules");
 
   files.mkdir(nodeModulesDir);

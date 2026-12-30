@@ -10,19 +10,29 @@ concurrency:
   group: native-${{ github.ref }}-${{ github.event.label.name }}
   cancel-in-progress: true
 
+env:
+  METEOR_NATIVE_USE_RELEASE_PACKAGES: ${{ startsWith(github.head_ref, 'release-') }}
+
 jobs:
   android:
     if: >-
-      github.event_name == 'schedule' || github.event.label.name == 'area: mobile'
+      (github.event_name == 'schedule' && github.repository == 'meteor/meteor')
+      || github.event.label.name == 'area: mobile'
       || (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'area: mobile'))
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: npm
+      - name: Prepare checkout Babel packages
+        id: checkout-babel
+        if: env.METEOR_NATIVE_USE_RELEASE_PACKAGES != 'true'
+        uses: ./.github/actions/prepare-checkout-babel
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -59,7 +69,8 @@ jobs:
 
   ios:
     if: >-
-      github.event_name == 'schedule' || github.event.label.name == 'area: mobile'
+      (github.event_name == 'schedule' && github.repository == 'meteor/meteor')
+      || github.event.label.name == 'area: mobile'
       || (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'area: mobile'))
     runs-on: macos-26
     env:
@@ -71,12 +82,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 2
           # The local Cordova plugin builds its iOS HTTP server from a submodule.
           submodules: true
       - uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: npm
+      - name: Prepare checkout Babel packages
+        id: checkout-babel
+        if: env.METEOR_NATIVE_USE_RELEASE_PACKAGES != 'true'
+        uses: ./.github/actions/prepare-checkout-babel
       - name: Install Maestro
         run: |
           curl -fsSL "https://get.maestro.mobile.dev" | bash

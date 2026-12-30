@@ -1,12 +1,12 @@
 Package.describe({
   name: "babel-compiler",
   summary: "Parser/transpiler for ECMAScript 2015+ syntax",
-  version: '7.15.2',
+  version: '7.15.3-beta365.0',
   devOnly: true,
 });
 
 Npm.depends({
-  '@meteorjs/babel': '7.20.1',
+  '@meteorjs/babel': '7.20.3-beta.0',
   'json5': '2.2.3',
   "@meteorjs/swc-core": "1.16.2",
 });

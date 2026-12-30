@@ -2,10 +2,9 @@ import { Readable, Writable } from 'stream';
 import { Url } from 'url';
 
 // The types below are a self-contained copy of Mail.Options (aka
-// SendMailOptions) from @types/nodemailer, matching the nodemailer version in
-// package.js. We can't import from 'nodemailer' here: this .d.ts is shipped to
-// apps (zodern:types) and resolves against the app's node_modules, where
-// nodemailer isn't installed.
+// SendMailOptions) from @types/nodemailer. We can't import from 'nodemailer'
+// here: this .d.ts is shipped to apps (zodern:types) and resolves against the
+// app's node_modules, where nodemailer isn't installed.
 
 type Headers =
   | { [key: string]: string | string[] | { prepared: boolean; value: string } }

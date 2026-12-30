@@ -3,9 +3,17 @@ on:
   push:
     paths:
       - "npm-packages/meteor-babel/**"
+      - "npm-packages/babel-preset-meteor/**"
+      - "packages/babel-compiler/**"
+      - "scripts/dev-bundle-tool-package.js"
+      - ".github/workflows/npm-meteor-babel.yml"
   pull_request:
     paths:
       - "npm-packages/meteor-babel/**"
+      - "npm-packages/babel-preset-meteor/**"
+      - "packages/babel-compiler/**"
+      - "scripts/dev-bundle-tool-package.js"
+      - ".github/workflows/npm-meteor-babel.yml"
 
 permissions:
   contents: read  #  to fetch code (actions/checkout)
@@ -20,3 +28,37 @@ jobs:
       command: |
         npm ci
         npm run test
+
+  checkout:
+    if: github.event_name == 'pull_request' || github.ref_name == 'devel' || startsWith(github.ref_name, 'release-')
+    name: Compiler and preset in the Meteor tool and Atmosphere
+    runs-on: >-
+      ${{ github.repository == 'meteor/meteor' && 'ubuntu-latest'
+          || fromJSON(format('["self-hosted","linux",{0}]', toJSON(
+               github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+               && (vars.METEOR_CI_FORK_LINUX_RUNNER || 'meteor-fork-ci')
+               || vars.METEOR_CI_LINUX_RUNNER || 'oss-vm'))) }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: ci-babel
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ci-babel
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.x
+      - name: Install the preset from its committed lockfile
+        run: npm ci --prefix npm-packages/babel-preset-meteor
+      - name: Build and test both checkout packages
+        run: |
+          workspace=$(mktemp -d "$RUNNER_TEMP/meteor-babel.XXXXXXXX")
+          trap 'rm -rf -- "$workspace"' EXIT
+          node npm-packages/meteor-babel/test/prepare-checkout.mjs "$workspace/preview"
+          node npm-packages/meteor-babel/test/check-checkout.mjs "$workspace/preview"
+      - name: Remove compiler checkout
+        if: always()
+        working-directory: .
+        run: rm -rf -- ci-babel

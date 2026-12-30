@@ -1,6 +1,6 @@
 Package.describe({
   summary: "Code shared beween ddp-client and ddp-server",
-  version: "1.4.6",
+  version: "1.4.7-beta365.0",
   documentation: null,
 });
 
@@ -23,4 +23,6 @@ Package.onUse(function (api) {
 
 Package.onTest(function (api) {
   // XXX we should write unit tests for heartbeat
+  api.use(["ddp-common", "ecmascript", "tinytest"]);
+  api.addFiles("utils_tests.js");
 });

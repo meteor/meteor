@@ -7,7 +7,6 @@ require = function require(id) {
   return getESModule(exports) && exports.default || exports;
 };
 
-const babelRuntimeVersion = require("@babel/runtime/package.json").version;
 const babelPresetMeteor = require("babel-preset-meteor");
 const babelPresetMeteorModern = require("babel-preset-meteor/modern");
 const reifyPlugin = require("@meteorjs/reify/plugins/babel");
@@ -156,9 +155,9 @@ function getRuntimeTransform(features) {
   // Import helpers from the babel-runtime package rather than redefining
   // them at the top of each module.
   return [require("@babel/plugin-transform-runtime"), {
-    // Necessary to enable importing helpers like objectSpread:
-    // https://github.com/babel/babel/pull/10170#issuecomment-508936150
-    version: babelRuntimeVersion,
+    // Compiled helpers are loaded from the app's runtime. Keep the existing
+    // helper target when updating the compiler's own copy of @babel/runtime.
+    version: "7.17.2",
     // Use @babel/runtime/helpers/*.js:
     helpers: true,
     // Do not use @babel/runtime/helpers/esm/*.js:

@@ -1,0 +1,14 @@
+{
+  "name": "existing-meteor-app",
+  "private": true,
+  "dependencies": {
+    "@babel/runtime": "7.17.2"
+  },
+  "meteor": {
+    "modern": {
+      "transpiler": {
+        "excludeApp": true
+      }
+    }
+  }
+}

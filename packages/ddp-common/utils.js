@@ -40,16 +40,28 @@ export function last(array, n, guard) {
 
 DDPCommon.SUPPORTED_DDP_VERSIONS = [ '1', 'pre2', 'pre1' ];
 
+// The other side controls the size of a discarded message, which can be tens of
+// megabytes, so only the start of it goes to the log.
+const MAX_LOGGED_MESSAGE_LENGTH = 200;
+
+function messageForLog(message) {
+  const text = String(message);
+  if (text.length <= MAX_LOGGED_MESSAGE_LENGTH) {
+    return text;
+  }
+  return `${text.slice(0, MAX_LOGGED_MESSAGE_LENGTH)}... (${text.length} characters)`;
+}
+
 DDPCommon.parseDDP = function (stringMessage) {
   try {
     var msg = JSON.parse(stringMessage);
   } catch (e) {
-    Meteor._debug("Discarding message with invalid JSON", stringMessage);
+    Meteor._debug("Discarding message with invalid JSON", messageForLog(stringMessage));
     return null;
   }
   // DDP messages must be objects.
   if (msg === null || typeof msg !== 'object') {
-    Meteor._debug("Discarding non-object DDP message", stringMessage);
+    Meteor._debug("Discarding non-object DDP message", messageForLog(stringMessage));
     return null;
   }
 

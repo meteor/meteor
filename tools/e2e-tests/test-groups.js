@@ -2,7 +2,15 @@ const EXPLICIT_TEST_GROUPS = Object.freeze({
   // The CI matrix follows this order. Put the longest group in the first batch.
   regressions: {
     label: 'Regressions',
-    pattern: '^(?:Regressions / (?!Server Runtime)|Regression /|Rspack bundle probe)',
+    pattern: '^(?:Regressions / (?!Server Runtime|Rspack concurrent modes /|Source Maps /)|Regression /|Rspack bundle probe)',
+  },
+  concurrent_modes: {
+    label: 'Rspack concurrent modes',
+    pattern: '^Regressions / Rspack concurrent modes /',
+  },
+  source_maps: {
+    label: 'Source maps',
+    pattern: '^Regressions / Source Maps /',
   },
   cli: {
     label: 'CLI',
@@ -22,7 +30,11 @@ const EXPLICIT_TEST_GROUPS = Object.freeze({
   },
   blaze: {
     label: 'Blaze',
-    pattern: '^(?:BasicBlaze App Bundling /|Blaze Router Integration /|Full Blaze App Bundling /|Meteor Skeletons / Blaze Skeleton /)',
+    pattern: '^(?:BasicBlaze App Bundling /|Full Blaze App Bundling / (?!Dynamic route import /)|Meteor Skeletons / Blaze Skeleton /)',
+  },
+  blaze_routes: {
+    label: 'Blaze routes',
+    pattern: '^(?:Blaze Router Integration /|Full Blaze App Bundling / Dynamic route import /)',
   },
   full_pwa_skeleton: {
     label: 'Full & PWA Skeletons',

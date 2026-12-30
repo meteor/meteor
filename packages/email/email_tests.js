@@ -1,4 +1,5 @@
 import { Email } from 'meteor/email';
+import streamBuffers from 'stream-buffers';
 import { smokeEmailTest } from './email_test_helpers';
 import { TEST_CASES } from './email_tests_data';
 
@@ -210,6 +211,49 @@ Tinytest.addAsync(
       );
       Promise.all(allPromises).then(() => onComplete());
     });
+  }
+);
+
+Tinytest.addAsync(
+  'email - OpenPGP options are refused by the built-in transport',
+  async function (test) {
+    // The dev-mode output stream shows whether anything was sent.
+    if (process.env.MAIL_URL) return;
+    const previousCustomTransport = Email.customTransport;
+    Email.customTransport = undefined;
+    const message = {
+      from: 'foo@example.com',
+      to: 'bar@example.com',
+      text: 'confidential body',
+    };
+    try {
+      for (const openPgpOptions of [
+        { encryptionKeys: ['-----BEGIN PGP PUBLIC KEY BLOCK-----…'] },
+        { shouldSign: true },
+      ]) {
+        const stream = new streamBuffers.WritableStreamBuffer();
+        let error;
+        await Email.sendAsync({ ...message, ...openPgpOptions, stream }).catch(
+          (err) => {
+            error = err;
+          }
+        );
+        test.matches(error?.message, /not supported by the built-in transport/);
+        test.equal(stream.getContentsAsString('utf8'), false);
+      }
+
+      // Options that do not ask for OpenPGP are still sent.
+      const stream = new streamBuffers.WritableStreamBuffer();
+      await Email.sendAsync({
+        ...message,
+        encryptionKeys: [],
+        shouldSign: false,
+        stream,
+      });
+      test.matches(stream.getContentsAsString('utf8'), /confidential body/);
+    } finally {
+      Email.customTransport = previousCustomTransport;
+    }
   }
 );
 

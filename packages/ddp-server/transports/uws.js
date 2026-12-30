@@ -262,7 +262,19 @@ function proxyWebsocketToUws(
   httpServer.removeAllListeners('upgrade');
 
   httpServer.on('upgrade', function (req, rawSocket, head) {
-    const pathname = new URL(req.url, 'http://localhost').pathname;
+    let pathname;
+    try {
+      pathname = new URL(req.url, 'http://localhost').pathname;
+    } catch {
+      rawSocket.on('error', () => rawSocket.destroy());
+      rawSocket.end(
+        'HTTP/1.1 400 Bad Request\r\n' +
+        'Connection: close\r\n' +
+        '\r\n',
+        () => rawSocket.destroy()
+      );
+      return;
+    }
 
     if (pathname === pathPrefix + '/websocket' ||
       pathname === pathPrefix + '/websocket/') {

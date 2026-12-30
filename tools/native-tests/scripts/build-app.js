@@ -4,6 +4,7 @@ const fs = require("fs-extra");
 const execa = require("execa");
 const {
   configureLocalMeteorWebappPlugin,
+  verifyReleasePlugins,
 } = require("./cordova-plugin-override");
 
 const REPO_ROOT = path.resolve(__dirname, "..", "..", "..");
@@ -91,10 +92,13 @@ async function prepareSmokeApp({ platform, lanIp, port = 3000 }) {
   await fs.copy(SMOKE_SRC, appDir, {
     filter: (src) => !src.includes(path.join(".meteor", "local")),
   });
-  await configureLocalMeteorWebappPlugin({
-    appDir,
-    pluginDir: METEOR_WEBAPP_PLUGIN_DIR,
-  });
+  const releasePackages = process.env.METEOR_NATIVE_USE_RELEASE_PACKAGES === "true";
+  if (!releasePackages) {
+    await configureLocalMeteorWebappPlugin({
+      appDir,
+      pluginDir: METEOR_WEBAPP_PLUGIN_DIR,
+    });
+  }
 
   await execa(METEOR_BIN, ["npm", "install"], {
     cwd: appDir,
@@ -116,6 +120,14 @@ async function prepareSmokeApp({ platform, lanIp, port = 3000 }) {
     ],
     { cwd: appDir, stdio: "inherit" }
   );
+
+  if (releasePackages) {
+    const { version } = await fs.readJson(path.join(METEOR_WEBAPP_PLUGIN_DIR, "package.json"));
+    await verifyReleasePlugins({
+      pluginsDir: path.join(appDir, ".meteor", "local", "cordova-build", "plugins"),
+      webappVersion: version,
+    });
+  }
 
   let bundlePath;
   if (platform === "android") {

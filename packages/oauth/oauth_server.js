@@ -321,32 +321,12 @@ OAuth._endOfRedirectResponseTemplate =
 //   - isCordova (boolean)
 //
 const renderEndOfLoginResponse = async options => {
-  // It would be nice to use Blaze here, but it's a little tricky
-  // because our mustaches would be inside a <script> tag, and Blaze
-  // would treat the <script> tag contents as text (e.g. encode '&' as
-  // '&amp;'). So we just do a simple replace.
-
-  const escape = s => {
-    if (s) {
-      return s.replace(/&/g, "&amp;").
-        replace(/</g, "&lt;").
-        replace(/>/g, "&gt;").
-        replace(/\"/g, "&quot;").
-        replace(/\'/g, "&#x27;").
-        replace(/\//g, "&#x2F;");
-    } else {
-      return s;
-    }
-  };
-
-  // Escape everything just to be safe (we've already checked that some
-  // of this data -- the token and secret -- are safe).
   const config = {
     setCredentialToken: !! options.setCredentialToken,
-    credentialToken: escape(options.credentialToken),
-    credentialSecret: escape(options.credentialSecret),
-    storagePrefix: escape(OAuth._storageTokenPrefix),
-    redirectUrl: escape(options.redirectUrl),
+    credentialToken: options.credentialToken,
+    credentialSecret: options.credentialSecret,
+    storagePrefix: OAuth._storageTokenPrefix,
+    redirectUrl: options.redirectUrl,
     isCordova: !! options.isCordova
   };
 
@@ -358,10 +338,11 @@ const renderEndOfLoginResponse = async options => {
   } else {
     throw new Error(`invalid loginStyle: ${options.loginStyle}`);
   }
-  const result = template.replace(/##CONFIG##/, JSON.stringify(config))
-    .replace(
-      /##ROOT_URL_PATH_PREFIX##/, __meteor_runtime_config__.ROOT_URL_PATH_PREFIX
-    );
+  // A JSON script element holds raw text. Escape '<' so a value cannot close it.
+  const json = JSON.stringify(config).replace(/</g, '\\u003c');
+  const result = template.replace(/##(CONFIG|ROOT_URL_PATH_PREFIX)##/g, (_, key) =>
+    key === 'CONFIG' ? json : __meteor_runtime_config__.ROOT_URL_PATH_PREFIX || ''
+  );
 
   return `<!DOCTYPE html>\n${result}`;
 };
@@ -404,11 +385,13 @@ OAuth._endOfLoginResponse = async (res, details) => {
   if (details.loginStyle === 'redirect') {
     redirectUrl = OAuth._stateFromQuery(details.query).redirectUrl;
     const appHost = Meteor.absoluteUrl();
-    if (
-      !Meteor.settings?.packages?.oauth?.disableCheckRedirectUrlOrigin &&
-      OAuth._checkRedirectUrlOrigin(redirectUrl)) {
-      details.error = `redirectUrl (${redirectUrl}` +
-        `) is not on the same host as the app (${appHost})`;
+    const target = typeof redirectUrl === 'string' && redirectUrl.trim() &&
+      URL.parse(redirectUrl, appHost);
+    // Custom origin policies may allow other hosts. The redirect still needs a web URL.
+    if (!target || (target.protocol !== 'http:' && target.protocol !== 'https:') ||
+        (!Meteor.settings?.packages?.oauth?.disableCheckRedirectUrlOrigin &&
+          OAuth._checkRedirectUrlOrigin(redirectUrl))) {
+      details.error = "OAuth redirect URL is not allowed for this application";
       redirectUrl = appHost;
     }
   }

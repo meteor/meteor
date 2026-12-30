@@ -896,6 +896,7 @@ Object.assign(AppRunner.prototype, {
     // hashes and lists of matching files in each directory.
     var serverWatcher;
     var clientWatcher;
+    let serverChanged = false;
 
     appProcess.proc.onMessage("shell-server", message => {
       if (message && message.command === "reload") {
@@ -909,6 +910,7 @@ Object.assign(AppRunner.prototype, {
       serverWatcher = new watch.Watcher({
         watchSet: serverWatchSet,
         onChange: function () {
+          serverChanged = true;
           self._resolvePromise("run", {
             outcome: 'changed'
           });
@@ -1016,6 +1018,13 @@ Object.assign(AppRunner.prototype, {
         // We stay in this loop as long as only refreshable assets have changed.
         // When ret.refreshable becomes false, we restart the server.
         bundleResultOrRunResult = await bundleApp();
+
+        // The server watcher fires only once. If it fired while rebuilding
+        // the client, the previous run promise had already resolved.
+        if (serverChanged) {
+          ret = { outcome: 'changed' };
+          break;
+        }
 
         if (bundleResultOrRunResult.runResult) {
           return bundleResultOrRunResult.runResult;

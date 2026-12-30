@@ -11,6 +11,7 @@ import {
   resetPlaywrightPage,
   restoreFiles,
   runMeteorApp,
+  runMeteorCommand,
   runMeteorTests,
   snapshotFiles,
   waitForMeteorOutput,
@@ -178,6 +179,12 @@ describe('Regressions / Rspack concurrent modes /', () => {
       `${packagesWithoutMongo.trimEnd()}\nmeteortesting:mocha\n`,
       'utf8',
     );
+    // The packed adapter already ran this step. Resolve published dependencies
+    // before taking the snapshot too, or every reset undoes the npm install
+    // and lets meteor run rewrite package.json while the app is starting.
+    if (process.env.NPM_LINK_RSPACK === 'false') {
+      await runMeteorCommand('update', ['--npm'], appDir, { checkExitCode: true });
+    }
     basePackageConfig = await fs.readJson(path.join(appDir, 'package.json'));
   }, 600_000);
 
@@ -294,16 +301,28 @@ describe('concurrent modes', () => {
       // once: only then does its scaffold carry a timestamped build id and
       // stop containing the placeholder verbatim.
       const scaffoldPath = '_build/main-dev/server-meteor.js';
+      // Startup can already have written a numeric id. Let its watchers
+      // settle and require a new id for this edit before starting tests.
+      await waitForOutputToSettle(appResult.outputLines);
+      const readBuildId = async () => {
+        const source = await readBundle(appDir, scaffoldPath);
+        return /rspack-server-build-id:(\d+)/.exec(source)?.[1];
+      };
+      const initialBuildId = await readBuildId();
       await writeLazyPackageServerRoute(appDir, 1);
       await waitFor(
-        async () => /rspack-server-build-id:\d+/.test(
-          await readBundle(appDir, scaffoldPath),
-        ),
+        async () => {
+          const buildId = await readBuildId();
+          return buildId && buildId !== initialBuildId;
+        },
         'the dev server to bump its server build id',
       );
       await waitFor(
-        async () => (await fetchLazyPackageRoute(APP_PORT)).body
-          === `${LAZY_PROBE_VALUE}:1`,
+        async () => {
+          const { status, body } = await fetchLazyPackageRoute(APP_PORT);
+          if (status === 200 && body === `${LAZY_PROBE_VALUE}:1`) return true;
+          throw new Error(`HTTP ${status} returned ${JSON.stringify(body.slice(0, 100))}`);
+        },
         'the rebuilt dev server to serve the edited route',
       );
 

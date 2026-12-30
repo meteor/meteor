@@ -1,10 +1,10 @@
 Package.describe({
   summary: 'CSS minifier',
-  version: '2.0.2',
+  version: '2.1.0-beta365.0',
 });
 
 Npm.depends({
-  postcss: '8.5.1',
+  postcss: '8.5.32',
   cssnano: '5.1.15'
 });
 

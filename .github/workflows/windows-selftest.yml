@@ -2,20 +2,36 @@ name: Windows Selftest
 
 on:
   workflow_call:
+    inputs:
+      windows-scripts-changed:
+        description: Run on a pull request even without the Windows label
+        type: boolean
+        default: false
+  # A pull request runs this workflow only when it is labeled "platform: windows"
+  # or merges a release branch into devel. The job's `if` decides. Pull requests
+  # that change Windows scripts also run it, through windows-selftest-scripts.yml.
   pull_request:
     types:
       - opened
       - reopened
       - synchronize
+      - labeled
     paths:
       - 'meteor'
       - 'meteor.bat'
       - 'tools/**'
       - '!tools/e2e-tests/**'
+      - 'npm-packages/meteor-babel/**'
+      - 'npm-packages/babel-preset-meteor/**'
       - 'packages/babel-compiler/**'
       - 'packages/dynamic-import/**'
       - 'packages/meteor/**'
       - 'packages/meteor-tool/**'
+      - 'scripts/windows/**'
+      - '**/*.ps1'
+      - '**/*.bat'
+      - '**/*.cmd'
+      - '.github/actions/prepare-checkout-babel/**'
       - '.github/workflows/windows-selftest.yml'
 
   push:
@@ -37,9 +53,19 @@ env:
 
 jobs:
   test:
+    if: >-
+      github.event_name != 'pull_request'
+      || inputs.windows-scripts-changed
+      || (github.event.action == 'labeled' && github.event.label.name == 'platform: windows')
+      || (github.event.action != 'labeled'
+          && (contains(github.event.pull_request.labels.*.name, 'platform: windows')
+              || (github.base_ref == 'devel' && startsWith(github.head_ref, 'release-'))))
     runs-on: windows-2019-meteor
     concurrency:
-      group: ${{ github.head_ref || github.ref }}-meteor-selftest-windows
+      # Adding any other label starts a skipped run, which must not cancel a run in progress.
+      group: >-
+        ${{ github.head_ref || github.ref }}-meteor-selftest-windows${{
+        github.event.action == 'labeled' && github.event.label.name != 'platform: windows' && '-other-label' || '' }}
       cancel-in-progress: true
 
     steps:
@@ -53,17 +79,33 @@ jobs:
 
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 26.x
 
+      - name: Prepare checkout and submodules
+        shell: pwsh
+        run: |
+          Add-Content -Path $env:GITHUB_PATH -Value 'C:\Program Files\7-Zip'
+          git submodule deinit -f --all
+          if (Test-Path ".git/modules") { Remove-Item -Recurse -Force ".git/modules" }
+          .\scripts\windows\ci\install.ps1 -Step Checkout
+          if ($env:PLATFORM) { Add-Content -Path $env:GITHUB_ENV -Value "PLATFORM=$env:PLATFORM" }
+
+      - name: Prepare checkout Babel packages
+        id: checkout-babel
+        uses: ./.github/actions/prepare-checkout-babel
+
       - name: Cache dependencies
+        if: steps.checkout-babel.outputs.active != 'true'
         id: meteor-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
-          path: |
+          path: &meteor-cache-paths |
             dev_bundle/
             .babel-cache/
             .meteor/
@@ -74,24 +116,15 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-node-26-meteor-
 
-      - name: Reset submodules (force refetch)
-        shell: pwsh
-        run: |
-          git submodule deinit -f --all
-          if (Test-Path ".git/modules") { Remove-Item -Recurse -Force ".git/modules" }
-
       - name: Install dependencies
         shell: pwsh
-        run: |
-          $env:PATH = "C:\Program Files\7-Zip;$env:PATH"
-          .\scripts\windows\ci\install.ps1
+        run: .\scripts\windows\ci\install.ps1 -Step Dependencies
 
       # Run ONLY when the cache was NOT restored
       - name: Prepare Meteor (cache miss)
         if: steps.meteor-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
-          $env:PATH = "C:\Program Files\7-Zip;$env:PATH"
           $maxAttempts = 3
           for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
             Write-Host "Running meteor --get-ready (attempt $attempt of $maxAttempts)..."
@@ -110,6 +143,30 @@ jobs:
 
       - name: Run tests
         shell: pwsh
+        run: .\scripts\windows\ci\test.ps1
+
+      # Saved here rather than in a post step, so the cleanup below runs after it.
+      - name: Save dependencies cache
+        if: success() && steps.checkout-babel.outputs.active != 'true' && steps.meteor-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: *meteor-cache-paths
+          key: ${{ steps.meteor-cache.outputs.cache-primary-key }}
+
+      # The host keeps the workspace between jobs and serves runners of other
+      # repositories. Stop what this job started from its checkout, such as Meteor's
+      # node.exe and mongod.exe, and free its disk space.
+      - name: Clean up the runner
+        if: always()
+        shell: pwsh
         run: |
-          $env:PATH = "C:\Program Files\7-Zip;$env:PATH"
-          .\scripts\windows\ci\test.ps1
+          $workspace = (Get-Item -LiteralPath $env:GITHUB_WORKSPACE).FullName.TrimEnd('\') + '\'
+          Get-CimInstance Win32_Process |
+            Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($workspace, [StringComparison]::OrdinalIgnoreCase) } |
+            ForEach-Object {
+              Write-Host "Stopping $($_.Name) ($($_.ProcessId))"
+              Stop-Process -Id $_.ProcessId -Force -ErrorAction Continue
+            }
+          Remove-Item -Recurse -Force -Path "$workspace*" -ErrorAction Continue
+          $drive = Get-PSDrive -Name $workspace.Substring(0, 1)
+          Write-Host ("{0:N1} GiB free on {1}:" -f ($drive.Free / 1GB), $drive.Name)

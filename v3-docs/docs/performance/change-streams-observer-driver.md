@@ -13,7 +13,13 @@ Before moving production traffic to Change Streams, validate that your MongoDB d
 - Selectors must compile with `Minimongo.Matcher`. Unsupported selectors fall back to the next configured driver.
 - Cursors with `skip` or `limit`, projections Minimongo cannot apply, or `$where`/`$near` selectors are handed to the next configured driver. Live change events are re-matched locally by Minimongo, which cannot evaluate `$where`/`$near` the way MongoDB does; oplog tailing declines those selectors for the same reason.
 - If Change Streams are unavailable, Meteor automatically moves to the next driver in your configured order.
-- Meteor opens one change stream per observed collection, and each one keeps a MongoDB connection while it waits for events. These connections come from a second client, so they never hold up queries. That client uses the same pool options as queries and closes once no collection is observed. When more collections are observed than its `maxPoolSize` (100 by default), some change events arrive up to about a second late. Raise `changeStream.maxPoolSize` (below) for those apps, and size your MongoDB connection limit to match.
+- Observers of the same collection share one change stream. Each stream uses a connection while it waits for events. If more collections are observed than the stream pool can serve at once, events can queue for several seconds.
+
+## Connection pools
+
+Meteor opens a separate MongoDB client for change streams when the first stream starts. This keeps streams from occupying query connections. Both pools count toward the server's connection limit. For example, with `packages.mongo.options.maxPoolSize` set to `12` and `packages.mongo.changeStream.maxPoolSize` set to `4`, each Meteor process can use up to 16 pooled connections per server, plus monitoring connections.
+
+When an app stops watching some collections, the driver can release idle connections while the remaining streams keep running. The stream pool uses `minPoolSize: 0` and inherits a positive `maxIdleTimeMS` from the MongoDB connection string or driver options. If you omit the timeout or set it to `0`, the stream pool uses 2,000 ms. The query pool keeps its own settings. Meteor closes the stream client when the last stream stops.
 
 ## Large Change Events
 
@@ -61,7 +67,7 @@ Optional tuning is available via `Meteor.settings`:
     "mongo": {
       "changeStream": {
         "delay": { "error": 100, "close": 100 },
-        "waitUntilCaughtUpTimeoutMs": 1000,
+        "waitUntilCaughtUpWarnMs": 10000,
         "maxPoolSize": 100
       }
     }
@@ -71,9 +77,8 @@ Optional tuning is available via `Meteor.settings`:
 
 - `delay.error`: Milliseconds to wait before restarting the stream after an error (default: `100`).
 - `delay.close`: Milliseconds to wait before restarting after an unexpected close (default: `100`).
-- `waitUntilCaughtUpTimeoutMs`: Upper bound for waiting until the stream catches up to the server's current operation time when coordinating with DDP fences (default: `1000`).
-  - If this timeout elapses, the driver stops waiting and lets the fence continue; the change stream will catch up later, so data is not lost, but clients can temporarily miss read-your-writes (a publication may become ready before the client's own writes appear).
-- `maxPoolSize`: Most connections change streams may use, separate from the query pool (default: the query pool's `maxPoolSize`). Each observed collection needs one. `0` removes the limit.
+- `waitUntilCaughtUpWarnMs` sets how often Meteor logs a warning while a DDP write fence waits for a stream to deliver a write. The default is 10,000 ms. The fence keeps waiting after each warning.
+- `maxPoolSize` limits the stream pool independently of the query pool. Omit it to inherit the query pool's maximum (100 by default). Set it to `0` to remove the stream pool limit.
 
 ## Performance Comparison
 

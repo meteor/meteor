@@ -14,7 +14,7 @@ var packageJson = {
     "@meteorjs/reify": "0.25.4",
     "@babel/parser": "7.25.0",
     "lru-cache": "6.0.0",
-    underscore: "1.13.7",
+    underscore: "1.13.8",
     "source-map-support": "https://github.com/meteor/node-source-map-support/tarball/81bce1f99625e62af73338f63afcf2b44c6cfa5e",
     "@types/semver": "7.5.8",
     semver: "7.6.3"

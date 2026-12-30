@@ -32,11 +32,19 @@ Each run has two phases:
    Cordova manifest version to change, and run `hcp-updated.yaml` against the
    app after its native HCP reload.
 
-The temporary app is configured to use this checkout's
-`npm-packages/cordova-plugin-meteor-webapp`, so changes to the native plugin are
-compiled and exercised without publishing a package first. Shipping those
-changes still requires publishing that plugin version and then updating
-`packages/webapp`'s `Cordova.depends` pin.
+The smoke app includes OAuth so the build installs both InAppBrowser and WebApp.
+By default, it uses this checkout's `npm-packages/cordova-plugin-meteor-webapp`
+to exercise plugin changes before publication.
+
+Run `METEOR_NATIVE_USE_RELEASE_PACKAGES=true npm run test:native:android`
+or use the equivalent iOS script to let Meteor resolve both plugins through
+`Cordova.depends`. The test checks Cordova's registry records against the
+installed versions. WebApp must also match the plugin version in the checkout.
+Publish that version before updating the pin in `packages/webapp`.
+
+On pull requests from `release-*`, both native CI jobs enable this mode
+and keep the published Babel compiler in the dev bundle. Other pull requests
+and nightly runs use the checkout plugin.
 
 ## Layout
 

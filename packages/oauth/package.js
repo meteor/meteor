@@ -1,6 +1,6 @@
 Package.describe({
   summary: "Common code for OAuth-based services",
-  version: '3.0.6',
+  version: '3.1.0-beta365.0',
 });
 
 Package.onUse(api => {
@@ -53,5 +53,5 @@ Package.onTest(api => {
 });
 
 Cordova.depends({
-  'cordova-plugin-inappbrowser': '5.0.0'
+  'cordova-plugin-inappbrowser': '6.0.1'
 });

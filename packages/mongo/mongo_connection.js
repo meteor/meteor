@@ -95,14 +95,20 @@ export const MongoConnection = function (url, options) {
 
   // An open change stream holds a connection while it waits for events, so
   // streams get a client of their own instead of queueing queries behind them.
-  const changeStreamOptions = { ...mongoOptions };
+  // Queries can't reuse idle stream connections. Let the driver reclaim them
+  // even when one collection stays observed. Read the effective timeout so
+  // positive values from either the URL or the app's options take precedence.
+  const changeStreamOptions = {
+    ...mongoOptions,
+    minPoolSize: 0,
+    maxIdleTimeMS: self.client.options.maxIdleTimeMS || 2000,
+  };
   const changeStreamPoolSize = Meteor.settings?.packages?.mongo?.changeStream?.maxPoolSize;
   if (changeStreamPoolSize !== undefined) {
     if (!Number.isInteger(changeStreamPoolSize) || changeStreamPoolSize < 0) {
       throw new Error(`Invalid packages.mongo.changeStream.maxPoolSize setting: ${changeStreamPoolSize}`);
     }
     changeStreamOptions.maxPoolSize = changeStreamPoolSize;
-    changeStreamOptions.minPoolSize = Math.min(mongoOptions.minPoolSize ?? 0, changeStreamPoolSize);
   }
   self._newChangeStreamClient = () => new MongoDB.MongoClient(url, changeStreamOptions);
   self._changeStreamClient = null;
@@ -185,8 +191,7 @@ MongoConnection.prototype._acquireSharedChangeStream = function (collectionName)
     if (self._sharedChangeStreams[collectionName] === sharedStream) {
       delete self._sharedChangeStreams[collectionName];
     }
-    // The driver keeps idle connections by default, so close the client once
-    // nothing is watched; the next stream opens a new one.
+    // Close the entire client as soon as the last watch stops.
     if (Object.keys(self._sharedChangeStreams).length === 0 && self._changeStreamClient) {
       const client = self._changeStreamClient;
       self._changeStreamClient = null;

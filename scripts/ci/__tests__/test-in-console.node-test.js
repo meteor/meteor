@@ -46,9 +46,24 @@ test("test port selection skips an occupied HTTP port", async () => {
   }
 });
 
-for (const exitCode of [0, 7]) {
+// The default launcher exits shortly after SIGTERM. This one starts a child
+// while it shuts down, the way Meteor can start an npm install, and the child
+// keeps writing into the checkout after the launcher has exited.
+const orphaningShutdown = `
+  require('node:child_process').spawn(process.execPath, ['-e', \`
+    require('node:fs').writeFileSync('orphan.pid', String(process.pid));
+    setInterval(() => require('node:fs').appendFileSync('orphan.log', 'x'), 20);
+  \`], { stdio: 'ignore' }).unref();
+  setTimeout(() => process.exit(0), 300);
+`;
+
+for (const [exitCode, shutdown, packages] of [
+  [0, null, ["ddp-client"]],
+  [7, null, []],
+  [0, orphaningShutdown, ["ddp-server"]],
+]) {
   test(
-    `package runner drains output and stops its launcher after driver exit ${exitCode}`,
+    `package runner drains output and stops ${shutdown ? "every process its launcher started" : "its launcher"} after driver exit ${exitCode}`,
     {
       timeout: 20000,
     },
@@ -56,6 +71,7 @@ for (const exitCode of [0, 7]) {
       const root = await fs.mkdtemp(path.join(os.tmpdir(), "meteor-console-runner-"));
       let runner;
       let launcherPid;
+      let orphanPid;
       try {
         const driverDir = path.join(root, "packages/test-in-console");
         const nodeDir = path.join(root, "dev_bundle/bin");
@@ -86,6 +102,7 @@ for (const exitCode of [0, 7]) {
           `#!/usr/bin/env node
 if (process.argv[2] === '--version') process.exit(0);
 require('node:fs').writeFileSync('launcher.pid', String(process.pid));
+require('node:fs').writeFileSync('launcher.args', JSON.stringify(process.argv.slice(2)));
 const port = Number(process.argv[process.argv.indexOf('-p') + 1]);
 const server = require('node:http').createServer((_req, res) => res.end('ready'));
 server.listen(port, '127.0.0.1', () => {
@@ -94,10 +111,13 @@ server.listen(port, '127.0.0.1', () => {
 const logging = setInterval(() => console.log('output after readiness'), 20);
 process.once('SIGTERM', () => {
   clearInterval(logging);
-  server.close(() => setTimeout(() => {
+  ${
+    shutdown ||
+    `server.close(() => setTimeout(() => {
     console.log('launcher shutdown complete');
     process.exit(0);
-  }, 100));
+  }, 100));`
+  }
 });
 `,
           { mode: 0o755 },
@@ -112,7 +132,7 @@ fetch(process.env.URL).then(async response => {
 `,
         );
 
-        runner = spawn("bash", [path.join(driverDir, "run.sh"), "ddp-client"], {
+        runner = spawn("bash", [path.join(driverDir, "run.sh"), ...packages], {
           cwd: root,
           env: {
             ...process.env,
@@ -136,11 +156,26 @@ fetch(process.env.URL).then(async response => {
         });
         launcherPid = Number(await fs.readFile(path.join(root, "launcher.pid"), "utf8"));
         assert.deepEqual(result, { code: exitCode, signal: null }, output);
+        const args = JSON.parse(await fs.readFile(path.join(root, "launcher.args"), "utf8"));
+        assert.ok(args.includes("--once"), "the console runner must disable file watching");
         assert.match(output, /output after readiness/);
-        assert.match(output, /launcher shutdown complete/);
+        if (!shutdown) assert.match(output, /launcher shutdown complete/);
         assert.doesNotMatch(output, /EPIPE/);
         assert.throws(() => process.kill(launcherPid, 0), { code: "ESRCH" });
+        if (shutdown) {
+          const logSize = () =>
+            fs.stat(path.join(root, "orphan.log")).then((s) => s.size, () => 0);
+          const before = await logSize();
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          assert.equal(await logSize(), before, "a process the launcher started outlived the runner");
+        }
       } finally {
+        orphanPid = Number(await fs.readFile(path.join(root, "orphan.pid"), "utf8").catch(() => 0));
+        if (orphanPid) {
+          try {
+            process.kill(orphanPid, "SIGKILL");
+          } catch {}
+        }
         // Also clean up the fixture when testing an older, leaking runner.
         if (!launcherPid) {
           launcherPid = Number(

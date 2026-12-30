@@ -1,6 +1,6 @@
 Package.describe({
   summary: "Helpers for managing modern tools in Meteor",
-  version: '1.4.0',
+  version: '1.5.0-beta365.0',
   devOnly: true,
 });
 

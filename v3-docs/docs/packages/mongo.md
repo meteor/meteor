@@ -85,6 +85,21 @@ Collation queries do not fall back to polling for reactivity. They work correctl
 
 See [`Mongo.Collection#find`](/api/collections#Mongo-Collection-find) in the API reference for the complete list of `collation` options.
 
+## Upgrading to the MongoDB Node.js driver 7
+
+Meteor 3.6.4 uses the MongoDB Node.js driver 6.16.0 by default. The Meteor 3.6.5 beta updates it to 7.10.0 to address the [SRV discovery](https://github.com/advisories/GHSA-qmhq-mh7j-xr7c) and [client timeout](https://github.com/advisories/GHSA-77w5-j825-v4qm) advisories.
+
+Before upgrading, check the MongoDB Server versions behind `MONGO_URL` and, if configured, `MONGO_OPLOG_URL`. Driver 7.10.0 requires MongoDB Server 4.4 or later and Node.js 20.19.0 or later. The Node.js runtime bundled with Meteor meets the driver requirement.
+
+The driver ignores `timeoutMS` and `timeoutMode`. Configure the relevant stage timeouts, such as `serverSelectionTimeoutMS`, `waitQueueTimeoutMS`, `socketTimeoutMS`, or `maxTimeMS` for server execution. Check the upgrade guide if your app uses `rawCollection()`, `rawDatabase()`, BSON types from a separate npm dependency, AWS authentication, or client-side encryption. [MongoDB driver upgrade guide](https://www.mongodb.com/docs/drivers/node/current/reference/upgrade/)
+
+### If you need to stay on an older driver
+
+- For MongoDB Server 3.6 or 4.0, run `meteor add npm-mongo-legacy@=6.9.0` to keep using driver 6.9.0.
+- For MongoDB Server 4.2 or later, run `meteor add npm-mongo-legacy@=7.0.0` to use driver 6.22.0. This version requires standard `mongodb://` connection strings and ignores `timeoutMS` and `timeoutMode`.
+
+Starting with the Meteor 3.6.5 beta, `npm-mongo-legacy` can appear before or after `mongo` in `.meteor/packages`. Check the driver your server is using with `MongoInternals.NpmModules.mongodb.version` from `meteor/mongo`. If your app imports its own `MongoClient` from npm, check that dependency separately.
+
 ## MongoDB driver advisory workarounds
 
 - If you use SRV with an affected driver, including 6.9.0, use the provider's standard `mongodb://` connection string with its list of hosts, TLS settings, authentication, and replica set options. Update `MONGO_URL`, `MONGO_OPLOG_URL` if you use it, and any separate clients using SRV. [SRV advisory](https://github.com/advisories/GHSA-qmhq-mh7j-xr7c) · [Atlas instructions](https://www.mongodb.com/docs/atlas/troubleshoot-connection/)

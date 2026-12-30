@@ -88,8 +88,9 @@ async function run(argv) {
     }
   };
 
-  // A cold iOS run also compiles the Xcode simulator project.
-  const timeoutMs = (args.platform === "ios" ? 20 : 8) * 60_000;
+  // Cold builds can take eight minutes on Android before the HCP flow starts.
+  // Leave time for both flows and for the server to restart between them.
+  const timeoutMs = (args.platform === "ios" ? 20 : 15) * 60_000;
   const hardTimeout = setTimeout(() => {
     console.error(`Hard timeout (${timeoutMs}ms) reached. Aborting.`);
     cleanupAll().finally(() => process.exit(EXIT_INFRA));

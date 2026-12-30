@@ -4,8 +4,10 @@ import { Hook } from 'meteor/callback-hook';
 
 import url from 'url';
 import nodemailer from 'nodemailer';
-import wellKnow from 'nodemailer/lib/well-known';
-import { openpgpEncrypt } from 'nodemailer-openpgp';
+// nodemailer 10 publishes `nodemailer/lib/*` only through package.json
+// "exports", which Meteor does not apply to a package's npm dependencies, so
+// these modules are loaded from their files.
+import wellKnow from 'nodemailer/dist/cjs/well-known/index.js';
 
 export const Email = {};
 export const EmailTest = {};
@@ -14,7 +16,7 @@ export const EmailInternals = {
   NpmModules: {
     mailcomposer: {
       version: Npm.require('nodemailer/package.json').version,
-      module: Npm.require('nodemailer/lib/mail-composer'),
+      module: Npm.require('nodemailer/dist/cjs/mail-composer/index.js'),
     },
     nodemailer: {
       version: Npm.require('nodemailer/package.json').version,
@@ -25,7 +27,7 @@ export const EmailInternals = {
 
 const MailComposer = EmailInternals.NpmModules.mailcomposer.module;
 
-const makeTransport = function (mailUrlString, options) {
+const makeTransport = function (mailUrlString) {
   const mailUrl = new URL(mailUrlString);
 
   if (mailUrl.protocol !== 'smtp:' && mailUrl.protocol !== 'smtps:') {
@@ -53,15 +55,11 @@ const makeTransport = function (mailUrlString, options) {
     mailUrl.query.pool = 'true';
   }
 
-  const transport = nodemailer.createTransport(url.format(mailUrl));
-  if (options?.encryptionKeys || options?.shouldSign) {
-    transport.use('stream', openpgpEncrypt(options));
-  }
-  return transport;
+  return nodemailer.createTransport(url.format(mailUrl));
 };
 
 // More info: https://nodemailer.com/smtp/well-known/
-const knownHostsTransport = function (settings = undefined, url = undefined, options) {
+const knownHostsTransport = function (settings = undefined, url = undefined) {
   let service, user, password;
 
   const hasSettings = settings && Object.keys(settings).length;
@@ -98,22 +96,17 @@ const knownHostsTransport = function (settings = undefined, url = undefined, opt
     );
   }
 
-  const transport = nodemailer.createTransport({
+  return nodemailer.createTransport({
     service: settings?.service || service,
     auth: {
       user: settings?.user || user,
       pass: settings?.password || password,
     },
   });
-
-  if (options?.encryptionKeys || options?.shouldSign) {
-    transport.use('stream', openpgpEncrypt(options));
-  }
-  return transport;
 };
 EmailTest.knowHostsTransport = knownHostsTransport;
 
-const getTransport = function (options) {
+const getTransport = function () {
   const packageSettings = Meteor.settings.packages?.email || {};
   // We delay this check until the first call to Email.send, in case someone
   // set process.env.MAIL_URL in startup code. Then we store in a cache until
@@ -131,10 +124,10 @@ const getTransport = function (options) {
       wellKnow(url?.split(':')[0] || '')
     ) {
       globalThis.cacheKey = packageSettings.service || 'settings';
-      globalThis.cache = knownHostsTransport(packageSettings, url, options);
+      globalThis.cache = knownHostsTransport(packageSettings, url);
     } else {
       globalThis.cacheKey = url;
-      globalThis.cache = url ? makeTransport(url, options) : null;
+      globalThis.cache = url ? makeTransport(url) : null;
     }
   }
   return globalThis.cache;
@@ -248,6 +241,20 @@ Email.sendAsync = async function (options) {
     return Email.customTransport({ packageSettings, ...email });
   }
 
+  // The built-in transport has never applied OpenPGP in Meteor 3: these
+  // options did not reach it, so such messages went out unencrypted and
+  // unsigned. Refuse them rather than send in plain text.
+  const hasEncryptionKeys = Array.isArray(email.encryptionKeys)
+    ? email.encryptionKeys.length > 0
+    : !!email.encryptionKeys;
+  if (hasEncryptionKeys || email.shouldSign === true) {
+    throw new Error(
+      'Email: the encryptionKeys and shouldSign options are not supported by ' +
+        'the built-in transport, and the message was not sent. Configure ' +
+        'Email.customTransport with a provider that signs or encrypts the message.'
+    );
+  }
+
   const mailUrlEnv = process.env.MAIL_URL;
   const mailUrlSettings = Meteor.settings.packages?.email;
 
@@ -313,8 +320,6 @@ Email.sendAsync = async function (options) {
  * object representing the message to be sent.  Overrides all other options.
  * You can create a `MailComposer` object via
  * `new EmailInternals.NpmModules.mailcomposer.module`.
- * @param {String} [options.encryptionKeys] An array that holds the public keys used to encrypt.
- * @param {String} [options.shouldSign] Enables you to allow or disallow email signing.
 */
 Email.send = function(options) {
   Email.sendAsync(options)

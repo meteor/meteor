@@ -1,13 +1,11 @@
 Package.describe({
   summary: "Send email messages",
-  version: "3.2.1",
+  version: "4.0.0-beta365.0",
 });
 
 Npm.depends({
-  nodemailer: '8.0.3',
+  nodemailer: '10.6.4',
   'stream-buffers': '3.0.3',
-  '@types/nodemailer': '7.0.9',
-  'nodemailer-openpgp': '2.2.1',
 });
 
 Package.onUse(function (api) {

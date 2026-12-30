@@ -1,7 +1,7 @@
 {
   "name": "@meteorjs/babel",
   "author": "Meteor <dev@meteor.com>",
-  "version": "7.20.2",
+  "version": "7.20.3-beta.0",
   "license": "MIT",
   "type": "commonjs",
   "description": "Babel wrapper package for use with Meteor",
@@ -31,14 +31,14 @@
     "url": "https://github.com/meteor/babel/issues"
   },
   "dependencies": {
-    "@babel/core": "^7.17.2",
+    "@babel/core": "^7.29.6",
     "@babel/parser": "^7.17.0",
     "@babel/plugin-proposal-class-properties": "^7.16.7",
     "@babel/plugin-syntax-dynamic-import": "^7.8.3",
     "@babel/plugin-transform-modules-commonjs": "^7.16.8",
     "@babel/plugin-transform-runtime": "^7.17.0",
     "@babel/preset-react": "^7.16.7",
-    "@babel/runtime": "7.17.2",
+    "@babel/runtime": "7.29.10",
     "@babel/template": "^7.16.7",
     "@babel/traverse": "^7.17.0",
     "@babel/types": "^7.17.0",
@@ -46,7 +46,7 @@
     "babel-preset-meteor": "^7.10.0",
     "babel-preset-minify": "^0.5.1",
     "convert-source-map": "^1.6.0",
-    "lodash": "^4.17.21",
+    "lodash": "^4.18.1",
     "meteor-babel-helpers": "0.0.3",
     "typescript": "~5.4.5"
   },

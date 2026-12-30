@@ -1,6 +1,6 @@
 {
   "name": "cordova-plugin-meteor-webapp",
-  "version": "2.0.5",
+  "version": "2.0.6-beta.0",
   "description": "Cordova plugin that serves a Meteor web app through a local server and implements hot code push",
   "cordova": {
     "id": "cordova-plugin-meteor-webapp",
@@ -26,9 +26,6 @@
   "scripts": {
     "pretest": "ios-sim start --devicetypeid=iPhone-11-Pro-Max",
     "test": "cordova-paramedic --plugin . --platform ios --target 'iPhone-11-Pro-Max' --args=--buildFlag='-UseModernBuildSystem=0' --verbose"
-  },
-  "dependencies": {
-    "xcode": "^2.0.0"
   },
   "devDependencies": {
     "cordova": "^13.0.0",

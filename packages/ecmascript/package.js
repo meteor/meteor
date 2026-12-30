@@ -1,6 +1,6 @@
 Package.describe({
   name: 'ecmascript',
-  version: "0.19.3",
+  version: "0.19.4-beta365.0",
   summary: 'Compiler plugin that supports ES2015+ in all .js files',
   documentation: 'README.md',
 });
