@@ -566,7 +566,7 @@ Object.assign(Isopack.prototype, {
 
       /**
        * @summary Inside a build plugin source file specified in
-       * [Package.registerBuildPlugin](#Package-registerBuildPlugin),
+       * [Package.registerBuildPlugin](#PackageNamespace-registerBuildPlugin),
        * add a handler to compile files with a certain file extension.
        * @param  {String} fileExtension The file extension that this plugin
        * should handle, without the first dot.
@@ -702,7 +702,7 @@ Object.assign(Isopack.prototype, {
 
       /**
        * @summary Inside a build plugin source file specified in
-       * [Package.registerBuildPlugin](#Package-registerBuildPlugin),
+       * [Package.registerBuildPlugin](#PackageNamespace-registerBuildPlugin),
        * add a compiler that will handle files with certain extensions or
        * filenames.
        * @param {Object} options
@@ -752,7 +752,7 @@ Object.assign(Isopack.prototype, {
 
       /**
        * @summary Inside a build plugin source file specified in
-       * [Package.registerBuildPlugin](#Package-registerBuildPlugin),
+       * [Package.registerBuildPlugin](#PackageNamespace-registerBuildPlugin),
        * add a linter that will handle files with certain extensions or
        * filenames.
        * @param {Object} options
@@ -802,7 +802,7 @@ Object.assign(Isopack.prototype, {
 
       /**
        * @summary Inside a build plugin source file specified in
-       * [Package.registerBuildPlugin](#Package-registerBuildPlugin),
+       * [Package.registerBuildPlugin](#PackageNamespace-registerBuildPlugin),
        * add a linter that will handle files with certain extensions or
        * filenames.
        * @param {Object} options

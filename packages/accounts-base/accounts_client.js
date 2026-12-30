@@ -1086,7 +1086,7 @@ if (Package.blaze) {
    * @global
    * @name  currentUser
    * @isHelper true
-   * @summary Calls [Meteor.user()](#meteor_user). Use `{{#if currentUser}}` to check whether the user is logged in.
+   * @summary Calls [Meteor.user()](#Meteor-user). Use `{{#if currentUser}}` to check whether the user is logged in.
    */
   Template.registerHelper('currentUser', () => Meteor.user());
 
@@ -1099,7 +1099,7 @@ if (Package.blaze) {
    * @global
    * @name  loggingIn
    * @isHelper true
-   * @summary Calls [Meteor.loggingIn()](#meteor_loggingin).
+   * @summary Calls [Meteor.loggingIn()](#Meteor-loggingIn).
    */
   Template.registerHelper('loggingIn', () => Meteor.loggingIn());
 
@@ -1107,7 +1107,7 @@ if (Package.blaze) {
    * @global
    * @name  loggingOut
    * @isHelper true
-   * @summary Calls [Meteor.loggingOut()](#meteor_loggingout).
+   * @summary Calls [Meteor.loggingOut()](#Meteor-loggingOut).
    */
   Template.registerHelper('loggingOut', () => Meteor.loggingOut());
 
@@ -1115,7 +1115,7 @@ if (Package.blaze) {
    * @global
    * @name  loggingInOrOut
    * @isHelper true
-   * @summary Calls [Meteor.loggingIn()](#meteor_loggingin) or [Meteor.loggingOut()](#meteor_loggingout).
+   * @summary Calls [Meteor.loggingIn()](#Meteor-loggingIn) or [Meteor.loggingOut()](#Meteor-loggingOut).
    */
   Template.registerHelper(
     'loggingInOrOut',

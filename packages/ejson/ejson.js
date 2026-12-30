@@ -51,7 +51,7 @@ const isPolyfillBinary = (obj) => Array.isArray(obj) && obj.$Uint8ArrayPolyfill 
  * @memberOf EJSON.CustomType
  * @summary Return the tag used to identify this type.  This must match the
  *          tag used to register this type with
- *          [`EJSON.addType`](#ejson_add_type).
+ *          [`EJSON.addType`](#EJSON-addType).
  * @locus Anywhere
  * @instance
  */
@@ -529,7 +529,7 @@ EJSON.parse = (item) => {
 
 /**
  * @summary Returns true if `x` is a buffer of binary data, as returned from
- *          [`EJSON.newBinary`](#ejson_new_binary).
+ *          [`EJSON.newBinary`](#EJSON-newBinary).
  * @param {Object} x The variable to check.
  * @locus Anywhere
  */

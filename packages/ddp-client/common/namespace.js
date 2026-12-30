@@ -91,7 +91,7 @@ DDP._reconnectHook = new Hook({ bindEnvironment: false });
  * the appropriate authentication context on the connection.
  * @locus Anywhere
  * @param {Function} callback The function to call. It will be called with a
- * single argument, the [connection object](#ddp_connect) that is reconnecting.
+ * single argument, the [connection object](#DDP-connect) that is reconnecting.
  */
 DDP.onReconnect = callback => DDP._reconnectHook.register(callback);
 

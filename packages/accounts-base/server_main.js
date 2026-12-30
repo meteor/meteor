@@ -16,7 +16,7 @@ Accounts._httpOnlyCookieInternals = httpOnlyCookieInternals;
 // XXX Allow users to configure this collection name.
 
 /**
- * @summary A [Mongo.Collection](#collections) containing user documents.
+ * @summary A [Mongo.Collection](/api/collections) containing user documents.
  * @locus Anywhere
  * @type {Mongo.Collection}
  * @importFromPackage meteor

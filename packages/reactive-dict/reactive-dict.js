@@ -75,8 +75,8 @@ export class ReactiveDict {
   /**
    * @summary Set a value for a key in the ReactiveDict. Notify any listeners
    * that the value has changed (eg: redraw templates, and rerun any
-   * [`Tracker.autorun`](#tracker_autorun) computations, that called
-   * [`ReactiveDict.get`](#ReactiveDict_get) on this `key`.)
+   * [`Tracker.autorun`](/api/Tracker#Tracker-autorun) computations, that called
+   * [`ReactiveDict.get`](#ReactiveDict-get) on this `key`.)
    * @locus Client
    * @param {String} key The key to set, eg, `selectedItem`
    * @param {EJSONable | undefined} value The new value for `key`
@@ -140,7 +140,7 @@ export class ReactiveDict {
 
   /**
    * @summary Get the value assiciated with a key. If inside a [reactive
-   * computation](#reactivity), invalidate the computation the next time the
+   * computation](/api/Tracker#tracker_computation), invalidate the computation the next time the
    * value associated with this key is changed by
    * [`ReactiveDict.set`](#ReactiveDict-set).
    * This returns a clone of the value, so if it's an object or an array,
@@ -157,7 +157,7 @@ export class ReactiveDict {
 
   /**
    * @summary Test if the stored entry for a key is equal to a value. If inside a
-   * [reactive computation](#reactivity), invalidate the computation the next
+   * [reactive computation](/api/Tracker#tracker_computation), invalidate the computation the next
    * time the variable changes to or from the value.
    * @locus Client
    * @param {String} key The name of the session variable to test
@@ -218,7 +218,7 @@ export class ReactiveDict {
 
   /**
    * @summary Get all key-value pairs as a plain object. If inside a [reactive
-   * computation](#reactivity), invalidate the computation the next time the
+   * computation](/api/Tracker#tracker_computation), invalidate the computation the next time the
    * value associated with any key is changed by
    * [`ReactiveDict.set`](#ReactiveDict-set).
    * This returns a clone of each value, so if it's an object or an array,
@@ -238,8 +238,8 @@ export class ReactiveDict {
   /**
    * @summary remove all key-value pairs from the ReactiveDict. Notify any
    * listeners that the value has changed (eg: redraw templates, and rerun any
-   * [`Tracker.autorun`](#tracker_autorun) computations, that called
-   * [`ReactiveDict.get`](#ReactiveDict_get) on this `key`.)
+   * [`Tracker.autorun`](/api/Tracker#Tracker-autorun) computations, that called
+   * [`ReactiveDict.get`](#ReactiveDict-get) on this `key`.)
    * @locus Client
    */
   clear() {
@@ -260,8 +260,8 @@ export class ReactiveDict {
   /**
    * @summary remove a key-value pair from the ReactiveDict. Notify any listeners
    * that the value has changed (eg: redraw templates, and rerun any
-   * [`Tracker.autorun`](#tracker_autorun) computations, that called
-   * [`ReactiveDict.get`](#ReactiveDict_get) on this `key`.)
+   * [`Tracker.autorun`](/api/Tracker#Tracker-autorun) computations, that called
+   * [`ReactiveDict.get`](#ReactiveDict-get) on this `key`.)
    * @locus Client
    * @param {String} key The key to delete, eg, `selectedItem`
    */
@@ -286,8 +286,8 @@ export class ReactiveDict {
    * @summary Clear all values from the reactiveDict and prevent it from being
    * migrated on a Hot Code Pushes. Notify any listeners
    * that the value has changed (eg: redraw templates, and rerun any
-   * [`Tracker.autorun`](#tracker_autorun) computations, that called
-   * [`ReactiveDict.get`](#ReactiveDict_get) on this `key`.)
+   * [`Tracker.autorun`](/api/Tracker#Tracker-autorun) computations, that called
+   * [`ReactiveDict.get`](#ReactiveDict-get) on this `key`.)
    * @locus Client
    */
   destroy() {

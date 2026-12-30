@@ -444,7 +444,7 @@ export class PackageAPI {
    * @memberOf PackageAPI
    * @instance
    * @summary Specify asset files for your package. They can be accessed via
-   * the [Assets API](#assets) from the server, or at the URL
+   * the [Assets API](/api/assets) from the server, or at the URL
    * `/packages/username_package-name/file-name` from the client, depending on the
    * architecture passed.
    * @locus package.js
