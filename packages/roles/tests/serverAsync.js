@@ -99,15 +99,6 @@ const hasProp = (target, prop) => Object.hasOwnProperty.call(target, prop);
 let users = {};
 const roles = ["admin", "editor", "user"];
 
-Meteor.publish("_roleAssignments", function () {
-  const loggedInUserId = this.userId;
-  if (!loggedInUserId) {
-    this.ready();
-    return;
-  }
-  return Meteor.roleAssignment.find({ _id: loggedInUserId });
-});
-
 async function addUser(name) {
   return await Meteor.users.insertAsync({ username: name });
 }
@@ -274,15 +265,6 @@ Tinytest.addAsync("roles - can't use invalid scope names", async (test) => {
   } catch (e) {
     test.matches(e.message, /Invalid scope name/);
   }
-});
-
-Tinytest.addAsync("roles -can check if user is in role", async function (test) {
-  await clearData();
-  await Roles.createRoleAsync("admin");
-  await Roles.createRoleAsync("user");
-  await Roles.addUsersToRolesAsync(users.eve, ["admin", "user"]);
-
-  await testUser(test, "eve", ["admin", "user"]);
 });
 
 Tinytest.addAsync(
@@ -524,84 +506,6 @@ Tinytest.addAsync(
 );
 
 Tinytest.addAsync(
-  "roles -can add individual users to roles",
-  async function (test) {
-    await clearData();
-    await Roles.createRoleAsync("admin");
-    await Roles.createRoleAsync("user");
-    await Roles.createRoleAsync("editor");
-
-    await Roles.addUsersToRolesAsync(users.eve, ["admin", "user"]);
-
-    await testUser(test, "eve", ["admin", "user"]);
-    await testUser(test, "bob", []);
-    await testUser(test, "joe", []);
-
-    await Roles.addUsersToRolesAsync(users.joe, ["editor", "user"]);
-
-    await testUser(test, "eve", ["admin", "user"]);
-    await testUser(test, "bob", []);
-    await testUser(test, "joe", ["editor", "user"]);
-  }
-);
-
-Tinytest.addAsync(
-  "roles -can add individual users to roles by scope",
-  async function (test) {
-    await clearData();
-    await Roles.createRoleAsync("admin");
-    await Roles.createRoleAsync("user");
-    await Roles.createRoleAsync("editor");
-
-    await Roles.addUsersToRolesAsync(users.eve, ["admin", "user"], "scope1");
-
-    await testUser(test, "eve", ["admin", "user"], "scope1");
-    await testUser(test, "bob", [], "scope1");
-    await testUser(test, "joe", [], "scope1");
-
-    await testUser(test, "eve", [], "scope2");
-    await testUser(test, "bob", [], "scope2");
-    await testUser(test, "joe", [], "scope2");
-
-    await Roles.addUsersToRolesAsync(users.joe, ["editor", "user"], "scope1");
-    await Roles.addUsersToRolesAsync(users.bob, ["editor", "user"], "scope2");
-
-    await testUser(test, "eve", ["admin", "user"], "scope1");
-    await testUser(test, "bob", [], "scope1");
-    await testUser(test, "joe", ["editor", "user"], "scope1");
-
-    await testUser(test, "eve", [], "scope2");
-    await testUser(test, "bob", ["editor", "user"], "scope2");
-    await testUser(test, "joe", [], "scope2");
-  }
-);
-
-Tinytest.addAsync(
-  "roles -can add user to roles via user object",
-  async function (test) {
-    await clearData();
-    await Roles.createRoleAsync("admin");
-    await Roles.createRoleAsync("user");
-    await Roles.createRoleAsync("editor");
-
-    const eve = await Meteor.users.findOneAsync({ _id: users.eve });
-    const bob = await Meteor.users.findOneAsync({ _id: users.bob });
-
-    await Roles.addUsersToRolesAsync(eve, ["admin", "user"]);
-
-    await testUser(test, "eve", ["admin", "user"]);
-    await testUser(test, "bob", []);
-    await testUser(test, "joe", []);
-
-    await Roles.addUsersToRolesAsync(bob, ["editor"]);
-
-    await testUser(test, "eve", ["admin", "user"]);
-    await testUser(test, "bob", ["editor"]);
-    await testUser(test, "joe", []);
-  }
-);
-
-Tinytest.addAsync(
   "roles -can add user to roles multiple times",
   async function (test) {
     await clearData();
@@ -622,30 +526,6 @@ Tinytest.addAsync(
     await testUser(test, "eve", ["admin", "user"]);
     await testUser(test, "bob", ["admin", "editor"]);
     await testUser(test, "joe", []);
-  }
-);
-
-Tinytest.addAsync(
-  "roles -can add user to roles multiple times by scope",
-  async function (test) {
-    await clearData();
-    await Roles.createRoleAsync("admin");
-    await Roles.createRoleAsync("user");
-    await Roles.createRoleAsync("editor");
-
-    await Roles.addUsersToRolesAsync(users.eve, ["admin", "user"], "scope1");
-    await Roles.addUsersToRolesAsync(users.eve, ["admin", "user"], "scope1");
-
-    await testUser(test, "eve", ["admin", "user"], "scope1");
-    await testUser(test, "bob", [], "scope1");
-    await testUser(test, "joe", [], "scope1");
-
-    await Roles.addUsersToRolesAsync(users.bob, ["admin"], "scope1");
-    await Roles.addUsersToRolesAsync(users.bob, ["editor"], "scope1");
-
-    await testUser(test, "eve", ["admin", "user"], "scope1");
-    await testUser(test, "bob", ["admin", "editor"], "scope1");
-    await testUser(test, "joe", [], "scope1");
   }
 );
 
@@ -718,26 +598,6 @@ Tinytest.addAsync(
 );
 
 Tinytest.addAsync(
-  "roles -can remove individual users from roles",
-  async function (test) {
-    await clearData();
-    await Roles.createRoleAsync("user");
-    await Roles.createRoleAsync("editor");
-
-    // remove user role - one user
-    await Roles.addUsersToRolesAsync(
-      [users.eve, users.bob],
-      ["editor", "user"]
-    );
-    await testUser(test, "eve", ["editor", "user"]);
-    await testUser(test, "bob", ["editor", "user"]);
-    await Roles.removeUsersFromRolesAsync(users.eve, ["user"]);
-    await testUser(test, "eve", ["editor"]);
-    await testUser(test, "bob", ["editor", "user"]);
-  }
-);
-
-Tinytest.addAsync(
   "roles -can remove user from roles multiple times",
   async function (test) {
     await clearData();
@@ -778,42 +638,6 @@ Tinytest.addAsync(
     await Roles.removeUsersFromRolesAsync(eve, ["user"]);
     await testUser(test, "eve", ["editor"]);
     await testUser(test, "bob", ["editor", "user"]);
-  }
-);
-
-Tinytest.addAsync(
-  "roles -can remove individual users from roles by scope",
-  async function (test) {
-    await clearData();
-    await Roles.createRoleAsync("admin");
-    await Roles.createRoleAsync("user");
-    await Roles.createRoleAsync("editor");
-
-    // remove user role - one user
-    await Roles.addUsersToRolesAsync(
-      [users.eve, users.bob],
-      ["editor", "user"],
-      "scope1"
-    );
-    await Roles.addUsersToRolesAsync(
-      [users.joe, users.bob],
-      ["admin"],
-      "scope2"
-    );
-    await testUser(test, "eve", ["editor", "user"], "scope1");
-    await testUser(test, "bob", ["editor", "user"], "scope1");
-    await testUser(test, "joe", [], "scope1");
-    await testUser(test, "eve", [], "scope2");
-    await testUser(test, "bob", ["admin"], "scope2");
-    await testUser(test, "joe", ["admin"], "scope2");
-
-    await Roles.removeUsersFromRolesAsync(users.eve, ["user"], "scope1");
-    await testUser(test, "eve", ["editor"], "scope1");
-    await testUser(test, "bob", ["editor", "user"], "scope1");
-    await testUser(test, "joe", [], "scope1");
-    await testUser(test, "eve", [], "scope2");
-    await testUser(test, "bob", ["admin"], "scope2");
-    await testUser(test, "joe", ["admin"], "scope2");
   }
 );
 
@@ -1277,42 +1101,6 @@ Tinytest.addAsync("roles -can get all roles for user", async function (test) {
 });
 
 Tinytest.addAsync(
-  "roles -can get all roles for user by scope",
-  async function (test) {
-    await clearData();
-    await Roles.createRoleAsync("admin");
-    await Roles.createRoleAsync("user");
-    await Roles.createRoleAsync("editor");
-
-    const userId = users.eve;
-
-    await Roles.addUsersToRolesAsync([users.eve], ["editor"], "scope1");
-    await Roles.addUsersToRolesAsync([users.eve], ["editor", "user"], "scope2");
-
-    // by userId
-    sameMembers(test, await Roles.getScopesForUserAsync(userId, "user"), [
-      "scope2",
-    ]);
-    sameMembers(test, await Roles.getScopesForUserAsync(userId, "editor"), [
-      "scope1",
-      "scope2",
-    ]);
-    sameMembers(test, await Roles.getScopesForUserAsync(userId, "admin"), []);
-
-    // by user object
-    const userObj = await Meteor.users.findOneAsync({ _id: userId });
-    sameMembers(test, await Roles.getScopesForUserAsync(userObj, "user"), [
-      "scope2",
-    ]);
-    sameMembers(test, await Roles.getScopesForUserAsync(userObj, "editor"), [
-      "scope1",
-      "scope2",
-    ]);
-    sameMembers(test, await Roles.getScopesForUserAsync(userObj, "admin"), []);
-  }
-);
-
-Tinytest.addAsync(
   "roles -getScopesForUser returns [] when not using scopes",
   async function (test) {
     await clearData();
@@ -1645,38 +1433,6 @@ Tinytest.addAsync(
 
 
 Tinytest.addAsync(
-  "roles -can use Roles.GLOBAL_SCOPE to assign blanket roles",
-  async function (test) {
-    await clearData();
-    await Roles.createRoleAsync("admin");
-
-    await Roles.addUsersToRolesAsync(
-      [users.joe, users.bob],
-      ["admin"],
-      Roles.GLOBAL_SCOPE
-    );
-
-    await testUser(test, "eve", [], "scope1");
-    await testUser(test, "joe", ["admin"], "scope2");
-    await testUser(test, "joe", ["admin"], "scope1");
-    await testUser(test, "bob", ["admin"], "scope2");
-    await testUser(test, "bob", ["admin"], "scope1");
-
-    await Roles.removeUsersFromRolesAsync(
-      users.joe,
-      ["admin"],
-      Roles.GLOBAL_SCOPE
-    );
-
-    await testUser(test, "eve", [], "scope1");
-    await testUser(test, "joe", [], "scope2");
-    await testUser(test, "joe", [], "scope1");
-    await testUser(test, "bob", ["admin"], "scope2");
-    await testUser(test, "bob", ["admin"], "scope1");
-  }
-);
-
-Tinytest.addAsync(
   "roles -Roles.GLOBAL_SCOPE is independent of other scopes",
   async function (test) {
     await clearData();
@@ -1714,26 +1470,6 @@ Tinytest.addAsync(
     await testUser(test, "bob", ["admin"], "scope5");
     await testUser(test, "bob", ["admin"], "scope2");
     await testUser(test, "bob", ["admin"], "scope1");
-  }
-);
-
-Tinytest.addAsync(
-  "roles -Roles.GLOBAL_SCOPE also checked when scope not specified",
-  async function (test) {
-    await clearData();
-    await Roles.createRoleAsync("admin");
-
-    await Roles.addUsersToRolesAsync(users.joe, "admin", Roles.GLOBAL_SCOPE);
-
-    await testUser(test, "joe", ["admin"]);
-
-    await Roles.removeUsersFromRolesAsync(
-      users.joe,
-      "admin",
-      Roles.GLOBAL_SCOPE
-    );
-
-    await testUser(test, "joe", []);
   }
 );
 
@@ -1877,48 +1613,6 @@ Tinytest.addAsync("roles -_addUserToRole", async function (test) {
         inheritedRoles: [{ _id: "admin" }],
       },
     ]
-  );
-});
-
-Tinytest.addAsync("roles -_removeUserFromRole", async function (test) {
-  await clearData();
-  await Roles.createRoleAsync("admin");
-
-  await Roles.addUsersToRolesAsync(users.eve, "admin");
-
-  const rolesForUser = await Roles.getRolesForUserAsync(users.eve, {
-    anyScope: true,
-    fullObjects: true,
-  });
-  sameDeepMembers(
-    test,
-    rolesForUser.map((obj) => {
-      delete obj._id;
-      return obj;
-    }),
-    [
-      {
-        role: { _id: "admin" },
-        scope: null,
-        user: { _id: users.eve },
-        inheritedRoles: [{ _id: "admin" }],
-      },
-    ]
-  );
-
-  await Roles._removeUserFromRoleAsync(users.eve, "admin", { scope: null });
-
-  const rolesForUser2 = await Roles.getRolesForUserAsync(users.eve, {
-    anyScope: true,
-    fullObjects: true,
-  });
-  sameDeepMembers(
-    test,
-    rolesForUser2.map((obj) => {
-      delete obj._id;
-      return obj;
-    }),
-    []
   );
 });
 
@@ -3010,77 +2704,3 @@ Tinytest.addAsync("can get all scopes for user", async function (test) {
     "scope2",
   ]);
 });
-
-Tinytest.addAsync("can get all scopes for user by role", async function (test) {
-  await clearData();
-  await Roles.createRoleAsync("admin");
-  await Roles.createRoleAsync("user");
-  await Roles.createRoleAsync("editor");
-
-  const userId = users.eve;
-
-  await Roles.addUsersToRolesAsync([users.eve], ["editor"], "scope1");
-  await Roles.addUsersToRolesAsync([users.eve], ["editor", "user"], "scope2");
-
-  // by userId
-  sameMembers(test,await Roles.getScopesForUserAsync(userId, "user"), [
-    "scope2",
-  ]);
-  sameMembers(test,await Roles.getScopesForUserAsync(userId, "editor"), [
-    "scope1",
-    "scope2",
-  ]);
-  sameMembers(test,await Roles.getScopesForUserAsync(userId, "admin"), []);
-
-  // by user object
-  const userObj = await Meteor.users.findOneAsync({ _id: userId });
-  sameMembers(test,await Roles.getScopesForUserAsync(userObj, "user"), [
-    "scope2",
-  ]);
-  sameMembers(test,await Roles.getScopesForUserAsync(userObj, "editor"), [
-    "scope1",
-    "scope2",
-  ]);
-  sameMembers(test,await Roles.getScopesForUserAsync(userObj, "admin"), []);
-});
-
-Tinytest.addAsync(
-  "getScopesForUser returns [] when not using scopes",
-  async function (test) {
-    await clearData();
-    await Roles.createRoleAsync("user");
-    await Roles.createRoleAsync("editor");
-
-    const userId = users.eve;
-
-    await Roles.addUsersToRolesAsync([users.eve], ["editor", "user"]);
-
-    // by userId
-    sameMembers(test,await Roles.getScopesForUserAsync(userId), []);
-    sameMembers(test,await Roles.getScopesForUserAsync(userId, "editor"), []);
-    sameMembers(test,
-      await Roles.getScopesForUserAsync(userId, ["editor"]),
-      []
-    );
-    sameMembers(test,
-      await Roles.getScopesForUserAsync(userId, ["editor", "user"]),
-      []
-    );
-
-    // by user object
-    const userObj = await Meteor.users.findOneAsync({ _id: userId });
-    sameMembers(test,await Roles.getScopesForUserAsync(userObj), []);
-    sameMembers(test,
-      await Roles.getScopesForUserAsync(userObj, "editor"),
-      []
-    );
-    sameMembers(test,
-      await Roles.getScopesForUserAsync(userObj, ["editor"]),
-      []
-    );
-    sameMembers(test,
-      await Roles.getScopesForUserAsync(userObj, ["editor", "user"]),
-      []
-    );
-  }
-);

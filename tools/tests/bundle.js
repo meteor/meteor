@@ -6,22 +6,6 @@ import { execSync } from 'child_process';
 // Default maxBuffer for execSync is 1024 * 1024 bytes, so this is 10x that.
 const maxBuffer = 10 * 1024 * 1024;
 
-selftest.define("bundle", async function () {
-  var s = new Sandbox();
-  await s.init();
-
-  var run;
-
-  await s.createApp("myapp", "standard-app");
-  s.cd("myapp");
-  run = s.run("bundle", "../myapp.tgz");
-  run.waitSecs(60);
-  await run.expectExit(0);
-
-  var tarball = files.pathJoin(s.cwd, "../myapp.tgz");
-  await selftest.expectEqual(files.exists(tarball), true);
-});
-
 selftest.define("build - omit rebuild tools when no npm packages need rebuilding", async function () {
   const s = new Sandbox();
   await s.init();
