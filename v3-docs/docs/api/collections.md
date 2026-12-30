@@ -60,7 +60,7 @@ Specifically, when you pass a `name`, here's what happens:
 - When you write to the database on the client ([`insert`](#Mongo-Collection-insert),
   [`update`](#Mongo-Collection-update), [`remove`](#Mongo-Collection-remove)), the command is executed locally
   immediately, and, simultaneously, it's sent to the server and executed
-  there too. This happens via [stubs](./meteor.md#meteor-methods), because writes are
+  there too. This happens via [stubs](./meteor.md#Meteor-methods), because writes are
   implemented as methods.
 
 > When, on the server, you write to a collection which has a specified
@@ -799,17 +799,17 @@ Get all registered static methods. Returns a Map of method names to functions. U
 
 ### Mongo.Collection.addPrototype
 
-> **Deprecated** — backwards compatibility alias for [`addPrototypeMethod`](#Mongo-Collection-addPrototypeMethod). Use `addPrototypeMethod` instead.
+> **Deprecated** — backwards compatibility alias for [`addPrototypeMethod`](#Mongo-Collection.addPrototypeMethod). Use `addPrototypeMethod` instead.
 
 ### Mongo.Collection.removePrototype
 
-> **Deprecated** — backwards compatibility alias for [`removePrototypeMethod`](#Mongo-Collection-removePrototypeMethod). Use `removePrototypeMethod` instead.
+> **Deprecated** — backwards compatibility alias for [`removePrototypeMethod`](#Mongo-Collection.removePrototypeMethod). Use `removePrototypeMethod` instead.
 
 
 ## Cursors {#mongo_cursor}
 
 To create a cursor, use [`find`](#Mongo-Collection-find). To access the documents in a
-cursor, use [`forEach`](#Mongo-Cursor-forEach), [`map`](##Mongo-Cursor-map), [`fetch`](#Mongo-Cursor-fetch),
+cursor, use [`forEach`](#Mongo-Cursor-forEach), [`map`](#Mongo-Cursor-map), [`fetch`](#Mongo-Cursor-fetch),
 [`forEachAsync`](#Mongo-Cursor-forEachAsync), [`mapAsync`](#Mongo-Cursor-mapAsync), [`fetchAsync`](#Mongo-Cursor-fetchAsync) or ES2015's [iteration protocols](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Iteration_protocols).
 
 <ApiBox name="Mongo.Cursor#forEach" instanceName="Cursor"/>

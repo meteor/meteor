@@ -25,7 +25,7 @@ This built-in feature means that you always get `this.userId` inside Methods and
 This package is the core of Meteor's developer-facing user accounts functionality. This includes:
 
 1. A users collection with a standard schema, accessed through [`Meteor.users`](/api/accounts#Meteor-users), and the client-side singletons [`Meteor.userId()`](/api/accounts#Meteor-userId), [`Meteor.user()`](/api/accounts#Meteor-user), and the async [`Meteor.userAsync()`](/api/accounts#Meteor-userAsync), which represent the login state on the client.
-2. Reactive helpers [`Accounts.loggingIn()`](/api/accounts#Accounts-loggingIn) and [`Accounts.loggingOut()`](/api/accounts#Accounts-loggingOut) to track in-progress login/logout state.
+2. Reactive helpers [`Accounts.loggingIn()`](/api/accounts#AccountsClient-loggingIn) and [`Accounts.loggingOut()`](/api/accounts#Meteor-loggingOut) to track in-progress login/logout state.
 3. A variety of helpful other generic methods to keep track of login state, log out, validate users, etc. Visit the [Accounts section of the docs](/api/accounts) to find a complete list.
 4. An API for registering new login handlers, which is used by all of the other accounts packages to integrate with the accounts system.
 
@@ -779,7 +779,7 @@ You can use any field name other than those [used by the Accounts system](/api/a
 
 ### Adding fields on user registration
 
-Sometimes, you want to set a field when the user first creates their account. You can do this using [`Accounts.onCreateUser`](/api/accounts#Accounts-onCreateUser):
+Sometimes, you want to set a field when the user first creates their account. You can do this using [`Accounts.onCreateUser`](/api/accounts#AccountsServer-onCreateUser):
 
 ```js
 // Generate user initials after Facebook login
