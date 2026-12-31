@@ -396,6 +396,25 @@ Tinytest.add('minimongo - lookup', test => {
     ]);
 });
 
+Tinytest.add('minimongo - repeated nested lookups keep direct and branched hits separate', test => {
+  const lookup = MinimongoTest.makeLookupFunction('post.items.0.name');
+  const doc = {post: {items: [
+    {name: 'direct', 0: {name: 'first'}},
+    {0: {name: 'second'}},
+  ]}};
+  const first = lookup(doc);
+  doc.post.items.pop();
+  test.equal(lookup(doc), [
+    {value: 'direct', arrayIndices: [0, 'x']},
+    {value: 'first', arrayIndices: [0]},
+  ]);
+  test.equal(first, [
+    {value: 'direct', arrayIndices: [0, 'x']},
+    {value: 'first', arrayIndices: [0]},
+    {value: 'second', arrayIndices: [1]},
+  ]);
+});
+
 Tinytest.add('minimongo - selector_compiler', test => {
   const matches = (shouldMatch, selector, doc) => {
     const doesMatch = new Minimongo.Matcher(selector).documentMatches(doc).result;

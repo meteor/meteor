@@ -1052,15 +1052,9 @@ export function makeLookupFunction(key, options = {}) {
       return buildResult(arrayIndices, false, undefined);
     }
 
-    const result = [];
-    const appendToResult = more => {
-      result.push(...more);
-    };
-
-    // Dig deeper: look up the rest of the parts on whatever we've found.
-    // (lookupRest is smart enough to not try to do invalid lookups into
-    // firstLevel if it's an array.)
-    appendToResult(lookupRest(firstLevel, arrayIndices));
+    // Each lookup returns a fresh array. Keep the direct matches first and
+    // append branches to it instead of copying all matches at every level.
+    const result = lookupRest(firstLevel, arrayIndices);
 
     // If we found an array, then in *addition* to potentially treating the next
     // part as a literal integer lookup, we should also 'branch': try to look up
@@ -1081,7 +1075,8 @@ export function makeLookupFunction(key, options = {}) {
         !(isNumericKey(parts[1]) && options.forSort)) {
       firstLevel.forEach((branch, arrayIndex) => {
         if (LocalCollection._isPlainObject(branch)) {
-          appendToResult(lookupRest(branch, arrayIndices ? arrayIndices.concat(arrayIndex) : [arrayIndex]));
+          const indices = arrayIndices ? arrayIndices.concat(arrayIndex) : [arrayIndex];
+          result.push(...lookupRest(branch, indices));
         }
       });
     }
