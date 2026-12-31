@@ -39,6 +39,15 @@ export class StreamClientCommon {
     // failed.
     this.CONNECT_TIMEOUT = options.connectTimeoutMs || 10000;
 
+    // how long a connection must stay open before resetting retryCount to 0.
+    // Resetting immediately on socket open defeats exponential backoff when
+    // the server drops the socket right after the handshake (e.g., on an
+    // oversized DDP frame).
+    this.RETRY_COUNT_RESET_DELAY =
+      options.retryCountResetDelayMs !== undefined
+        ? options.retryCountResetDelayMs
+        : 10000;
+
     this.eventCallbacks = Object.create(null); // name -> [callback]
 
     this._forcedToDisconnect = false;
@@ -63,6 +72,45 @@ export class StreamClientCommon {
     //// Retry logic
     this._retry = new Retry();
     this.connectionTimer = null;
+    this._retryCountResetTimer = null;
+  }
+
+  _clearRetryCountResetTimer() {
+    if (this._retryCountResetTimer) {
+      clearTimeout(this._retryCountResetTimer);
+      this._retryCountResetTimer = null;
+    }
+  }
+
+  _scheduleRetryCountReset() {
+    this._clearRetryCountResetTimer();
+
+    if (this.currentStatus.retryCount === 0) {
+      return;
+    }
+
+    if (this.RETRY_COUNT_RESET_DELAY <= 0) {
+      this.currentStatus.retryCount = 0;
+      return;
+    }
+
+    this._retryCountResetTimer = setTimeout(() => {
+      this._retryCountResetTimer = null;
+      if (
+        this.currentStatus.connected &&
+        this.currentStatus.retryCount !== 0
+      ) {
+        this.currentStatus.retryCount = 0;
+        this.statusChanged();
+      }
+    }, this.RETRY_COUNT_RESET_DELAY);
+
+    if (
+      this._retryCountResetTimer &&
+      typeof this._retryCountResetTimer.unref === 'function'
+    ) {
+      this._retryCountResetTimer.unref();
+    }
   }
 
   // Trigger a reconnect.
@@ -118,6 +166,7 @@ export class StreamClientCommon {
     }
 
     this._cleanup();
+    this._clearRetryCountResetTimer();
     this._retry.clear();
 
     this.currentStatus = {
@@ -134,6 +183,7 @@ export class StreamClientCommon {
 
   // maybeError is set unless it's a clean protocol-level close.
   _lostConnection(maybeError) {
+    this._clearRetryCountResetTimer();
     this._cleanup(maybeError);
     this._retryLater(maybeError); // sets status. no need to do it here.
   }

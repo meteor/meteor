@@ -83,7 +83,7 @@ export class ClientStream extends StreamClientCommon {
     // update status
     this.currentStatus.status = 'connected';
     this.currentStatus.connected = true;
-    this.currentStatus.retryCount = 0;
+    this._scheduleRetryCountReset();
     this.statusChanged();
 
     // fire resets. This must come after status change so that clients
@@ -112,6 +112,7 @@ export class ClientStream extends StreamClientCommon {
   }
 
   _clearConnectionAndHeartbeatTimers() {
+    this._clearRetryCountResetTimer();
     if (this.connectionTimer) {
       clearTimeout(this.connectionTimer);
       this.connectionTimer = null;

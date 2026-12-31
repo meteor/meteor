@@ -369,3 +369,146 @@ Tinytest.add(
     }
   }
 );
+
+// When the server immediately drops the socket right after open (for example
+// because a replayed message exceeds the server's frame limit), resetting
+// retryCount on open defeated exponential backoff and caused an unbounded
+// ~50/s reconnect loop. Keep retryCount across short-lived opens so Retry
+// escalates backoff delays.
+Tinytest.add(
+  'stream - rapid open-then-close cycles retain retryCount for backoff',
+  function(test) {
+    class FakeWebSocket {
+      constructor() {
+        this.readyState = 0;
+        FakeWebSocket.instances.push(this);
+      }
+      send() {}
+      close() {
+        this.readyState = 3;
+      }
+    }
+    FakeWebSocket.instances = [];
+
+    const realWebSocket = window.WebSocket;
+    const realTransport = __meteor_runtime_config__.DDP_TRANSPORT;
+    __meteor_runtime_config__.DDP_TRANSPORT = 'websocket';
+    window.WebSocket = FakeWebSocket;
+
+    let stream;
+    try {
+      stream = new ClientStream('/', {
+        retry: true,
+        retryCountResetDelayMs: 10000,
+      });
+
+      const retryCountsSeen = [];
+      const retryTimeoutsSeen = [];
+      const origRetryLater = stream._retry.retryLater.bind(stream._retry);
+      stream._retry.retryLater = function(count) {
+        retryCountsSeen.push(count);
+        const timeout = stream._retry._timeout(count);
+        retryTimeoutsSeen.push(timeout);
+        // Keep the timer unscheduled; the test drives retries synchronously.
+        return timeout;
+      };
+
+      // Simulate 4 cycles where each socket opens, replays via 'reset', and is
+      // immediately closed by the server before the stability window elapses.
+      for (let i = 0; i < 4; i++) {
+        const ws = FakeWebSocket.instances[FakeWebSocket.instances.length - 1];
+        ws.readyState = 1;
+        ws.onopen();
+        test.isTrue(stream.status().connected);
+        test.equal(stream.status().retryCount, i);
+
+        ws.readyState = 3;
+        ws.onclose();
+        test.isFalse(stream.status().connected);
+        test.equal(stream.status().status, 'waiting');
+        test.isNull(stream._retryCountResetTimer);
+
+        if (i < 3) {
+          stream._retryNow();
+        }
+      }
+
+      test.equal(retryCountsSeen, [0, 1, 2, 3]);
+      // Once retryCount reaches Retry's minCount (2), backoff exceeds minTimeout.
+      test.isTrue(
+        retryTimeoutsSeen[2] > stream._retry.minTimeout,
+        `Expected backoff after minCount rapid disconnects, got ${retryTimeoutsSeen[2]}`
+      );
+      test.isTrue(
+        retryTimeoutsSeen[3] > retryTimeoutsSeen[2],
+        `Expected exponential backoff growth, got ${JSON.stringify(retryTimeoutsSeen)}`
+      );
+
+      // Restore original retryLater before disconnect cleanup.
+      stream._retry.retryLater = origRetryLater;
+    } finally {
+      window.WebSocket = realWebSocket;
+      __meteor_runtime_config__.DDP_TRANSPORT = realTransport;
+      if (stream) stream.disconnect({ _permanent: true });
+    }
+  }
+);
+
+// Once a reconnected stream stays open past RETRY_COUNT_RESET_DELAY,
+// retryCount resets back to 0 and notifies status listeners so a later
+// disconnect reconnects without stale backoff.
+Tinytest.addAsync(
+  'stream - retryCount resets after staying connected past stability window',
+  async function(test) {
+    class FakeWebSocket {
+      constructor() {
+        this.readyState = 0;
+        FakeWebSocket.instances.push(this);
+      }
+      send() {}
+      close() {
+        this.readyState = 3;
+      }
+    }
+    FakeWebSocket.instances = [];
+
+    const realWebSocket = window.WebSocket;
+    const realTransport = __meteor_runtime_config__.DDP_TRANSPORT;
+    __meteor_runtime_config__.DDP_TRANSPORT = 'websocket';
+    window.WebSocket = FakeWebSocket;
+
+    let stream;
+    try {
+      stream = new ClientStream('/', {
+        retry: true,
+        retryCountResetDelayMs: 30,
+      });
+
+      // First attempt fails before opening, bumping retryCount to 1 on retry.
+      stream._retry.retryLater = function() {
+        return 10;
+      };
+      FakeWebSocket.instances[0].onclose();
+      stream._retryNow();
+      test.equal(stream.status().retryCount, 1);
+
+      // Second attempt opens: retryCount stays 1 during the stability window.
+      const ws2 = FakeWebSocket.instances[1];
+      ws2.readyState = 1;
+      ws2.onopen();
+      test.isTrue(stream.status().connected);
+      test.equal(stream.status().retryCount, 1);
+      test.isNotNull(stream._retryCountResetTimer);
+
+      // Wait past the stability window and confirm retryCount resets to 0.
+      await new Promise(resolve => setTimeout(resolve, 60));
+      test.isTrue(stream.status().connected);
+      test.equal(stream.status().retryCount, 0);
+      test.isNull(stream._retryCountResetTimer);
+    } finally {
+      window.WebSocket = realWebSocket;
+      __meteor_runtime_config__.DDP_TRANSPORT = realTransport;
+      if (stream) stream.disconnect({ _permanent: true });
+    }
+  }
+);
