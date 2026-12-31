@@ -8,6 +8,14 @@ function yieldTurn() {
   return new Promise(resolve => setImmediate(resolve));
 }
 
+function withQueueTestTimeout(promise, label, ms = 5000) {
+  let timer;
+  const timeout = new Promise((resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 function withEnv(key, value, fn) {
   const previous = process.env[key];
   if (value === undefined) {
@@ -300,22 +308,28 @@ Tinytest.addAsync('async queue - throwing logger does not corrupt pending accoun
     });
     const laterChunk = queue.runTask(async () => 'later-chunk');
 
-    await Promise.all([siblingStarted.promise, debugAttempted.promise]);
+    await withQueueTestTimeout(
+      Promise.all([siblingStarted.promise, debugAttempted.promise]),
+      'sibling start and logger invocation');
     await yieldTurn();
     siblingGate.resolve();
 
-    const [siblingResult, laterChunkResult] = await Promise.all([sibling, laterChunk]);
+    const [siblingResult, laterChunkResult] = await withQueueTestTimeout(
+      Promise.all([sibling, laterChunk]), 'sibling and later chunk');
     test.equal(siblingResult, 'sibling');
     test.equal(laterChunkResult, 'later-chunk');
 
-    const followUp = await queue.runTask(async () => 'follow-up');
+    const followUp = await withQueueTestTimeout(
+      queue.runTask(async () => 'follow-up'), 'follow-up task');
     test.equal(followUp, 'follow-up');
-    await queue.drain();
+    await withQueueTestTimeout(queue.drain(), 'queue drain');
     test.equal(queue._pendingBatchTasks, 0);
     test.equal(queue._activePromises.size, 0);
   } finally {
-    siblingGate.resolve();
+    // Restore the logger first so a bounded failure cannot leak the throwing
+    // logger, then release the gate so any started task can finish.
     Meteor._debug = originalDebug;
+    siblingGate.resolve();
   }
 });
 
