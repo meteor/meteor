@@ -2313,6 +2313,13 @@ Tinytest.add('minimongo - sort keys', test => {
     {a: {x: 0, y: 5}},
     [[0, 5]]);
 
+  // Missing and falsy fields still occupy their positions in a compound key.
+  const sorter = new Minimongo.Sorter({active: 1, 'a.x': 1, score: -1, name: 1});
+  test.equal(
+    sorter._getMinKeyFromDoc({active: false, a: {}, score: 0, name: ''}),
+    [false, undefined, 0, '']
+  );
+
   // Ensure that we don't get [0,3] and [1,5].
   testKeys({'a.x': 1, 'a.y': 1},
     {a: [{x: 0, y: 5}, {x: 1, y: 3}]},
@@ -2331,10 +2338,18 @@ Tinytest.add('minimongo - sort keys', test => {
   testKeys({a: 1, b: 1},
     {a: [1, 2, 3], b: 42},
     [[1, 42], [2, 42], [3, 42]]);
+  testKeys({a: 1, b: 1, c: 1},
+    {a: [], b: [1, 2], c: null},
+    [[undefined, 1, null], [undefined, 2, null]]);
 
   testKeys({'a.0.x': 1},
     {a: [{x: 0}]},
     [[0]]);
+
+  // An explicit index keeps a nested array as a single value.
+  testKeys({'a.0': 1, b: 1},
+    {a: [[2, 1]], b: 3},
+    [[[2, 1], 3]]);
 
   testKeys({'a.0.x': 1},
     {a: []},
@@ -2343,6 +2358,10 @@ Tinytest.add('minimongo - sort keys', test => {
   // Don't support multiple arrays at the same level.
   testParallelError({a: 1, b: 1},
     {a: [1, 2, 3], b: [42]});
+
+  // Even a single branch can carry an array index.
+  testParallelError({'a.x': 1, b: 1},
+    {a: [{x: 1}], b: [2, 3]});
 
   // We are MORE STRICT than Mongo here; Mongo supports this!
   // XXX support this too  #NestedArraySort
