@@ -376,19 +376,14 @@ const toJSONValueDeep = (value) => {
  */
 EJSON.toJSONValue = (item) => toJSONValueDeep(item);
 
-// Either return the argument changed to have the non-json
-// rep of itself (the Object version) or the argument itself.
-// DOES NOT RECURSE.  For actually getting the fully-changed value, use
-// EJSON.fromJSONValue
-const fromJSONValueHelper = (value) => {
-  if (isObject(value) && value !== null) {
-    const keys = keysOf(value);
-    if (keys.length <= 2 && keys.every((k) => typeof k === "string" && k.substr(0, 1) === "$")) {
-      for (let i = 0; i < builtinConverters.length; i++) {
-        const converter = builtinConverters[i];
-        if (converter.matchJSONValue(value)) {
-          return converter.fromJSONValue(value);
-        }
+// Check just this object for an EJSON encoding. Both decoders also need
+// these keys to visit the children when no converter matches.
+const fromJSONValueHelper = (value, keys) => {
+  if (keys.length <= 2 && keys.every((key) => key[0] === "$")) {
+    for (let i = 0; i < builtinConverters.length; i++) {
+      const converter = builtinConverters[i];
+      if (converter.matchJSONValue(value)) {
+        return converter.fromJSONValue(value);
       }
     }
   }
@@ -399,33 +394,26 @@ const fromJSONValueHelper = (value) => {
 // use the object you hand it, but may return something
 // different if the object you hand it itself needs changing.
 const adjustTypesFromJSONValue = (obj) => {
-  if (obj === null) {
-    return null;
+  if (obj === null || typeof obj !== "object") {
+    return obj;
   }
 
-  const maybeChanged = fromJSONValueHelper(obj);
+  const keys = keysOf(obj);
+  const maybeChanged = fromJSONValueHelper(obj, keys);
   if (maybeChanged !== obj) {
     return maybeChanged;
   }
 
-  // Other atoms are unchanged.
-  if (!isObject(obj)) {
-    return obj;
-  }
-
-  keysOf(obj).forEach((key) => {
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
     const value = obj[key];
-    if (isObject(value)) {
-      const changed = fromJSONValueHelper(value);
+    if (value !== null && typeof value === "object") {
+      const changed = adjustTypesFromJSONValue(value);
       if (value !== changed) {
         obj[key] = changed;
-        return;
       }
-      // if we get here, value is an object but not adjustable
-      // at this level.  recurse.
-      adjustTypesFromJSONValue(value);
     }
-  });
+  }
   return obj;
 };
 
@@ -455,12 +443,12 @@ const fromJSONValueDeep = (value) => {
   }
 
   // Check if this value itself is a JSON-encoded EJSON type (e.g. {$date: ...})
-  const replaced = fromJSONValueHelper(value);
+  const keys = keysOf(value);
+  const replaced = fromJSONValueHelper(value, keys);
   if (replaced !== value) {
     return replaced;
   }
 
-  const keys = keysOf(value);
   let result = null;
   for (let i = 0; i < keys.length; i++) {
     const key = keys[i];
