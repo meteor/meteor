@@ -7,6 +7,7 @@ var runLog = require('./run-log.js');
 var child_process = require('child_process');
 var _ = require('underscore');
 var Console = require('../console/console.js').Console;
+var windowsMongodProcess = require('./windows-mongod-process.js');
 
 // Given a Mongo URL, open an interactive Mongo shell on this terminal
 // on that database.
@@ -26,15 +27,15 @@ function spawnMongod(mongodPath, port, dbPath, replSetName) {
   mongodPath = files.convertToOSPath(mongodPath);
   dbPath = files.convertToOSPath(dbPath);
 
-  // Because we're spawning the process with shell: true on win32, the
-  // command string and args array are effectively concatenated to
-  // a single string and passed into the shell. If any of those paths
-  // contain spaces, these will get broken up on white-spaces and treated
-  // as separate tokens. If they are quoted, they will be parsed
-  // correctly by the shell.
+  var useWindowsShell = false;
   if (process.platform === 'win32') {
-    mongodPath = '"' + mongodPath + '"'
-    dbPath = '"' + dbPath + '"'
+    var windowsSpawn = windowsMongodProcess.prepareWindowsMongodSpawn(
+      mongodPath,
+      dbPath
+    );
+    mongodPath = windowsSpawn.mongodPath;
+    dbPath = windowsSpawn.dbPath;
+    useWindowsShell = windowsSpawn.shell;
   }
 
   let args = [
@@ -74,7 +75,7 @@ function spawnMongod(mongodPath, port, dbPath, replSetName) {
       },
       process.env
     ),
-    ...process.platform === 'win32' && { shell: true },
+    ...(useWindowsShell && { shell: true }),
   });
 }
 
@@ -531,7 +532,7 @@ var launchMongo = async function(options) {
       stdout.removeListener('data', stdoutOnData);
       if (proc) {
         proc.removeListener('exit', procExitHandler);
-        proc.kill('SIGINT');
+        windowsMongodProcess.stopMongodProcess(proc);
         proc = null;
       }
     }

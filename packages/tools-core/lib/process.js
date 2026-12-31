@@ -1,4 +1,4 @@
-const { spawn } = require('child_process');
+const { spawn, execFileSync } = require('child_process');
 const net = require('net');
 const { logError } = require('./log');
 
@@ -146,15 +146,26 @@ export function stopProcess(proc, options = {}) {
 /**
  * Sends a signal to a child process. For detached children on POSIX, signals
  * the whole process group (negative PID) so wrappers like npx propagate the
- * signal to the real binary they spawned. Falls back to a direct PID signal
- * if the group signal fails or on Windows.
+ * signal to the real binary they spawned. On Windows, kills the process tree
+ * because shell-spawned children such as `.cmd` launchers otherwise leave
+ * grandchildren running. Falls back to a direct PID signal if the group or
+ * tree kill fails.
  *
  * @param {Object} proc - The child process to signal
  * @param {string} signal - The signal name (e.g. 'SIGTERM', 'SIGKILL')
  * @returns {void}
  */
 export function sendSignal(proc, signal) {
-  if (proc.meteorDetached && process.platform !== 'win32') {
+  if (process.platform === 'win32') {
+    try {
+      execFileSync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], {
+        stdio: 'ignore',
+      });
+      return;
+    } catch (e) {
+      // The process may already have exited, or taskkill may be unavailable.
+    }
+  } else if (proc.meteorDetached) {
     try {
       process.kill(-proc.pid, signal);
       return;
