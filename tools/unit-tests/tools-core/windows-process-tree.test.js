@@ -36,7 +36,7 @@ function waitForPid(stream) {
 
     stream.on('data', (chunk) => {
       output += chunk.toString();
-      const match = output.match(/(\d+)/);
+      const match = output.match(/(?:^|\n)(\d+)\r?\n/);
       if (match) {
         clearTimeout(timer);
         resolve(Number(match[1]));
@@ -56,7 +56,7 @@ describeWindows('sendSignal on Windows', () => {
       `@echo off\r\n"${process.execPath}" -e "console.log(process.pid); setInterval(() => {}, 1000);"\r\n`,
     );
 
-    const proc = spawn(cmdPath, [], {
+    const proc = spawn('"' + cmdPath + '"', [], {
       shell: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });

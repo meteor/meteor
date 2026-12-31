@@ -84,7 +84,7 @@ describeWindows('stopMongodProcess on Windows', () => {
         }, 5000);
         proc.stdout.on('data', (chunk) => {
           output += chunk.toString();
-          const match = output.match(/(\d+)/);
+          const match = output.match(/(?:^|\n)(\d+)\r?\n/);
           if (match) {
             clearTimeout(timer);
             resolve(Number(match[1]));
