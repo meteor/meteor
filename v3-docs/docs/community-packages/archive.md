@@ -59,7 +59,7 @@ Collection.removeAsync(/* your filter */, { forever: true })
 If you prefer, you can prevent overriding the `removeAsync` by setting `overrideRemove: false`. See [Configuring](#configuring-optional) for more details.
 
 ### Explicitly archiving
-If you prefer, you can explicity use `archiveAsync`, e.g.:
+If you prefer, you can explicitly use `archiveAsync`, e.g.:
 ```js
 Collection.archiveAsync(/* your filter */)
 ```

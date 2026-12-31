@@ -417,7 +417,7 @@ const docs = useTracker("name", async (c) => {
 
 A rule of thumb is that if you are using a reactive function for example `find` + `fetchAsync`, it is nice to wrap it
 inside `Tracker.withComputation` to make sure that the computation is kept alive, if you are just calling that function
-that is not necessary, like the one bellow, will be always reactive.
+that is not necessary, like the one below, will be always reactive.
 
 ```jsx
 const docs = useTracker("name", () => LinksCollection.find().fetchAsync());

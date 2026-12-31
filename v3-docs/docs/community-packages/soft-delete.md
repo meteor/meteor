@@ -41,7 +41,7 @@ Collection.removeAsync(/* your filter */, { soft: false })
 If you prefer, you can prevent overriding the `removeAsync` by setting `overrideRemove: false`. See [Configuring](#configuring-optional) for more details.
 
 ### Explicitly soft deleting
-If you prefer, you can explicity use `softRemoveAsync`, e.g.:
+If you prefer, you can explicitly use `softRemoveAsync`, e.g.:
 ```js
 Collection.softRemoveAsync(/* your filter */)
 ```

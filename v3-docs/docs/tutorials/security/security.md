@@ -410,7 +410,7 @@ In most normal situations, API keys from your settings file will only be used by
 
 ### Never store valuable information in public property in settings file
 
-It's ok if you want to make some properties of your settings file accessible to the client but never put any valuable information inside the `public` property. Either explicity store it under `private` property or in its own `property`. Any property that's not under `public` is treated as private by default in Meteor. 
+It's ok if you want to make some properties of your settings file accessible to the client but never put any valuable information inside the `public` property. Either explicitly store it under `private` property or in its own `property`. Any property that's not under `public` is treated as private by default in Meteor. 
 
 ```javascript
 {

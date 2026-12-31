@@ -11,7 +11,7 @@ Method is an easy way to create Meteor methods with Optimistic UI. It's built wi
 * Before and after hooks
 * Global before and after hooks for all methods
 * Pipe a series of functions
-* Authed by default (can be overriden)
+* Authed by default (can be overridden)
 * Easily configure a rate limit
 * Optionally run a method on the server only
 * Attach the methods to Collections (optional)
@@ -324,7 +324,7 @@ export const create = createMethod({
 ```
 
 ### Validate without executing the method
-There may be occassions where you want to validate without executing the method. In these cases, you can use `.validate`. If you want to validate against only part of the schema, use `.validate.only`.
+There may be occasions where you want to validate without executing the method. In these cases, you can use `.validate`. If you want to validate against only part of the schema, use `.validate.only`.
 
 ```js
 export const create = createMethod({
@@ -513,7 +513,7 @@ export const aServerOnlyMethod = server(async data => {
 ```
 
 #### open
-Make the method publically available so that a logged-in user isn't required.
+Make the method publicly available so that a logged-in user isn't required.
 
 ```js
 import { open } from 'meteor/jam:method';
