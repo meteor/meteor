@@ -54,6 +54,23 @@ export const ELEMENT_OPERATORS = {
       }
 
       const collator = matcher && matcher._collator;
+      // Index long lists of uncollated strings once per selector. Like
+      // map below, every skips holes and reads by index, even when the
+      // array has its own iterator. new Set(operand) would use that iterator.
+      if (!collator && operand.length >= 16) {
+        const strings = new Set();
+        const allStrings = operand.every(option => {
+          if (typeof option !== 'string') {
+            return false;
+          }
+          strings.add(option);
+          return true;
+        });
+        if (allStrings) {
+          return value => strings.has(value);
+        }
+      }
+
       const elementMatchers = operand.map(option => {
         if (option instanceof RegExp) {
           return regexpElementMatcher(option);
