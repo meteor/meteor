@@ -83,10 +83,16 @@ export class Cursor<T, U = T> {
   async observeChangesAsync(callbacks: ObserveChangesCallbacks<U>, options: { nonMutatingCallbacks?: boolean } = {}): Promise<any> {
     return this.observeChanges(callbacks, options);
   }
+
+  [Symbol.asyncIterator](): AsyncIterator<U> {
+    // we close the driver cursor if a loop exits early, so it can't be shared
+    // with other reads
+    return createAsynchronousCursor(this, Symbol.asyncIterator)[Symbol.asyncIterator]();
+  }
 }
 
 // Add cursor methods dynamically
-[...ASYNC_CURSOR_METHODS, Symbol.iterator, Symbol.asyncIterator].forEach(methodName => {
+[...ASYNC_CURSOR_METHODS, Symbol.iterator].forEach(methodName => {
   if (methodName === 'count') return;
 
   (Cursor.prototype as any)[methodName] = function(this: Cursor<any>, ...args: any[]): any {
@@ -94,7 +100,7 @@ export class Cursor<T, U = T> {
     return cursor[methodName](...args);
   };
 
-  if (methodName === Symbol.iterator || methodName === Symbol.asyncIterator) return;
+  if (methodName === Symbol.iterator) return;
 
   const methodNameAsync = getAsyncMethodName(methodName);
 
@@ -103,19 +109,23 @@ export class Cursor<T, U = T> {
   };
 });
 
-function setupAsynchronousCursor(cursor: Cursor<any>, method: string | symbol): any {
+function createAsynchronousCursor(cursor: Cursor<any>, method: string | symbol): any {
   if (cursor._cursorDescription.options.tailable) {
     throw new Error(`Cannot call ${String(method)} on a tailable cursor`);
   }
 
+  return cursor._mongo._createAsynchronousCursor(
+    cursor._cursorDescription,
+    {
+      selfForIteration: cursor,
+      useTransform: true,
+    }
+  );
+}
+
+function setupAsynchronousCursor(cursor: Cursor<any>, method: string | symbol): any {
   if (!cursor._synchronousCursor) {
-    cursor._synchronousCursor = cursor._mongo._createAsynchronousCursor(
-      cursor._cursorDescription,
-      {
-        selfForIteration: cursor,
-        useTransform: true,
-      }
-    );
+    cursor._synchronousCursor = createAsynchronousCursor(cursor, method);
   }
 
   return cursor._synchronousCursor;
