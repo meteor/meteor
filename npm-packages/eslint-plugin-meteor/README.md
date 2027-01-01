@@ -64,8 +64,8 @@ Building an application with Meteor?
 
 Interested in helping or contributing to Meteor?  These resources will help:
 
-* [Core development guide](DEVELOPMENT.md)
-* [Contribution guidelines](CONTRIBUTING.md)
+* [Core development guide](../../DEVELOPMENT.md)
+* [Contribution guidelines](../../CONTRIBUTING.md)
 * [Feature requests](https://github.com/meteor/meteor/discussions/)
 * [Issue tracker](https://github.com/meteor/meteor/issues)
 
@@ -79,4 +79,4 @@ rm -rf ~/.meteor/
 sudo rm /usr/local/bin/meteor
 ```
 
-On Windows, [read here](npm-packages/meteor-installer/README.md).
+On Windows, [read here](../meteor-installer/README.md).
