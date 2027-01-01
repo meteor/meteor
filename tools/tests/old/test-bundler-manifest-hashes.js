@@ -2,8 +2,10 @@ require("../../tool-env/install-babel.js");
 
 const assert = require("assert");
 const crypto = require("crypto");
+const vm = require("node:vm");
 const files = require("../../fs/files");
 const bundler = require("../../isobuild/bundler.js");
+const { removeSourceMappingURLs } = bundler;
 const isopackets = require("../../tool-env/isopackets.js");
 const release = require("../../packaging/release.js");
 const catalog = require("../../packaging/catalog/catalog.js");
@@ -92,6 +94,12 @@ const runTest = async function () {
   assert.strictEqual(generatedItems.length, 2);
 
   generatedItems.forEach(function ({ item, data, text }) {
+    const script = item.type === "dynamic js" ? `(${text}\n)` : text;
+    assert.doesNotThrow(() => new vm.Script(script, { filename: item.path }));
+    assert.ok(
+      text.includes("`runtime code\n//# sourceURL=${module.id}`"),
+      `${item.path} should retain the sourceURL inside the template literal`,
+    );
     assert.strictEqual(
       item.size,
       data.length,
@@ -103,7 +111,7 @@ const runTest = async function () {
       `${item.path} manifest sri should match written bytes`,
     );
     assert.strictEqual(
-      text.includes("//# sourceURL="),
+      text.includes("//# sourceURL=printme-compiler.js"),
       false,
       `${item.path} should have sourceURL comments stripped before write`,
     );
@@ -126,6 +134,57 @@ const runTest = async function () {
         text.includes("//# sourceMappingURL="),
         false,
         `${item.path} should not have a sourceMappingURL comment`,
+      );
+    }
+  });
+
+  console.log("Check source directive cleanup in isolation");
+
+  const cleanupCases = [
+    {
+      name: "bare script using await as an identifier",
+      input: "var await = 1; globalThis.result = await;\n//# sourceURL=bare.js\n",
+      keep: "var await = 1;",
+      script: true,
+    },
+    {
+      name: "explicit resource management statement",
+      input: "function f() { using resource = null; return resource; }\n//# sourceURL=using.js\n",
+      keep: "using resource = null;",
+      script: true,
+    },
+    {
+      name: "top-level await expression",
+      input: "await Promise.resolve();\n//# sourceURL=tla.js\n",
+      keep: "await Promise.resolve();",
+      script: false,
+    },
+    {
+      name: "dynamic module expression",
+      input: "function module() { return 1; }\n//# sourceMappingURL=dynamic.map\n",
+      keep: "function module()",
+      script: true,
+      isDynamic: true,
+    },
+  ];
+
+  cleanupCases.forEach(function ({ name, input, keep, script, isDynamic }) {
+    const cleaned = removeSourceMappingURLs(input, { isDynamic }).toString("utf8");
+
+    assert.ok(
+      ! cleaned.includes("//# source"),
+      `${name}: source directive should be removed`,
+    );
+    assert.ok(
+      cleaned.includes(keep),
+      `${name}: code should be preserved`,
+    );
+
+    if (script) {
+      const source = isDynamic ? `(${cleaned}\n)` : cleaned;
+      assert.doesNotThrow(
+        () => new vm.Script(source, { filename: name }),
+        `${name}: cleaned source should stay valid JavaScript`,
       );
     }
   });
